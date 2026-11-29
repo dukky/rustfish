@@ -3,13 +3,16 @@
     {
       "branch": "main",
       "mode": "ladder"
-    },
-    {
-      "branch": "main",
-      "mode": "ladder"
     }
   ],
-  "current": null,
+  "current": {
+    "branch": "main",
+    "mode": "ladder",
+    "test_id": "q-ladder-1129-1552",
+    "sha": "169dcea743a01921d4792e76464759006fd85e8c",
+    "base_sha": "169dcea743a01921d4792e76464759006fd85e8c",
+    "started": "2026-11-29T15:52:01Z"
+  },
   "check_base": "169dcea743a01921d4792e76464759006fd85e8c",
   "merges_since_check": 0,
   "merges_since_ladder": 0,
