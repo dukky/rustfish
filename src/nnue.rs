@@ -156,7 +156,7 @@ pub(crate) const LAYOUT_KB16M: KingLayout = KingLayout {
 
 /// The layout the engine runs. Switching it changes the net format (KB
 /// blocks of 768 feature rows): embed a net trained with the same layout.
-pub(crate) const KING_LAYOUT: KingLayout = LAYOUT_KB8M;
+pub(crate) const KING_LAYOUT: KingLayout = LAYOUT_KB16M;
 
 pub(crate) const fn layout_buckets(l: &KingLayout) -> usize {
     let mut m = 0;

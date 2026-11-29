@@ -44,7 +44,7 @@ pub(crate) const SKIP: bool = false;
 
 /// L1 width: 16 (every net so far) or 32 (`nnue-trainer --features h1-32`
 /// nets; a different file size). Every kernel handles both.
-pub(crate) const H1: usize = 16;
+pub(crate) const H1: usize = 32;
 pub(crate) const H2: usize = 32;
 const _: () = assert!(H1 == 16 || H1 == 32);
 /// i32 vectors of 8 L1 sums (x86 kernels).
