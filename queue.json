@@ -4,6 +4,10 @@
       "branch": "nnue-g13h1024kb16mh32pw",
       "mode": "ltc",
       "front": true
+    },
+    {
+      "branch": "main",
+      "mode": "ladder"
     }
   ],
   "current": {
@@ -20,7 +24,7 @@
   "check_base": "2d131527e6cabde98523bbb6f50c63755ec5cb2d",
   "merges_since_check": 4,
   "merges_since_ladder": 4,
-  "next_seed": 337,
+  "next_seed": 338,
   "consecutive_bursts": 0,
   "identical_merges": [
     "b7828e730c21cacd8e24c767b6598c1a3e0bfed3",
