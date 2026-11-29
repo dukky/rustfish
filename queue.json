@@ -9,15 +9,7 @@
       "mode": "ladder"
     }
   ],
-  "current": {
-    "branch": "main",
-    "mode": "ltc-check",
-    "base": "2d131527e6cabde98523bbb6f50c63755ec5cb2d",
-    "test_id": "q-main-ltc-check-1129-1513",
-    "sha": "169dcea743a01921d4792e76464759006fd85e8c",
-    "base_sha": "2d131527e6cabde98523bbb6f50c63755ec5cb2d",
-    "started": "2026-11-29T15:13:57Z"
-  },
+  "current": null,
   "check_base": "169dcea743a01921d4792e76464759006fd85e8c",
   "merges_since_check": 0,
   "merges_since_ladder": 0,
