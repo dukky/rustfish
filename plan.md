@@ -8,6 +8,18 @@ the `queue-state` branch. Update this file whenever work starts, lands or dies.
 _Last updated: 2026-11-28 10:30 (UK)._ Live state (current test, queue,
 results, strength chart) is on the dashboard, **https://rustfish-dash.dev.duk.im**.
 
+## Handoff 2026-11-29 ~11:00 (read this first; owner pausing again until ~Wed 2 Dec)
+
+**Since 28 Nov (unattended):** `eval-scale-rule50` **MERGED at LTC +6.19 [2.58, 9.80]** (8424 g; main 4e8ec06). Clean-room LTC non-regressions **both FAILED**: `cleanroom-tt` -7.94 (3240 g, LLR -2.98), `cleanroom-se` -9.01 (3240 g, LLR -3.45), so with history v1/v2 also lost, the clean-room TT, SE and history rewrites all need new designs (they passed STC; the LTC losses suggest they extend or keep less at depth). Not merged; provenance items 2-3 stay open. `tm-drop-bonus` LTC H0 +0.55 (7560 g). **Gen 13 done 29 Nov 09:16:** best-scale val-g13 **0.018590** vs g12b 0.018765, valL1008 **0.021571** vs 0.021774 (val-g12 0.018233 is partly trained on). Datagen at D2055 (5k nodes).
+
+**Queued 29 Nov ~11:00:**
+- **CI:** `nnue-g13h1024kb16mh32pw` (f1b7e35 on main 4e8ec06 + the capacity commit bc4b1ea; KING_LAYOUT kb16m, H1 32; bench 176388; head fixture mean 0.242 cp) `:net-gate` then `:ltc`, both `--front`; the queue merges on the LTC pass (the capacity code merges with it). Then `main:ladder` (TB). Net row on main.
+- **GPU (desktop, chained):** gen13b (12-epoch final, started Sun 09:19, ~Mon 05:00) -> ablate9 (head widening, ~Mon 06:30) -> **gen13c** (`gpu-jobs/gen13c.sh`: gen13 final stage from gen13/m1 with every packed D2050+ seed + cloud/H12345, N ~9.05B+ (+6%), 8 epochs, ~Mon 21:00). GPU idle after.
+
+**On pickup (Wed):** gen 13 gate/LTC verdict (+ ladder); compare g13 / g13b / g13c on val-g13 and embed the best of the others the same way (branch off main with the capacity commit, constants kb16m + H1 32, `head_check.py --king-buckets kb16m --h1 32 --write-fixture` with the h1-32 trainer, net row on main, queue net-gate + ltc); ablate9 (wide32 vs l1w); node-count decision; clean-room redesign; dropped-item audit.
+
+### Previous handoff (28 Nov)
+
 ## Handoff 2026-11-28 ~10:30 (read this first; owner pausing Claude sessions until ~Wed 2 Dec, after the weekly reset)
 
 **Strength: 3641 CCRL Blitz** (ladder 28 Nov, main `6921f0b`: gen 12b + NNUE speed stack + Syzygy 3-4-5; CI 3625-3657; +20 over 3620).
