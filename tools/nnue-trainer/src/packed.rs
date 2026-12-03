@@ -688,6 +688,11 @@ pub struct PackedFile {
 }
 
 pub fn is_packed(path: &Path) -> bool {
+    // Only regular files: peeking at a pipe (mkfifo x.bin) would eat its
+    // first 8 bytes and misalign every record after them.
+    if !std::fs::metadata(path).map(|m| m.is_file()).unwrap_or(false) {
+        return false;
+    }
     let mut m = [0u8; 8];
     File::open(path).and_then(|mut f| f.read_exact(&mut m)).is_ok() && &m == MAGIC
 }
