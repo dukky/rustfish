@@ -1272,7 +1272,13 @@ fn uci_main() {
         }
 
         if cmd == "uci" {
-            println!("id name Rustduck {}", env!("CARGO_PKG_VERSION"));
+            // "1.0" rather than "1.0.0" when the patch is 0 (rating lists use name + version).
+            let version = if env!("CARGO_PKG_VERSION_PATCH") == "0" {
+                concat!(env!("CARGO_PKG_VERSION_MAJOR"), ".", env!("CARGO_PKG_VERSION_MINOR"))
+            } else {
+                env!("CARGO_PKG_VERSION")
+            };
+            println!("id name Rustduck {version}");
             println!("id author dukky");
             println!("option name Hash type spin default 64 min 1 max 2048");
             println!("option name Threads type spin default 1 min 1 max 32");
@@ -1285,30 +1291,35 @@ fn uci_main() {
             println!("option name UseNNUE type check default true");
             println!("option name SyzygyPath type string default <empty>");
             println!("option name SyzygyProbeLimit type spin default 5 min 0 max 7");
-            println!("option name FutilityMarginD1 type spin default 114 min 0 max 500");
-            println!("option name FutilityMarginD2 type spin default 220 min 0 max 700");
-            println!("option name ReverseFutilityMarginD1 type spin default 43 min 0 max 500");
-            println!("option name ReverseFutilityMarginD2 type spin default 82 min 0 max 700");
-            println!("option name ReverseFutilityMarginD3 type spin default 257 min 0 max 900");
-            println!("option name NullReductionBase type spin default 4 min 0 max 6");
-            println!("option name ThreatHistory type check default true");
-            println!("option name ThreatEscapeBonus type spin default 8085 min 0 max 30000");
-            println!("option name NullReductionDepthDiv type spin default 4 min 1 max 12");
-            println!("option name LmpLimitD1 type spin default 6 min 0 max 24");
-            println!("option name LmrCutNode type spin default 2 min 0 max 4");
-            println!("option name LmrPvNode type spin default 0 min 0 max 4");
-            println!("option name SeNegativeExtension type spin default 1 min 0 max 3");
-            println!("option name LmpLimitD2 type spin default 9 min 0 max 32");
-            println!("option name LmpLimitD3 type spin default 13 min 0 max 40");
-            println!("option name LmrMinDepth type spin default 3 min 1 max 12");
-            println!("option name LmrNotImproving type spin default 0 min 0 max 3");
-            println!("option name LmrMinMoveIndex type spin default 3 min 1 max 24");
-            println!("option name LmrExtraDepth type spin default 5 min 1 max 16");
-            println!("option name LmrExtraMoveIndex type spin default 7 min 1 max 32");
-            println!("option name NodeTmBase type spin default 175 min 110 max 300");
-            println!("option name NodeTmScale type spin default 75 min 50 max 300");
-            println!("option name Rule50Div type spin default 180 min 101 max 2000");
-            tunables::print_uci_options();
+            // Search and time-management tuning: listed only in SPSA builds
+            // (`--features tune`) so GUI users do not change them; `setoption`
+            // still accepts them in every build (scripts, tests).
+            if cfg!(feature = "tune") {
+                println!("option name FutilityMarginD1 type spin default 114 min 0 max 500");
+                println!("option name FutilityMarginD2 type spin default 220 min 0 max 700");
+                println!("option name ReverseFutilityMarginD1 type spin default 43 min 0 max 500");
+                println!("option name ReverseFutilityMarginD2 type spin default 82 min 0 max 700");
+                println!("option name ReverseFutilityMarginD3 type spin default 257 min 0 max 900");
+                println!("option name NullReductionBase type spin default 4 min 0 max 6");
+                println!("option name ThreatHistory type check default true");
+                println!("option name ThreatEscapeBonus type spin default 8085 min 0 max 30000");
+                println!("option name NullReductionDepthDiv type spin default 4 min 1 max 12");
+                println!("option name LmpLimitD1 type spin default 6 min 0 max 24");
+                println!("option name LmrCutNode type spin default 2 min 0 max 4");
+                println!("option name LmrPvNode type spin default 0 min 0 max 4");
+                println!("option name SeNegativeExtension type spin default 1 min 0 max 3");
+                println!("option name LmpLimitD2 type spin default 9 min 0 max 32");
+                println!("option name LmpLimitD3 type spin default 13 min 0 max 40");
+                println!("option name LmrMinDepth type spin default 3 min 1 max 12");
+                println!("option name LmrNotImproving type spin default 0 min 0 max 3");
+                println!("option name LmrMinMoveIndex type spin default 3 min 1 max 24");
+                println!("option name LmrExtraDepth type spin default 5 min 1 max 16");
+                println!("option name LmrExtraMoveIndex type spin default 7 min 1 max 32");
+                println!("option name NodeTmBase type spin default 175 min 110 max 300");
+                println!("option name NodeTmScale type spin default 75 min 50 max 300");
+                println!("option name Rule50Div type spin default 180 min 101 max 2000");
+                tunables::print_uci_options();
+            }
             println!("uciok");
             flush_stdout();
             continue;

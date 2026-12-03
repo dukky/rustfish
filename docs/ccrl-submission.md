@@ -1,7 +1,12 @@
 # CCRL submission
 
-What CCRL testers need from rustfish, how to cut a release that gives it to
-them, and the decisions still open before submitting.
+What CCRL testers need from the engine (Rustduck; the repo and crate are
+still `rustfish` until the rename), how to cut a release that gives it to
+them, and what is left before submitting. Updated 3 Dec 2026.
+
+**Release plan (owner, 3 Dec):** the first public release is **Rustduck 1.0**,
+cut once the engine reaches **~3700 CCRL Blitz** on our ladder (days to a few
+weeks; earlier only if progress stalls). It will not be the 3 Dec main.
 
 ## What testers need
 CCRL testers mostly run Windows GUIs (Cute Chess, Arena, Banksia) and download
@@ -32,7 +37,9 @@ binaries; few build from source. A submission should point them at one page:
   `bench` in a console to check that a download is the right build.
 
 ### UCI behaviour (as of this branch, read from `src/main.rs`, `src/uci.rs`, `src/search.rs`)
-- `id name Rustfish ZeroDep`, `id author pi+chatgpt`.
+- `id name Rustduck <major.minor>` (e.g. `Rustduck 1.0`; the full
+  `x.y.z` only when the patch is not 0), `id author dukky`. The version comes
+  from Cargo.toml.
 - Single thread by default (`Threads` default 1). CCRL runs most lists at one
   thread, so nothing needs setting.
 - `go` supports `wtime/btime/winc/binc/movestogo`, `movetime`, `depth`,
@@ -55,7 +62,15 @@ binaries; few build from source. A submission should point them at one page:
 | `BookFile` | string | empty | external book path |
 | `EvalFile` | string | empty | load a net file instead of the embedded one; leave empty |
 | `UseNNUE` | check | true | off = hand-crafted eval (much weaker); leave on |
-| `FutilityMarginD1..D2`, `ReverseFutilityMarginD1..D3`, `NullReductionBase`, `NullReductionDepthDiv`, `ThreatHistory`, `ThreatEscapeBonus`, `LmpLimitD1..D3`, `LmrMinDepth`, `LmrMinMoveIndex`, `LmrExtraDepth`, `LmrExtraMoveIndex`, `LmrCutNode`, `LmrPvNode`, `LmrNotImproving`, `SeNegativeExtension`, `NodeTmBase`, `NodeTmScale` | spin / check | tuned | search and time-management tuning; testers should leave these alone |
+| `SyzygyPath` | string | empty | Syzygy 3-4-5(-6-7) tablebase directory; optional |
+| `SyzygyProbeLimit` | spin 0-7 | 5 | max pieces to probe |
+
+Search and time-management tuning options (`FutilityMarginD1..D2`,
+`ReverseFutilityMarginD1..D3`, `Null*`, `Threat*`, `Lmp*`, `Lmr*`,
+`SeNegativeExtension`, `NodeTm*`, `Rule50Div` and the `src/tunables.rs`
+set) are **not listed** in release builds (3 Dec), so GUIs show only the 11
+options above. `setoption` still accepts them in every build; SPSA builds
+(`cargo build --features tune`) list them.
 
 `OwnBook` defaults to off and the `uci` output says so (fixed in
 `1b3d81d`, 2026-11-10), so testers need not change anything.
@@ -82,7 +97,41 @@ file names, `-f measure_tiers=true` also times an x86-64-v4 build against v3
 on AVX-512 runners). In that mode it uploads the binaries as workflow
 artifacts only. It creates no release and no tag.
 
-## Open items for the owner
+## Status of the release checklist (3 Dec)
+
+Done:
+- **Licence:** Apache-2.0 (`LICENSE`, Cargo `license`), `CREDITS.md`, README
+  licence and AI-disclosure sections (27 Nov).
+- **Identity:** `Rustduck <version>` / `dukky` (27 Nov; short version 3 Dec).
+- **Binaries:** `release.yml`, seven builds, drafts only (27 Nov); ship
+  unsigned (owner), README covers SmartScreen/Gatekeeper.
+- **OwnBook** off by default; `stop` / `go infinite` implemented.
+- **Tuning options hidden** from GUIs (3 Dec).
+
+Before tagging 1.0:
+1. **Strength:** ~3700 on the CCRL ladder (owner's bar).
+2. **Provenance items 2-3** (TT replacement; quiet-history layout / SE
+   shape): clean-room replacements must pass LTC non-regression and merge.
+   SE redesign in progress 3 Dec (`se-cheap-*`); TT and history need new
+   designs (their first clean-room versions lost at LTC).
+3. **Rename** `rustfish` -> `rustduck` (crate/binary, scripts, CI, docs; ~460
+   mentions): one mechanical commit in a quiet CI window (nothing running),
+   just before the release. Repo, Dokku app and dashboard renames are the
+   owner's call (GitHub redirects the old repo URL).
+4. **Version:** Cargo.toml `version = "1.0.0"` in the release commit (prints
+   `Rustduck 1.0`); tag `v1.0`.
+5. **Data notice:** if the released net uses Lc0 T80 data (experiment 3 Dec),
+   add the ODbL Produced Work notice (README, release notes, CREDITS) and
+   adjust the "from scratch" wording.
+6. **Checks:** a `release.yml` dry run (`gh workflow run release.yml --ref
+   main -f version=1.0-rc`); a Windows GUI check with the downloaded `.exe`
+   (Cute Chess analysis = `go infinite` + `stop`; owner, on the desktop);
+   CCRL-style time controls (40/15 repeating with `movestogo`) and a 4-thread
+   game run (CCRL also has 4CPU lists).
+7. **Submit:** a post to the CCRL testers with the release link and bench
+   signature (owner).
+
+## Open items for the owner (historical, 10 Nov; see the status above)
 1. **Licence.** The repo has no `LICENSE` file. CCRL and most testers expect
    an open-source licence before they distribute or list an engine (MIT or
    GPL-3.0 are the usual choices). Add one before the first release.
