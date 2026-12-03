@@ -605,6 +605,9 @@ pub(crate) mod kernels {
             (1, 1) => update_pw_n::<DOT, 1, 1>(out, src, adds, subs, w, x, base, nnz, n),
             (1, 2) => update_pw_n::<DOT, 1, 2>(out, src, adds, subs, w, x, base, nnz, n),
             (2, 2) => update_pw_n::<DOT, 2, 2>(out, src, adds, subs, w, x, base, nnz, n),
+            // Threat-input plies (`run_list` pads to these).
+            (3, 3) => update_pw_n::<DOT, 3, 3>(out, src, adds, subs, w, x, base, nnz, n),
+            (4, 4) => update_pw_n::<DOT, 4, 4>(out, src, adds, subs, w, x, base, nnz, n),
             _ => scalar::update_pw::<DOT>(out, src, adds, subs, w, x, base, nnz, n),
         }
     }
@@ -907,6 +910,8 @@ pub(crate) mod kernels {
                             (1, 1) => return $f::<DOT, 1, 1>(out, src, adds, subs, w, x, base, nnz, n),
                             (1, 2) => return $f::<DOT, 1, 2>(out, src, adds, subs, w, x, base, nnz, n),
                             (2, 2) => return $f::<DOT, 2, 2>(out, src, adds, subs, w, x, base, nnz, n),
+                            (3, 3) => return $f::<DOT, 3, 3>(out, src, adds, subs, w, x, base, nnz, n),
+                            (4, 4) => return $f::<DOT, 4, 4>(out, src, adds, subs, w, x, base, nnz, n),
                             _ => {}
                         }
                     };
@@ -927,6 +932,8 @@ pub(crate) mod kernels {
                         (1, 1) => $f::<DOT, 1, 1>(out, src, adds, subs, w, x, base, nnz, n),
                         (1, 2) => $f::<DOT, 1, 2>(out, src, adds, subs, w, x, base, nnz, n),
                         (2, 2) => $f::<DOT, 2, 2>(out, src, adds, subs, w, x, base, nnz, n),
+                        (3, 3) => $f::<DOT, 3, 3>(out, src, adds, subs, w, x, base, nnz, n),
+                        (4, 4) => $f::<DOT, 4, 4>(out, src, adds, subs, w, x, base, nnz, n),
                         _ => scalar::update_pw::<DOT>(out, src, adds, subs, w, x, base, nnz, n),
                     }
                 };
