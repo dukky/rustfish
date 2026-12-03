@@ -1,6 +1,6 @@
 //! Self-play data generation (training data for NNUE and the Texel tuner).
 //!
-//! `datagen <out.txt> <games> [nodes] [threads] [seed] [first_game] [softnodes=N] [randplies=N]`
+//! `datagen <out.txt> <games> [nodes] [threads] [seed] [first_game] [softnodes=N] [randplies=N] [rule50div=N]`
 //! plays fixed-node self-play games from random openings and writes one
 //! position per line in the shared training format:
 //!
@@ -66,6 +66,7 @@ struct Shared {
     nodes: u64,
     soft_nodes: Option<u64>,
     rand_plies: usize,
+    rule50_div: i32,
     seed: u64,
     next_game: AtomicU64,
     games_done: AtomicU64,
@@ -85,6 +86,9 @@ pub(crate) fn handle_datagen(cmd: &str) {
     let tokens: Vec<&str> = cmd.split_whitespace().filter(|t| !t.contains('=')).collect();
     let mut soft_nodes = None;
     let mut rand_plies = RANDOM_PLIES_MIN;
+    // The search's 50-move eval scaling (UCI Rule50Div). Default = the
+    // engine's; 2000 makes labels (almost) clock-free, which the net cannot see.
+    let mut rule50_div = SearchParams::default().rule50_div;
     for opt in cmd.split_whitespace().filter(|t| t.contains('=')) {
         match opt.split_once('=') {
             Some(("softnodes", v)) => match v.parse::<u64>() {
@@ -98,6 +102,13 @@ pub(crate) fn handle_datagen(cmd: &str) {
                 Ok(n) if (1..=RANDOM_PLIES_MAX).contains(&n) => rand_plies = n,
                 _ => {
                     eprintln!("datagen: bad randplies value {:?} (1..={})", v, RANDOM_PLIES_MAX);
+                    return;
+                }
+            },
+            Some(("rule50div", v)) => match v.parse::<i32>() {
+                Ok(n) if (101..=2000).contains(&n) => rule50_div = n,
+                _ => {
+                    eprintln!("datagen: bad rule50div value {:?} (101..=2000)", v);
                     return;
                 }
             },
@@ -131,6 +142,7 @@ pub(crate) fn handle_datagen(cmd: &str) {
         nodes,
         soft_nodes,
         rand_plies,
+        rule50_div,
         seed,
         next_game: AtomicU64::new(first_game),
         games_done: AtomicU64::new(0),
@@ -149,13 +161,14 @@ pub(crate) fn handle_datagen(cmd: &str) {
         start: Instant::now(),
     });
     eprintln!(
-        "datagen: games {}..{} seed {} nodes {} softnodes {} randplies {} threads {} -> {}",
+        "datagen: games {}..{} seed {} nodes {} softnodes {} randplies {} rule50div {} threads {} -> {}",
         first_game,
         shared.end_game,
         seed,
         nodes,
         soft_nodes.map_or("off".to_string(), |n| n.to_string()),
         rand_plies,
+        rule50_div,
         threads,
         path
     );
@@ -226,12 +239,14 @@ fn worker(shared: &Shared) {
     engine.set_hash(DATAGEN_HASH_MB);
     engine.own_book = false;
     engine.threads = 1;
+    engine.search_params.rule50_div = shared.rule50_div;
     // Opening probes get their own small engine, so the game engine is exactly
     // "freshly cleared" when a game's first real search starts.
     let mut probe = EngineState::new();
     probe.set_hash(1);
     probe.own_book = false;
     probe.threads = 1;
+    probe.search_params.rule50_div = shared.rule50_div;
     let go = format!("go nodes {}", shared.nodes);
     let go_probe = format!("go nodes {}", OPENING_PROBE_NODES);
 
