@@ -76,6 +76,11 @@ fn empty_board_targets(kind: PieceType, sq: usize) -> u64 {
 const KINDS: [PieceType; 5] =
     [PieceType::Knight, PieceType::Bishop, PieceType::Rook, PieceType::Queen, PieceType::King];
 
+/// Squares strictly above `lo` (no overflow at lo = 63).
+fn above(lo: usize) -> u64 {
+    !(u64::MAX >> (63 - lo))
+}
+
 /// All (delta, packed move) pairs: one per colour, non-pawn piece type and
 /// unordered square pair joined by an empty-board move of that piece.
 fn enumerate(zobrist: &Zobrist) -> Vec<(u64, u16)> {
@@ -84,7 +89,7 @@ fn enumerate(zobrist: &Zobrist) -> Vec<(u64, u16)> {
         for kind in KINDS {
             let p = piece_index(Piece { color, kind });
             for lo in 0..64usize {
-                let mut targets = empty_board_targets(kind, lo) & !((2u64 << lo) - 1);
+                let mut targets = empty_board_targets(kind, lo) & above(lo);
                 while targets != 0 {
                     let hi = targets.trailing_zeros() as usize;
                     targets &= targets - 1;
@@ -239,6 +244,14 @@ pub(crate) fn upcoming_repetition(board: &Board, history: &[u64], key: u64, max_
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn above_matches_naive_mask() {
+        for lo in 0..64 {
+            let naive: u64 = (lo + 1..64).map(|h| 1u64 << h).fold(0, |a, b| a | b);
+            assert_eq!(above(lo), naive, "lo {lo}");
+        }
+    }
 
     #[test]
     fn table_holds_every_reversible_move() {

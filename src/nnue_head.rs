@@ -105,7 +105,10 @@ impl Scratch {
 }
 
 thread_local! {
-    static SCRATCH: std::cell::UnsafeCell<Scratch> = const { std::cell::UnsafeCell::new(Scratch::new()) };
+    // Boxed: `Input` needs 64-byte alignment, which macOS thread-local
+    // storage does not honour (a debug build panicked on the misaligned
+    // deref); the heap allocation does.
+    static SCRATCH: Box<std::cell::UnsafeCell<Scratch>> = Box::new(std::cell::UnsafeCell::new(Scratch::new()));
 }
 
 #[derive(Clone)]
@@ -1450,6 +1453,14 @@ pub(crate) fn with_scratch<R>(f: impl FnOnce(&mut Scratch) -> R) -> R {
         // and `with_scratch` do not nest).
         f(unsafe { &mut *s.get() })
     })
+}
+
+#[cfg(test)]
+#[test]
+fn scratch_is_aligned_on_every_thread() {
+    let check = || with_scratch(|s| assert_eq!(&s.x as *const Input as usize % 64, 0));
+    check();
+    std::thread::spawn(check).join().unwrap();
 }
 
 #[cfg(test)]
