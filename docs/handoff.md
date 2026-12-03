@@ -4,7 +4,9 @@ For an agent (any model) continuing this project. It narrows the job to work
 that the pipeline checks automatically, so mistakes cost CI time, not
 strength. Read this, then `plan.md`, then `docs/development.md`.
 
-## State at 2026-11-28 ~10:30: read plan.md "Handoff 2026-11-28" first
+## State at 2026-12-03 ~20:20: read plan.md "State 2026-12-03" first (then the 29 / 28 Nov handoffs under it)
+
+## State at 2026-11-28 ~10:30 (historical)
 
 It supersedes the 25 Nov state below (kept for history): strength 3641, gen 13 (H1 32 + kb16m) training on the desktop GPU
 to ~Sun 09:00 with gen 13b (12-epoch final) chained after it, datagen on the desktop CPU, the queue on CI; the laptop is free.

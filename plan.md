@@ -16,7 +16,11 @@ results, strength chart) is on the dashboard, **https://rustfish-dash.dev.duk.im
 
 **Desktop shut down Tue 1 Dec 04:59 -> 3 Dec 19:55** (Windows): datagen lost 2.6 days. Done before: D2056-D2058, D2071-D2072; partials packed: D2059 (2.15M), D2073 (13.8M). Restarted 3 Dec 19:58 as one loop `runlong-2060.sh` (tmux `datagen10`, 12 threads, engine 96d4748 = gen 12 net, pre-rule50, 5k nodes, D2060-D2069; ~3,900 pos/s with the GPU idle). Old loops (runlong-2049, runlong-2071) are gone with the reboot. GPU cap is 150 W after the reboot. Datagen engine for gen 14 is an open decision: gen 13 labels (better net, ~5% slower) need Rule50Div off in datagen (`setoption name Rule50Div value 2000`, unverified that datagen threads read it).
 
-**GPU: idle from 3 Dec.** Next candidates: threat inputs (dropped-item A3; needs an engine + trainer agent), or gen 14 when the pool is +20-30% (now ~+9% over pool13).
+**Owner 3 Dec ~20:15: "Ladder, then threat inputs ... answers by morning, agent time up to then"; new session to start.** In flight:
+- **Why the ladder did not move (open):** `speed-compare` run 47191761756 (push to `speed-diag`, 3737e08): gen 13 main 15b5ed9 vs gen 12b main 6921f0b (+ 6921f0b A/A), 8 x86 runners, bench depth 13, AVX-512 and AVX2-only. Read the job summary (median paired NPS gain per runner). If gen 13 is >~5% slower on CI hardware, its +7.6 LTC self-play (where both sides run the same hardware) and the ladder can disagree only through noise; if it is not slower, the flat ladder (3634 pooled vs 3641) is likely noise (+-15) and another ladder settles it. Gen 13c net-gate + LTC are queued on CI (--front).
+- **ctl13 on the desktop GPU** (`gpu-jobs/ablate10.sh`, from 20:05, ~1.2 h): the gen 13 shape at reduced scale (kb16m final, H1 32, from ablate7/l1wm1.bin): the control for threat inputs.
+- **Threat inputs (A3):** brief in `docs/threat-inputs-brief.md`; **spawn the agent from the new session** (general-purpose, background) with that brief. Head start: desktop `~/dev/rustfish` local branch `cuda-threats` (9b06583, 12 Nov, unpushed): `--threats ep` in the CPU + CUDA trainers (~1,400 lines), no engine side. GPU estimate: ~8 h to know (ctl13 1.2 h + threat arm 5-7 h at reduced scale), gen 14 with threats ~40-45 h.
+- **SMP:** owner thinks a DeepSeek agent worked on SMP while we were away; nothing on GitHub, the laptop repo or the desktop (`~/agent-runs`, `~/dev/rustfish`) since 29 Nov. Ask the owner where it is.
 
 ## Handoff 2026-11-29 ~11:00 (read this first; owner pausing again until ~Wed 2 Dec)
 
