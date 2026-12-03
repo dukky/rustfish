@@ -87,6 +87,8 @@ tunables! {
     lmr_child_eval_margin, "LmrChildEvalMargin", 25, 0, 100;
     // Rounding of the summed fractional reduction (512 = to nearest).
     lmr_round_1024, "LmrRound1024", 512, 0, 1023;
+    // Singular extension: extra margin (cp) per singular extension on the path.
+    se_path_margin, "SePathMargin", 40, 0, 150;
 }
 
 #[cfg(test)]
