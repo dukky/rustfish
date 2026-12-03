@@ -748,3 +748,4 @@
 {"branch": "fix-smp-followups", "logged_at": "2026-12-03T20:21:26Z", "mode": "speedup", "outcome": "requeued", "reason": "speedup merge refused: main moved"}
 {"branch": "fix-smp-followups", "logged_at": "2026-12-03T20:22:37Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "4eb4673ec22af32279a4259e419cb8e01a540734"}
 {"branch": "datagen-rule50div", "logged_at": "2026-12-03T20:23:20Z", "mode": "speedup", "outcome": "requeued", "reason": "speedup merge refused: main moved"}
+{"branch": "datagen-rule50div", "logged_at": "2026-12-03T20:25:02Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "13878d7174cec4a59f04744f1ac02c917858df40"}
