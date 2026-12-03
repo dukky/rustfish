@@ -659,15 +659,21 @@ fn pad<'a>(l: &[&'a [i16; H]], i: usize) -> &'a [i16; H] {
     }
 }
 
+/// The first four rows of `l`, zero-padded.
+#[inline(always)]
+fn q<'a>(l: &[&'a [i16; H]]) -> [&'a [i16; H]; 4] {
+    [pad(l, 0), pad(l, 1), pad(l, 2), pad(l, 3)]
+}
+
 /// Rows a threat ply adds / removes per perspective (piece rows + threat
 /// rows): 2 + 30 at most.
 const MAX_ROWS: usize = 34;
 
 /// `run(out, src, adds, subs)` for row lists of any length (at least one
 /// add and one sub, as every move has): the update kernels unroll only the
-/// shapes 1+1, 1+2 and 2+2, so shorter lists are zero-padded to the next
-/// of those, and rows past the first 2 + 2 go into a temporary first (in
-/// 4 + 4 chunks), from which the one fused pass (`run`) starts.
+/// shapes 1+1, 1+2, 2+2, 3+3 and 4+4, so shorter lists are zero-padded to
+/// the next of those, and rows past the first 4 + 4 go into a temporary
+/// first (in 4 + 4 chunks), from which the one fused pass (`run`) starts.
 #[inline(always)]
 fn run_list(run: &mut impl FnMut(&mut [i16; H], &[i16; H], &[&[i16; H]], &[&[i16; H]]) -> i64, out: &mut [i16; H], src: &[i16; H], adds: &[&[i16; H]], subs: &[&[i16; H]]) -> i64 {
     let (na, ns) = (adds.len(), subs.len());
@@ -680,16 +686,22 @@ fn run_list(run: &mut impl FnMut(&mut [i16; H], &[i16; H], &[&[i16; H]], &[&[i16
     if na <= 2 && ns <= 2 {
         return run(out, src, &[pad(adds, 0), pad(adds, 1)], &[pad(subs, 0), pad(subs, 1)]);
     }
+    if na <= 3 && ns <= 3 {
+        return run(out, src, &[pad(adds, 0), pad(adds, 1), pad(adds, 2)], &[pad(subs, 0), pad(subs, 1), pad(subs, 2)]);
+    }
     run_list_long(run, out, src, adds, subs)
 }
 
-/// `run_list` for more than 2 adds or subs: out of line, so the hot path
+/// `run_list` for more than 3 adds or subs: out of line, so the hot path
 /// keeps a small frame.
 #[inline(never)]
 fn run_list_long(run: &mut impl FnMut(&mut [i16; H], &[i16; H], &[&[i16; H]], &[&[i16; H]]) -> i64, out: &mut [i16; H], src: &[i16; H], adds: &[&[i16; H]], subs: &[&[i16; H]]) -> i64 {
     let (na, ns) = (adds.len(), subs.len());
+    if na <= 4 && ns <= 4 {
+        return run(out, src, &q(adds), &q(subs));
+    }
     let mut tmp = *src;
-    let (mut i, mut j) = (2, 2);
+    let (mut i, mut j) = (4, 4);
     while i < na || j < ns {
         let ka = na.saturating_sub(i).min(4);
         let ks = ns.saturating_sub(j).min(4);
@@ -700,7 +712,7 @@ fn run_list_long(run: &mut impl FnMut(&mut [i16; H], &[i16; H], &[&[i16; H]], &[
         i += 4;
         j += 4;
     }
-    run(out, &tmp, &[pad(adds, 0), pad(adds, 1)], &[pad(subs, 0), pad(subs, 1)])
+    run(out, &tmp, &q(adds), &q(subs))
 }
 
 /// Feature changes of one move: at most two additions and two removals
@@ -1619,6 +1631,9 @@ pub(crate) mod avx512 {
             (1, 1) => update_n::<1, 1>(o, sp, adds, subs),
             (1, 2) => update_n::<1, 2>(o, sp, adds, subs),
             (2, 2) => update_n::<2, 2>(o, sp, adds, subs),
+            // Threat-input plies (`run_list` pads to these).
+            (3, 3) => update_n::<3, 3>(o, sp, adds, subs),
+            (4, 4) => update_n::<4, 4>(o, sp, adds, subs),
             _ => {
                 let mut i = 0;
                 while i < H {
@@ -1689,6 +1704,8 @@ pub(crate) mod avx512 {
             (1, 1) => update_dot_n::<1, 1>(out, src, adds, subs, w),
             (1, 2) => update_dot_n::<1, 2>(out, src, adds, subs, w),
             (2, 2) => update_dot_n::<2, 2>(out, src, adds, subs, w),
+            (3, 3) => update_dot_n::<3, 3>(out, src, adds, subs, w),
+            (4, 4) => update_dot_n::<4, 4>(out, src, adds, subs, w),
             _ => update_dot_n::<0, 0>(out, src, adds, subs, w),
         }
     }
