@@ -750,3 +750,6 @@
 {"branch": "datagen-rule50div", "logged_at": "2026-12-03T20:23:20Z", "mode": "speedup", "outcome": "requeued", "reason": "speedup merge refused: main moved"}
 {"branch": "datagen-rule50div", "logged_at": "2026-12-03T20:25:02Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "13878d7174cec4a59f04744f1ac02c917858df40"}
 {"branch": "spsa-tunables", "logged_at": "2026-12-03T20:33:28Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "a7e22e763a32854937602fe687db6d43558eab34"}
+{"branch": "main", "logged_at": "2026-12-03T20:34:00Z", "mode": "ladder", "outcome": "removed", "reason": "queue.py remove"}
+{"branch": "lmr-protect-linear-r2", "logged_at": "2026-12-03T20:34:00Z", "mode": "ltc", "outcome": "removed", "reason": "queue.py remove"}
+{"branch": "history-bonus-224", "logged_at": "2026-12-03T20:34:00Z", "mode": "ltc", "outcome": "removed", "reason": "queue.py remove"}
