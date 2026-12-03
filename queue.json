@@ -1,12 +1,16 @@
 {
-  "pending": [
-    {
-      "branch": "nnue-g13ch1024kb16mh32pw",
-      "mode": "ltc",
-      "front": true
-    }
-  ],
-  "current": null,
+  "pending": [],
+  "current": {
+    "branch": "nnue-g13ch1024kb16mh32pw",
+    "mode": "ltc",
+    "front": true,
+    "test_id": "q-nnue-g13ch1024kb16mh32pw-1203-2017",
+    "sha": "6b617dbd67de775fe81b400d5c0b9ab77ed96bea",
+    "base_sha": "22c702a2cabedf17eced8240004970504d2ba12e",
+    "started": "2026-12-03T20:17:37Z",
+    "bench": 172818,
+    "evalhash": "248c85c4a1cc6558"
+  },
   "check_base": "169dcea743a01921d4792e76464759006fd85e8c",
   "merges_since_check": 0,
   "merges_since_ladder": 0,
