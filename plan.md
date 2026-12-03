@@ -8,6 +8,16 @@ the `queue-state` branch. Update this file whenever work starts, lands or dies.
 _Last updated: 2026-11-28 10:30 (UK)._ Live state (current test, queue,
 results, strength chart) is on the dashboard, **https://rustfish-dash.dev.duk.im**.
 
+## State 2026-12-03 ~20:10 (read this first)
+
+**Strength:** gen 13 (H1 32 + kb16m) **merged at LTC +7.62 [2.69, 12.56]** (4968 g, 29 Nov 15:13, main 169dcea) after rule50 (+6.19 LTC). Two TB ladders on that engine: **3631 [3617, 3646]** (169dcea) and **3636 [3620, 3653]** (15b5ed9, same engine): pooled ~3634, i.e. no ladder gain over 3641 (6921f0b) despite +13.8 of LTC self-play; both inside each other's CI (+-15). Check NPS of H1 32 + kb16m on CI runners (AVX2) before blaming noise. CI idle 29 Nov 17:53 -> 3 Dec.
+
+**GPU results (all done Mon 30 Nov):** gen13b (12-epoch final) val-g13 0.018611 / valL1008 0.021559 vs gen13 0.018590 / 0.021571: **12 epochs no gain at full scale**. **gen13c** (final stage + 7% newer data incl. the Hetzner seed) **0.018551 / 0.021558**: small gain -> embedded `nnue-g13ch1024kb16mh32pw` (bench 172818), queued `:net-gate` + `:ltc` --front 3 Dec 20:05. **ablate9 wide32** (final stage from a 16->32 widened ctlAm1) val-g12 0.018887 vs l1w full chain 0.018843 vs ctlA 0.018919: widening keeps ~40% of the H1 32 gain; full chains stay the way to change the head.
+
+**Desktop shut down Tue 1 Dec 04:59 -> 3 Dec 19:55** (Windows): datagen lost 2.6 days. Done before: D2056-D2058, D2071-D2072; partials packed: D2059 (2.15M), D2073 (13.8M). Restarted 3 Dec 19:58 as one loop `runlong-2060.sh` (tmux `datagen10`, 12 threads, engine 96d4748 = gen 12 net, pre-rule50, 5k nodes, D2060-D2069; ~3,900 pos/s with the GPU idle). Old loops (runlong-2049, runlong-2071) are gone with the reboot. GPU cap is 150 W after the reboot. Datagen engine for gen 14 is an open decision: gen 13 labels (better net, ~5% slower) need Rule50Div off in datagen (`setoption name Rule50Div value 2000`, unverified that datagen threads read it).
+
+**GPU: idle from 3 Dec.** Next candidates: threat inputs (dropped-item A3; needs an engine + trainer agent), or gen 14 when the pool is +20-30% (now ~+9% over pool13).
+
 ## Handoff 2026-11-29 ~11:00 (read this first; owner pausing again until ~Wed 2 Dec)
 
 **Since 28 Nov (unattended):** `eval-scale-rule50` **MERGED at LTC +6.19 [2.58, 9.80]** (8424 g; main 4e8ec06). Clean-room LTC non-regressions **both FAILED**: `cleanroom-tt` -7.94 (3240 g, LLR -2.98), `cleanroom-se` -9.01 (3240 g, LLR -3.45), so with history v1/v2 also lost, the clean-room TT, SE and history rewrites all need new designs (they passed STC; the LTC losses suggest they extend or keep less at depth). Not merged; provenance items 2-3 stay open. `tm-drop-bonus` LTC H0 +0.55 (7560 g). **Gen 13 done 29 Nov 09:16:** best-scale val-g13 **0.018590** vs g12b 0.018765, valL1008 **0.021571** vs 0.021774 (val-g12 0.018233 is partly trained on). Datagen at D2055 (5k nodes).
