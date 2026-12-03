@@ -359,6 +359,9 @@ pub(crate) struct Search {
     static_evals: [i32; MAX_PLY],
     /// Move skipped by a singular-extension verification search at this ply.
     excluded: [Option<Move>; MAX_PLY],
+    /// Singular extensions taken on the path from the root to each ply
+    /// (the SE path budget, see singular_test).
+    se_ext: [u8; MAX_PLY],
     move_buf: Vec<Move>,
     /// Nodes spent under each root move (from * 64 + to) over the whole search,
     /// for node-fraction time management. Allocated by the first search_root.
@@ -402,6 +405,7 @@ impl Search {
             killers: [[None; 2]; MAX_PLY],
             static_evals: [NO_EVAL; MAX_PLY],
             excluded: [None; MAX_PLY],
+            se_ext: [0; MAX_PLY],
             move_buf: Vec::with_capacity(256),
             root_nodes: Vec::new(),
             null_idx: 0,
@@ -1784,6 +1788,7 @@ fn negamax_body(
             let null_idx_before = search.null_idx;
             search.null_idx = rep_stack.len() - 1;
             let reduction = params.null_reduction_base + depth / params.null_reduction_depth_div;
+            search.se_ext[ply + 1] = search.se_ext[ply];
             let score = -negamax(
                 board,
                 depth - 1 - reduction,
@@ -1853,6 +1858,7 @@ fn negamax_body(
                 if stage == Stage::BadCapture || !see_ge(board, mv, see_threshold) {
                     continue;
                 }
+                search.se_ext[ply + 1] = search.se_ext[ply];
                 let undo = board.make_move(mv);
                 let child_key = child_hash(key, board, mv, undo, &engine.zobrist);
                 engine.tt.prefetch(child_key);
@@ -2077,6 +2083,7 @@ fn negamax_body(
         }
         rep_stack.push(child_key);
         let gives_check = board.is_in_check(board.side_to_move);
+        search.se_ext[ply + 1] = search.se_ext[ply] + u8::from(extension > 0);
 
         let mut score;
         if idx == 0 {
@@ -2331,6 +2338,18 @@ fn singular_test(
         || entry.bound == Bound::Upper
         || (entry.depth as i32) < depth - SE_TT_DEPTH_SLACK
     {
+        return Singular::Extend(0);
+    }
+    // Path budget: at most one singular extension per se_path_plies_x4() / 4
+    // plies from the root. Unbounded, a line of singular TT moves (most often
+    // the PV) is extended at every ply and its depth never runs down; on
+    // bench 14 40% of the +1 verdicts came at nodes already 4+ extensions
+    // deep. With the budget a path is at most ~x/(x-1) times its nominal
+    // depth (x = plies per extension). Over budget the node behaves as if SE
+    // were off (no verification search, so no multi-cut or negative
+    // extension either): those nodes are deep in an extended line, where the
+    // verification costs most and decides least.
+    if i32::from(search.se_ext[ply]) * crate::tunables::se_path_plies_x4() >= 4 * ply as i32 {
         return Singular::Extend(0);
     }
     let tt_score = score_from_tt(entry.score, ply);
