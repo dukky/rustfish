@@ -96,7 +96,9 @@ jobs:
         run: |
           mkdir -p engines
           git worktree add --detach wt-engine "$SHA"
-          cargo build --release --manifest-path wt-engine/Cargo.toml
+          # Refs with src/tunables.rs: build with them exposed as UCI options.
+          F=""; grep -q '^tune = ' wt-engine/Cargo.toml && F="--features tune"
+          cargo build --release --manifest-path wt-engine/Cargo.toml $F
           cp wt-engine/target/release/rustfish engines/rustfish
           printf 'bench\nquit\n' | engines/rustfish | grep 'Nodes searched'
           # Every tuned name must be a real spin option, or fastchess would
