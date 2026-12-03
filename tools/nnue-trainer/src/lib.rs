@@ -1961,6 +1961,19 @@ fn cmd_eval(args: &[String]) {
         print!("king-buckets={} ", kl.name);
     }
     println!("val positions {} loss {:.6} mean|eval| {:.1}cp", val.len(), l, e);
+    if sh.th != 0 {
+        // Active threat features per position (the same for both perspectives).
+        let (mut tot, mut most, mut none) = (0usize, 0usize, 0usize);
+        for r in &val {
+            let s = decode_sh(r, lambda, sh, false, kl);
+            let t = s.n - s.np;
+            tot += t;
+            most = most.max(t);
+            none += (t == 0) as usize;
+        }
+        let n = val.len().max(1) as f64;
+        println!("threats={}: active threat features per position mean {:.2} max {most}, none in {:.1}%", THREATS[sh.th].name, tot as f64 / n, 100.0 * none as f64 / n);
+    }
     if best_scale {
         let (f, lf) = best_scale_loss(&p, sh, kl, &val, lambda, threads);
         println!("best scale x{f:.4}: loss {lf:.6} mean|eval| {:.1}cp", e * f);
