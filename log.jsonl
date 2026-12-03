@@ -754,3 +754,4 @@
 {"branch": "lmr-protect-linear-r2", "logged_at": "2026-12-03T20:34:00Z", "mode": "ltc", "outcome": "removed", "reason": "queue.py remove"}
 {"branch": "history-bonus-224", "logged_at": "2026-12-03T20:34:00Z", "mode": "ltc", "outcome": "removed", "reason": "queue.py remove"}
 {"branch": "trainer-pack-fifo", "logged_at": "2026-12-03T20:51:46Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "963e096cc55be645c4f005b2ffa739ddfd7eb00c"}
+{"branch": "release-hide-tuning", "logged_at": "2026-12-03T21:07:24Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "bc6c54976f36a3d7b061c4f4791352d3351c290a"}
