@@ -22,7 +22,7 @@ results, strength chart) is on the dashboard, **https://rustfish-dash.dev.duk.im
 - (`aspiration-failhigh-depth`, `aspiration-widen(-r2)`, `pgo-ci-integration` showed up as new in a fetch on 3 Dec but are old branches, 31 Oct-11 Nov; not new work.)
 - **ctl13 on the desktop GPU** (`gpu-jobs/ablate10.sh`, from 20:05, ~1.2 h): the gen 13 shape at reduced scale (kb16m final, H1 32, from ablate7/l1wm1.bin): the control for threat inputs.
 - **Threat inputs (A3):** brief in `docs/threat-inputs-brief.md`; **spawn the agent from the new session** (general-purpose, background) with that brief. Head start: desktop `~/dev/rustfish` local branch `cuda-threats` (9b06583, 12 Nov, unpushed): `--threats ep` in the CPU + CUDA trainers (~1,400 lines), no engine side. GPU estimate: ~8 h to know (ctl13 1.2 h + threat arm 5-7 h at reduced scale), gen 14 with threats ~40-45 h.
-- **SMP:** owner thinks a DeepSeek agent worked on SMP while we were away; nothing on GitHub, the laptop repo or the desktop (`~/agent-runs`, `~/dev/rustfish`) since 29 Nov. Ask the owner where it is.
+- **SMP:** the SMP work is Lazy SMP 7353aee, merged by the queue as `:speedup` 27 Nov 17:39 (4T +57 vs old SMP, +80 vs 1T at STC); nothing newer exists. **Its follow-ups were dropped (add to the audit, do them):** (1) `nnue_head.rs:176` SCRATCH misalignment (UB seen in macOS debug; check x86/Windows release, fix the alignment); (2) `cycle.rs:87` shift overflow, fix `!(u64::MAX >> (63 - lo))` with a test; (3) a 4-thread LTC / ladder (CCRL also runs 4CPU lists) once gen 13c settles. AGENTS.md Threads line fixed 3 Dec.
 
 ## Handoff 2026-11-29 ~11:00 (read this first; owner pausing again until ~Wed 2 Dec)
 
