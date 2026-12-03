@@ -1,0 +1,59 @@
+{
+  "comment": "SPSA v2 stage 2a PILOT (3 Dec 2026, desktop): LMR group from src/tunables.rs (build with --features tune; branch spsa-tunables). Fractional LMR terms in 1/1024 ply, table div/base in 1/1000. gamma 0 / r_end 0: measures gradients only; then spsa.py calibrate.",
+  "iteration": 0,
+  "total_iterations": 40,
+  "alpha": 0.602,
+  "gamma": 0.0,
+  "A_ratio": 0.1,
+  "params": {
+    "LmrTableDiv": {
+      "value": 2000,
+      "min": 1200,
+      "max": 3500,
+      "c_end": 150,
+      "r_end": 0.0
+    },
+    "LmrTableBase": {
+      "value": 500,
+      "min": 0,
+      "max": 1000,
+      "c_end": 100,
+      "r_end": 0.0
+    },
+    "LmrExtra1024": {
+      "value": 1024,
+      "min": 0,
+      "max": 2048,
+      "c_end": 200,
+      "r_end": 0.0
+    },
+    "LmrCheck1024": {
+      "value": 1024,
+      "min": 0,
+      "max": 2048,
+      "c_end": 200,
+      "r_end": 0.0
+    },
+    "LmrPriority1024": {
+      "value": 1024,
+      "min": 0,
+      "max": 2048,
+      "c_end": 200,
+      "r_end": 0.0
+    },
+    "LmrChildEval1024": {
+      "value": 1024,
+      "min": 0,
+      "max": 2048,
+      "c_end": 200,
+      "r_end": 0.0
+    },
+    "LmrChildEvalMargin": {
+      "value": 25,
+      "min": 0,
+      "max": 100,
+      "c_end": 8,
+      "r_end": 0.0
+    }
+  }
+}
