@@ -31,6 +31,7 @@ use std::cell::{Cell, RefCell};
 use std::marker::PhantomData;
 use std::sync::Arc;
 
+use crate::movegen::threat_maps_bb;
 use crate::{Board, Color, Move, Piece, PieceType};
 
 pub(crate) const INPUTS: usize = 768;
@@ -170,34 +171,112 @@ pub(crate) const fn layout_buckets(l: &KingLayout) -> usize {
     m + 1
 }
 
+// ------------------------------------------------------------ threat inputs
+
+/// Optional threat input features (`tools/nnue-trainer --threats <name>`,
+/// docs/threat-inputs.md). A mode adds `blocks()` blocks of 768 feature
+/// rows after the king buckets' FT rows, indexed exactly like the piece
+/// features (`side*384 + kind*64 + (o(sq) ^ m)`: same orientation and
+/// mirror flip as the perspective, but not king-bucketed). A row is active
+/// when the piece on that square has the mode's property; kings never do.
+///
+/// - `EnPrise` (1 block): the piece is attacked by an enemy piece of lower
+///   value (P < N = B < R < Q), or attacked and not defended by its own side
+///   (plain attack sets, kings count, no x-rays). The first-order
+///   static-exchange signal ("this piece can be won"); at most 30 rows.
+///
+/// The property does not depend on the perspective, so both perspectives
+/// activate the same pieces (each in its own orientation). Threats change
+/// non-locally but rarely (about one row per ply), so they ride in the lazy
+/// accumulator stack: materialising a ply derives its piece bitboards from
+/// the ply below plus the move's delta, computes its threat bitboards (only
+/// for plies an eval needs) and adds the changed threat rows in the same
+/// update pass as the move's piece rows (output-fused for the evaluated
+/// ply). The finny table keeps threat bitboards too, so a king-bucket
+/// refresh applies only the threat rows that differ from the cached
+/// position's.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[allow(dead_code)]
+pub(crate) enum ThreatMode {
+    None,
+    EnPrise,
+}
+
+impl ThreatMode {
+    pub(crate) const fn blocks(self) -> usize {
+        match self {
+            ThreatMode::None => 0,
+            ThreatMode::EnPrise => 1,
+        }
+    }
+}
+
+/// The threat inputs the engine runs. Switching it changes the net format
+/// (`blocks()` x 768 extra FT rows after the king buckets' rows): embed a
+/// net trained with the same `--threats`.
+pub(crate) const THREATS: ThreatMode = ThreatMode::None;
+
+/// Threat bitboards `[colour][kind]` (kings never): the pieces whose threat
+/// row is active.
+pub(crate) type ThreatBBs = [[u64; 5]; 2];
+
+const NO_THREATS: ThreatBBs = [[0; 5]; 2];
+
+/// The threat bitboards of a position for `mode` (all 0 for `None`). The
+/// same definition as `threat_mask` in the trainers.
+#[inline]
+pub(crate) fn threat_bbs(bb: &PieceBBs, mode: ThreatMode) -> ThreatBBs {
+    if mode == ThreatMode::None {
+        return NO_THREATS;
+    }
+    let occ = bb[0].iter().chain(bb[1].iter()).fold(0, |a, &x| a | x);
+    let maps = [threat_maps_bb(bb, 0, occ), threat_maps_bb(bb, 1, occ)];
+    let mut t = NO_THREATS;
+    for c in 0..2 {
+        let (e, own) = (&maps[1 - c], &maps[c]);
+        let p = &bb[c];
+        let hanging = e.all & !own.all;
+        t[c] = [p[0] & hanging, p[1] & (e.pawn | hanging), p[2] & (e.pawn | hanging), p[3] & (e.minor | hanging), p[4] & (e.rook | hanging)];
+    }
+    t
+}
+
 /// A king layout as a type, so the accumulator code is monomorphised per
 /// layout: the active one compiles to exactly the old code when it has one
-/// unmirrored bucket, and tests can drive other layouts side by side.
+/// unmirrored bucket, and tests can drive other layouts side by side. The
+/// threat mode rides along (`TH`, off unless a type sets it).
 pub(crate) trait Layout: Clone {
     const L: KingLayout;
     const KB: usize = layout_buckets(&Self::L);
     /// Whether a king move can change its perspective's feature block.
     const REFRESH: bool = Self::KB > 1 || Self::L.mirror;
+    const TH: ThreatMode = ThreatMode::None;
+    /// Threat blocks of 768 rows after the `KB * 768` king-bucket rows.
+    const TB: usize = Self::TH.blocks();
 }
 
 #[derive(Clone, Copy)]
 pub(crate) struct Active;
 impl Layout for Active {
     const L: KingLayout = KING_LAYOUT;
+    const TH: ThreatMode = THREATS;
 }
 
 /// Input buckets of the active layout.
 pub(crate) const KB: usize = layout_buckets(&KING_LAYOUT);
+/// Threat blocks of the active net.
+pub(crate) const TB: usize = THREATS.blocks();
 
-/// Bytes in a net file with `kb` king buckets:
-/// (kb*768*H + H + BUCKETS*2H + BUCKETS) little-endian i16.
-pub(crate) const fn net_bytes(kb: usize) -> usize {
-    (kb * INPUTS * H + H + BUCKETS * (2 * H + 1) + if HEAD { head::HEAD_WORDS } else { 0 }) * 2
+/// Bytes in a net file with `blocks` blocks of 768 FT rows (king buckets
+/// plus threat blocks): (blocks*768*H + H + BUCKETS*2H + BUCKETS [+ head])
+/// little-endian i16.
+pub(crate) const fn net_bytes(blocks: usize) -> usize {
+    (blocks * INPUTS * H + H + BUCKETS * (2 * H + 1) + if HEAD { head::HEAD_WORDS } else { 0 }) * 2
 }
 
-/// Bytes in a net file for the active layout.
+/// Bytes in a net file for the active layout (and threat inputs).
 #[allow(dead_code)]
-pub(crate) const NET_BYTES: usize = net_bytes(KB);
+pub(crate) const NET_BYTES: usize = net_bytes(KB + TB);
 
 /// A perspective's king context: feature block offset (`bucket * 768`) and
 /// the square xor (7 when mirrored).
@@ -279,7 +358,7 @@ impl std::ops::Deref for AlignedI16 {
 #[derive(Clone)]
 pub(crate) struct Network {
     /// Feature-major: weights of feature f are `ft_w[f*H .. (f+1)*H]`,
-    /// `kb * 768` features.
+    /// `kb * 768` features (`kb` = king buckets + threat blocks, threat rows last).
     ft_w: AlignedI16,
     kb: usize,
     ft_b: [i16; H],
@@ -294,15 +373,15 @@ pub(crate) struct Network {
 }
 
 impl Network {
-    /// A net for the active king layout.
+    /// A net for the active king layout (and threat inputs).
     pub(crate) fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
-        Self::from_bytes_kb(bytes, KB)
+        Self::from_bytes_kb(bytes, KB + TB)
     }
 
     pub(crate) fn from_bytes_kb(bytes: &[u8], kb: usize) -> Result<Self, String> {
         if bytes.len() != net_bytes(kb) {
             return Err(format!(
-                "net is {} bytes, expected {} (H={H}, {kb} king bucket(s), {BUCKETS} output bucket(s))",
+                "net is {} bytes, expected {} (H={H}, {kb} block(s) of 768 FT rows = king buckets + threat blocks; this build: {KB} + {TB}, {BUCKETS} output bucket(s))",
                 bytes.len(),
                 net_bytes(kb)
             ));
@@ -355,7 +434,7 @@ impl Network {
     /// `out_range` bounds |out_w|; > 127 exercises the wide (i64) output path.
     #[cfg(test)]
     pub(crate) fn random(seed: u64, ft_range: i16, out_range: i16) -> Self {
-        Self::random_kb(seed, ft_range, out_range, KB)
+        Self::random_kb(seed, ft_range, out_range, KB + TB)
     }
 
     #[cfg(test)]
@@ -417,8 +496,9 @@ impl Accumulator {
         Self::refresh_with::<Active>(net, board)
     }
 
+    /// From scratch: piece rows, and threat rows when `L::TB > 0`.
     pub(crate) fn refresh_with<L: Layout>(net: &Network, board: &Board) -> Self {
-        debug_assert_eq!(net.kb, L::KB);
+        debug_assert_eq!(net.kb, L::KB + L::TB);
         let ctx = [board_ctx::<L>(board, Color::White), board_ctx::<L>(board, Color::Black)];
         let mut acc = Self { v: [net.ft_b; 2] };
         for sq in 0..64u8 {
@@ -426,6 +506,18 @@ impl Accumulator {
                 for (pi, persp) in [Color::White, Color::Black].into_iter().enumerate() {
                     let row = net.row(feature(persp, p, sq, ctx[pi]));
                     for (a, w) in acc.v[pi].iter_mut().zip(row.iter()) {
+                        *a = a.wrapping_add(*w);
+                    }
+                }
+            }
+        }
+        if L::TB > 0 {
+            let tb = threat_bbs(&board.bb.pieces, L::TH);
+            for (pi, persp) in [Color::White, Color::Black].into_iter().enumerate() {
+                let mut adds = [0u16; 32];
+                let (na, _) = threat_diff::<L>(persp, ctx[pi].flip, &NO_THREATS, &tb, &mut adds, &mut []);
+                for &f in &adds[..na] {
+                    for (a, w) in acc.v[pi].iter_mut().zip(net.row(f as usize).iter()) {
                         *a = a.wrapping_add(*w);
                     }
                 }
@@ -446,14 +538,19 @@ type PieceBBs = [[u64; 6]; 2];
 struct CacheEntry {
     acc: [i16; H],
     bb: PieceBBs,
+    /// The threat bitboards `acc` includes (`L::TB > 0` only).
+    tb: ThreatBBs,
 }
 
 /// Refresh perspective `persp` in king context `k` for the position `bb`
-/// through its cache entry; the result goes to `out` and the entry.
+/// (with threat bitboards `tb` when `L::TB > 0`) through its cache entry;
+/// the result goes to `out` and the entry.
 /// Exact: wrapping i16 sums do not depend on the order of the rows.
-fn refresh_cached(net: &Network, e: &mut CacheEntry, persp: Color, k: KingCtx, bb: &PieceBBs, out: &mut [i16; H]) {
-    let mut adds = [0usize; 32];
-    let mut subs = [0usize; 32];
+fn refresh_cached<L: Layout>(net: &Network, e: &mut CacheEntry, persp: Color, k: KingCtx, bb: &PieceBBs, tb: &ThreatBBs, out: &mut [i16; H]) {
+    // 32 pieces, plus up to 30 threat rows each way.
+    const N: usize = 32 + 32;
+    let mut adds = [0usize; N];
+    let mut subs = [0usize; N];
     let (mut na, mut ns) = (0, 0);
     for c in 0..2 {
         for t in 0..6 {
@@ -472,12 +569,26 @@ fn refresh_cached(net: &Network, e: &mut CacheEntry, persp: Color, k: KingCtx, b
             debug_assert!(a == 0 && s == 0, "more than 32 pieces");
         }
     }
+    if L::TB > 0 {
+        let mut ta = [0u16; 32];
+        let mut ts = [0u16; 32];
+        let (xa, xs) = threat_diff::<L>(persp, k.flip, &e.tb, tb, &mut ta, &mut ts);
+        for x in 0..xa {
+            adds[na + x] = ta[x] as usize;
+        }
+        for x in 0..xs {
+            subs[ns + x] = ts[x] as usize;
+        }
+        na += xa;
+        ns += xs;
+        e.tb = *tb;
+    }
     let (mut i, mut j) = (0, 0);
     while i < na || j < ns {
         let ka = (na - i).min(4);
         let ks = (ns - j).min(4);
-        let ar: [&[i16; H]; 4] = std::array::from_fn(|x| net.row(adds[(i + x.min(ka.saturating_sub(1))).min(31)]));
-        let sr: [&[i16; H]; 4] = std::array::from_fn(|x| net.row(subs[(j + x.min(ks.saturating_sub(1))).min(31)]));
+        let ar: [&[i16; H]; 4] = std::array::from_fn(|x| net.row(adds[(i + x.min(ka.saturating_sub(1))).min(N - 1)]));
+        let sr: [&[i16; H]; 4] = std::array::from_fn(|x| net.row(subs[(j + x.min(ks.saturating_sub(1))).min(N - 1)]));
         // In place on the entry, every chunk also stored to `out` (the last
         // one's stores leave it final), so neither side needs a copy.
         let acc = e.acc.as_mut_ptr();
@@ -491,6 +602,105 @@ fn refresh_cached(net: &Network, e: &mut CacheEntry, persp: Color, k: KingCtx, b
         *out = e.acc;
     }
     e.bb = *bb;
+}
+
+/// Threat feature for piece (colour index `c`, kind) on `sq`, perspective
+/// `persp` with square xor `flip`: after the king-bucket rows, not bucketed.
+#[inline(always)]
+fn threat_feature<L: Layout>(persp: Color, c: usize, kind: usize, sq: u8, flip: u8) -> usize {
+    L::KB * INPUTS + feature_ck(persp, c, kind, sq, KingCtx { base: 0, flip })
+}
+
+/// Indices of the threat rows of perspective `persp` (square xor `flip`)
+/// set in `new` but not in `old` (into `adds`) and the reverse (into
+/// `subs`); returns the counts (at most 30 each: kings never have one).
+#[inline(always)]
+fn threat_diff<L: Layout>(persp: Color, flip: u8, old: &ThreatBBs, new: &ThreatBBs, adds: &mut [u16], subs: &mut [u16]) -> (usize, usize) {
+    let (mut na, mut ns) = (0, 0);
+    for c in 0..2 {
+        for k in 0..5 {
+            let (n, o) = (new[c][k], old[c][k]);
+            if n == o {
+                continue;
+            }
+            let (mut a, mut r) = (n & !o, o & !n);
+            while a != 0 {
+                if na < adds.len() {
+                    adds[na] = threat_feature::<L>(persp, c, k, a.trailing_zeros() as u8, flip) as u16;
+                }
+                na += 1;
+                a &= a - 1;
+            }
+            while r != 0 {
+                if ns < subs.len() {
+                    subs[ns] = threat_feature::<L>(persp, c, k, r.trailing_zeros() as u8, flip) as u16;
+                }
+                ns += 1;
+                r &= r - 1;
+            }
+        }
+    }
+    (na.min(adds.len()), ns.min(subs.len()))
+}
+
+/// An all-zero FT row: pads row lists up to a fixed kernel shape (adding
+/// zero is exact).
+#[repr(C, align(64))]
+struct ZeroRow([i16; H]);
+static ZERO_ROW: ZeroRow = ZeroRow([0; H]);
+
+/// Row `i` of `l`, or the zero row past its end.
+#[inline(always)]
+fn pad<'a>(l: &[&'a [i16; H]], i: usize) -> &'a [i16; H] {
+    if i < l.len() {
+        l[i]
+    } else {
+        &ZERO_ROW.0
+    }
+}
+
+/// Rows a threat ply adds / removes per perspective (piece rows + threat
+/// rows): 2 + 30 at most.
+const MAX_ROWS: usize = 34;
+
+/// `run(out, src, adds, subs)` for row lists of any length (at least one
+/// add and one sub, as every move has): the update kernels unroll only the
+/// shapes 1+1, 1+2 and 2+2, so shorter lists are zero-padded to the next
+/// of those, and rows past the first 2 + 2 go into a temporary first (in
+/// 4 + 4 chunks), from which the one fused pass (`run`) starts.
+#[inline(always)]
+fn run_list(run: &mut impl FnMut(&mut [i16; H], &[i16; H], &[&[i16; H]], &[&[i16; H]]) -> i64, out: &mut [i16; H], src: &[i16; H], adds: &[&[i16; H]], subs: &[&[i16; H]]) -> i64 {
+    let (na, ns) = (adds.len(), subs.len());
+    if na <= 1 && ns <= 1 {
+        return run(out, src, &[pad(adds, 0)], &[pad(subs, 0)]);
+    }
+    if na <= 1 && ns <= 2 {
+        return run(out, src, &[pad(adds, 0)], &[pad(subs, 0), pad(subs, 1)]);
+    }
+    if na <= 2 && ns <= 2 {
+        return run(out, src, &[pad(adds, 0), pad(adds, 1)], &[pad(subs, 0), pad(subs, 1)]);
+    }
+    run_list_long(run, out, src, adds, subs)
+}
+
+/// `run_list` for more than 2 adds or subs: out of line, so the hot path
+/// keeps a small frame.
+#[inline(never)]
+fn run_list_long(run: &mut impl FnMut(&mut [i16; H], &[i16; H], &[&[i16; H]], &[&[i16; H]]) -> i64, out: &mut [i16; H], src: &[i16; H], adds: &[&[i16; H]], subs: &[&[i16; H]]) -> i64 {
+    let (na, ns) = (adds.len(), subs.len());
+    let mut tmp = *src;
+    let (mut i, mut j) = (2, 2);
+    while i < na || j < ns {
+        let ka = na.saturating_sub(i).min(4);
+        let ks = ns.saturating_sub(j).min(4);
+        let t = tmp.as_mut_ptr();
+        // SAFETY: all three pointers cover H i16s; the kernel reads each
+        // lane of `t` before storing it.
+        unsafe { simd::update_dual(t, t, t, &adds[i.min(na)..i.min(na) + ka], &subs[j.min(ns)..j.min(ns) + ks]) };
+        i += 4;
+        j += 4;
+    }
+    run(out, &tmp, &[pad(adds, 0), pad(adds, 1)], &[pad(subs, 0), pad(subs, 1)])
 }
 
 /// Feature changes of one move: at most two additions and two removals
@@ -552,7 +762,13 @@ fn move_delta(board: &Board, mv: Move) -> Delta {
 
 /// Piece bitboards after `d` is applied to `board`.
 fn bb_after(board: &Board, d: &Delta) -> PieceBBs {
-    let mut bb = board.bb.pieces;
+    bb_apply(&board.bb.pieces, d)
+}
+
+/// Piece bitboards `bb` after `d`.
+#[inline(always)]
+fn bb_apply(bb: &PieceBBs, d: &Delta) -> PieceBBs {
+    let mut bb = *bb;
     for &(sq, p) in d.sub[..d.n_sub].iter().chain(d.add[..d.n_add].iter()) {
         let p = p.unwrap();
         bb[p.color as usize][p.kind as usize] ^= 1u64 << sq;
@@ -564,7 +780,9 @@ fn bb_after(board: &Board, d: &Delta) -> PieceBBs {
 /// entry below, and the accumulator it yields once materialised. With king
 /// buckets (`L::REFRESH`) also each perspective's king context after the
 /// move and whether it needs a refresh; `bb` (the post-move pieces) is only
-/// written when one does.
+/// written when one does. With threat inputs `bb` and `tb` (its threat
+/// bitboards) are instead filled in for every ply when it is materialised
+/// (from the ply below and the delta), root included.
 #[derive(Clone, Copy)]
 struct Slot {
     acc: Accumulator,
@@ -572,6 +790,7 @@ struct Slot {
     ctx: [KingCtx; 2],
     refresh: [bool; 2],
     bb: PieceBBs,
+    tb: ThreatBBs,
 }
 
 impl Slot {
@@ -581,6 +800,7 @@ impl Slot {
         ctx: [KingCtx::ZERO; 2],
         refresh: [false; 2],
         bb: [[0; 6]; 2],
+        tb: NO_THREATS,
     };
 }
 
@@ -617,9 +837,9 @@ impl<L: Layout> Eq for NnueState<L> {}
 
 impl<L: Layout> NnueState<L> {
     pub(crate) fn new(net: Arc<Network>, board: &Board) -> Self {
-        assert_eq!(net.kb, L::KB, "net has {} king buckets, layout needs {}", net.kb, L::KB);
+        assert_eq!(net.kb, L::KB + L::TB, "net has {} FT blocks, layout needs {} + {} threat", net.kb, L::KB, L::TB);
         let cache = if L::REFRESH {
-            vec![CacheEntry { acc: net.ft_b, bb: [[0; 6]; 2] }; 2 * L::KB * 2]
+            vec![CacheEntry { acc: net.ft_b, bb: [[0; 6]; 2], tb: NO_THREATS }; 2 * L::KB * 2]
         } else {
             Vec::new()
         };
@@ -643,6 +863,10 @@ impl<L: Layout> NnueState<L> {
         self.computed.set(0);
         let stack = self.stack.get_mut();
         stack[0].acc = Accumulator::refresh_with::<L>(&self.net, board);
+        if L::TB > 0 {
+            stack[0].bb = board.bb.pieces;
+            stack[0].tb = threat_bbs(&board.bb.pieces, L::TH);
+        }
         if L::REFRESH {
             stack[0].ctx = [board_ctx::<L>(board, Color::White), board_ctx::<L>(board, Color::Black)];
         }
@@ -678,7 +902,9 @@ impl<L: Layout> NnueState<L> {
                 if k != prev[pi] {
                     slot.ctx[pi] = k;
                     slot.refresh[pi] = true;
-                    slot.bb = bb_after(board, &delta);
+                    if L::TB == 0 {
+                        slot.bb = bb_after(board, &delta);
+                    }
                 }
             }
         }
@@ -732,7 +958,10 @@ impl<L: Layout> NnueState<L> {
         let net = &*self.net;
         while k < target {
             let (lo, hi) = stack.split_at_mut(k + 1);
-            apply_delta::<L>(net, &lo[k].acc, &mut hi[0], &self.cache);
+            if L::TB > 0 {
+                threat_ply::<L>(&lo[k], &mut hi[0]);
+            }
+            apply_delta::<L>(net, &lo[k], &mut hi[0], &self.cache);
             k += 1;
         }
         self.computed.set(k);
@@ -752,22 +981,25 @@ impl<L: Layout> NnueState<L> {
             let b = bucket(pieces);
             let mut stack = self.stack.borrow_mut();
             let (lo, hi) = stack.split_at_mut(self.top);
+            if L::TB > 0 {
+                threat_ply::<L>(&lo[k], &mut hi[0]);
+            }
             if HEAD {
                 // The update also writes the head's L1 input (and, unless
                 // SKIP, the linear output sum) in the same pass.
                 return head::with_scratch(|sc| {
                     sc.n = 0;
                     let sum = if head::SKIP {
-                        apply_delta_with::<L, false>(net, &lo[k].acc, &mut hi[0], &self.cache, stm, b, Some(&mut *sc))
+                        apply_delta_with::<L, false>(net, &lo[k], &mut hi[0], &self.cache, stm, b, Some(&mut *sc))
                     } else {
-                        apply_delta_with::<L, true>(net, &lo[k].acc, &mut hi[0], &self.cache, stm, b, Some(&mut *sc))
+                        apply_delta_with::<L, true>(net, &lo[k], &mut hi[0], &self.cache, stm, b, Some(&mut *sc))
                     };
                     self.computed.set(self.top);
                     let h = net.head.as_ref().expect("HEAD net without head").forward_scratch(b, sc);
                     head::finish(net.out_b[b], sum, h, EVAL_LIMIT)
                 });
             }
-            let sum = apply_delta_with::<L, true>(net, &lo[k].acc, &mut hi[0], &self.cache, stm, b, None);
+            let sum = apply_delta_with::<L, true>(net, &lo[k], &mut hi[0], &self.cache, stm, b, None);
             self.computed.set(self.top);
             return finish(net, b, sum);
         }
@@ -777,10 +1009,19 @@ impl<L: Layout> NnueState<L> {
     }
 }
 
+/// Threat inputs: `dst`'s piece and threat bitboards from `src`'s and the move.
+#[inline(always)]
+fn threat_ply<L: Layout>(src: &Slot, dst: &mut Slot) {
+    dst.bb = bb_apply(&src.bb, &dst.delta);
+    dst.tb = threat_bbs(&dst.bb, L::TH);
+}
+
 /// `dst.acc = src + dst.delta`, both perspectives in one copy-and-update
 /// pass; a perspective marked for refresh is rebuilt from the finny table.
+/// With threat inputs (`threat_ply` filled `dst.bb` / `dst.tb`) the
+/// changed threat rows join the move's rows in the same pass.
 #[inline(always)]
-fn apply_delta<L: Layout>(net: &Network, src: &Accumulator, dst: &mut Slot, cache: &RefCell<Vec<CacheEntry>>) {
+fn apply_delta<L: Layout>(net: &Network, src: &Slot, dst: &mut Slot, cache: &RefCell<Vec<CacheEntry>>) {
     apply_delta_with::<L, false>(net, src, dst, cache, Color::White, 0, None);
 }
 
@@ -792,7 +1033,7 @@ fn apply_delta<L: Layout>(net: &Network, src: &Accumulator, dst: &mut Slot, cach
 #[inline(always)]
 fn apply_delta_with<L: Layout, const EVAL: bool>(
     net: &Network,
-    src: &Accumulator,
+    src_slot: &Slot,
     dst: &mut Slot,
     cache: &RefCell<Vec<CacheEntry>>,
     stm: Color,
@@ -800,7 +1041,9 @@ fn apply_delta_with<L: Layout, const EVAL: bool>(
     mut act: Option<&mut head::Scratch>,
 ) -> i64 {
     let d = dst.delta;
+    let src = &src_slot.acc;
     let mut sum = 0i64;
+    let threats = L::TB > 0 && src_slot.tb != dst.tb;
     for (pi, persp) in [Color::White, Color::Black].into_iter().enumerate() {
         let w = if EVAL { out_half(net, b, persp == stm) } else { &net.ft_b };
         let k = if L::REFRESH { dst.ctx[pi] } else { KingCtx::ZERO };
@@ -808,7 +1051,8 @@ fn apply_delta_with<L: Layout, const EVAL: bool>(
         if L::REFRESH && dst.refresh[pi] {
             let mut c = cache.borrow_mut();
             let bb = dst.bb;
-            refresh_cached(net, &mut c[pi * 2 * L::KB + k.slot()], persp, k, &bb, &mut dst.acc.v[pi]);
+            let tb = dst.tb;
+            refresh_cached::<L>(net, &mut c[pi * 2 * L::KB + k.slot()], persp, k, &bb, &tb, &mut dst.acc.v[pi]);
             if EVAL {
                 sum += simd::screlu_dot(&dst.acc.v[pi], w);
             }
@@ -822,7 +1066,7 @@ fn apply_delta_with<L: Layout, const EVAL: bool>(
         let a0 = f(d.add[0]);
         let s0 = f(d.sub[0]);
         let (s, o) = (&src.v[pi], &mut dst.acc.v[pi]);
-        let mut run = |o: &mut [i16; H], adds: &[&[i16; H]], subs: &[&[i16; H]]| -> i64 {
+        let mut run = |o: &mut [i16; H], s: &[i16; H], adds: &[&[i16; H]], subs: &[&[i16; H]]| -> i64 {
             if let Some(a) = act.as_deref_mut() {
                 let hx = head::CHUNKS * 2;
                 let (x, nnz) = (&mut a.x.0[half * hx..(half + 1) * hx], &mut a.nnz);
@@ -837,10 +1081,37 @@ fn apply_delta_with<L: Layout, const EVAL: bool>(
                 0
             }
         };
+        if threats {
+            // The move's piece rows, then the changed threat rows.
+            let (mut ta, mut ts) = ([0u16; 32], [0u16; 32]);
+            let (xa, xs) = threat_diff::<L>(persp, k.flip, &src_slot.tb, &dst.tb, &mut ta, &mut ts);
+            let z: &[i16; H] = &ZERO_ROW.0;
+            let (pa, ps) = (d.n_add, d.n_sub);
+            let adds: [&[i16; H]; MAX_ROWS] = std::array::from_fn(|i| {
+                if i < pa {
+                    f(d.add[i])
+                } else if i < pa + xa {
+                    net.row(ta[i - pa] as usize)
+                } else {
+                    z
+                }
+            });
+            let subs: [&[i16; H]; MAX_ROWS] = std::array::from_fn(|i| {
+                if i < ps {
+                    f(d.sub[i])
+                } else if i < ps + xs {
+                    net.row(ts[i - ps] as usize)
+                } else {
+                    z
+                }
+            });
+            sum += run_list(&mut run, o, s, &adds[..pa + xa], &subs[..ps + xs]);
+            continue;
+        }
         sum += match (d.n_add, d.n_sub) {
-            (1, 1) => run(o, &[a0], &[s0]),
-            (1, 2) => run(o, &[a0], &[s0, f(d.sub[1])]),
-            (2, 2) => run(o, &[a0, f(d.add[1])], &[s0, f(d.sub[1])]),
+            (1, 1) => run(o, s, &[a0], &[s0]),
+            (1, 2) => run(o, s, &[a0], &[s0, f(d.sub[1])]),
+            (2, 2) => run(o, s, &[a0, f(d.add[1])], &[s0, f(d.sub[1])]),
             _ => unreachable!(),
         };
     }
@@ -1889,7 +2160,20 @@ mod tests {
                 const L: KingLayout = $l;
             }
         };
+        ($name:ident, $l:expr, $th:expr) => {
+            #[derive(Clone, Copy)]
+            struct $name;
+            impl Layout for $name {
+                const L: KingLayout = $l;
+                const TH: ThreatMode = $th;
+            }
+        };
     }
+    layout!(None1Ep, LAYOUT_NONE, ThreatMode::EnPrise);
+    layout!(M1Ep, LAYOUT_M1, ThreatMode::EnPrise);
+    layout!(Kb4Ep, LAYOUT_KB4, ThreatMode::EnPrise);
+    layout!(Kb8mEp, LAYOUT_KB8M, ThreatMode::EnPrise);
+    layout!(Kb16mEp, LAYOUT_KB16M, ThreatMode::EnPrise);
     layout!(None1, LAYOUT_NONE);
     layout!(M1, LAYOUT_M1);
     layout!(Kb4, LAYOUT_KB4);
@@ -1986,10 +2270,30 @@ mod tests {
     /// across buckets and the mirror line) match a from-scratch refresh
     /// over random games, for every layout.
     fn incremental_matches_refresh_for<L: Layout>(seed: u64) {
-        let net = Arc::new(Network::random_kb(seed, 64, 100, L::KB));
+        let net = Arc::new(Network::random_kb(seed, 64, 100, L::KB + L::TB));
         let mut next = rng(seed * 31 + 5);
         let mut legal = Vec::new();
         let (mut king_moves, mut refreshes, mut flips) = (0, 0, 0);
+        // Piece + threat rows of `board`, independently of `refresh_with`.
+        let scratch = |board: &Board| {
+            let ctx = [board_ctx::<L>(board, Color::White), board_ctx::<L>(board, Color::Black)];
+            let mut a = Accumulator { v: [net.ft_b; 2] };
+            let t = threat_scratch::<L>(&net, board);
+            for (pi, persp) in [Color::White, Color::Black].into_iter().enumerate() {
+                for sq in 0..64u8 {
+                    if let Some(p) = board.squares[sq as usize] {
+                        for (x, w) in a.v[pi].iter_mut().zip(net.row(feature(persp, p, sq, ctx[pi])).iter()) {
+                            *x = x.wrapping_add(*w);
+                        }
+                    }
+                }
+                for (x, y) in a.v[pi].iter_mut().zip(t[pi].iter()) {
+                    *x = x.wrapping_add(*y);
+                }
+            }
+            a
+        };
+        let mut threat_rows = 0usize;
         let fens = [
             FENS[0],
             FENS[2],
@@ -2045,12 +2349,21 @@ mod tests {
                         assert!(st.current().v == full.v, "after {}", move_to_uci(mv));
                     }
                 }
+                if L::TB > 0 && next() % 3 == 0 {
+                    let want = scratch(&board);
+                    assert!(Accumulator::refresh_with::<L>(&net, &board).v == want.v);
+                    let tb = threat_bbs(&board.bb.pieces, L::TH);
+                    threat_rows += tb.iter().flatten().map(|x| x.count_ones() as usize).sum::<usize>();
+                }
             }
             while let Some((mv, undo)) = history.pop() {
                 board.undo_move(mv, undo);
                 st.pop();
                 assert!(st.current().v == Accumulator::refresh_with::<L>(&net, &board).v);
             }
+        }
+        if L::TB > 0 {
+            assert!(threat_rows > 2_000, "{threat_rows}");
         }
         assert!(king_moves > 1000, "{king_moves}");
         if L::REFRESH {
@@ -2059,6 +2372,183 @@ mod tests {
         if L::L.mirror {
             assert!(flips > 100, "{flips}");
         }
+    }
+
+
+    /// Threat accumulators of `board` from scratch (tests).
+    fn threat_scratch<L: Layout>(net: &Network, board: &Board) -> [[i16; H]; 2] {
+        let bbs = threat_bbs(&board.bb.pieces, L::TH);
+        let mut out = [[0i16; H]; 2];
+        for (pi, persp) in [Color::White, Color::Black].into_iter().enumerate() {
+            let flip = board_ctx::<L>(board, persp).flip;
+            for c in 0..2 {
+                for k in 0..5 {
+                    let mut x = bbs[c][k];
+                    while x != 0 {
+                        let row = net.row(threat_feature::<L>(persp, c, k, x.trailing_zeros() as u8, flip));
+                        for (a, w) in out[pi].iter_mut().zip(row.iter()) {
+                            *a = a.wrapping_add(*w);
+                        }
+                        x &= x - 1;
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Threat accumulators (diffed per materialised ply, fused with the
+    /// output and the head, kept in the finny table across king-bucket
+    /// refreshes) match a from-scratch build, with and without king
+    /// buckets and mirroring.
+    #[test]
+    fn threat_inputs_incremental_matches_scratch() {
+        incremental_matches_refresh_for::<None1Ep>(21);
+        incremental_matches_refresh_for::<M1Ep>(23);
+        incremental_matches_refresh_for::<Kb4Ep>(25);
+        incremental_matches_refresh_for::<Kb8mEp>(26);
+        incremental_matches_refresh_for::<Kb16mEp>(27);
+    }
+
+    /// `run_list` (padded fixed shapes, long lists through a temporary) against
+    /// the scalar kernel, with and without the fused output sum.
+    #[test]
+    fn run_list_matches_scalar() {
+        let net = Network::random_kb(9, 2000, 100, 2);
+        let mut next = rng(99);
+        let w = out_half(&net, 3, true);
+        for na in 1..14 {
+            for ns in 1..14 {
+                let adds: Vec<&[i16; H]> = (0..na).map(|_| net.row((next() % 1536) as usize)).collect();
+                let subs: Vec<&[i16; H]> = (0..ns).map(|_| net.row((next() % 1536) as usize)).collect();
+                let src = *net.row((next() % 1536) as usize);
+                let mut want = [0i16; H];
+                scalar::update(&mut want, &src, &adds, &subs);
+                let mut got = [0i16; H];
+                let mut plain = |o: &mut [i16; H], s: &[i16; H], a: &[&[i16; H]], b: &[&[i16; H]]| {
+                    update(o, s, a, b);
+                    0
+                };
+                assert_eq!(run_list(&mut plain, &mut got, &src, &adds, &subs), 0);
+                assert!(got == want, "{na} + {ns}");
+                let mut got = [0i16; H];
+                let mut dot = |o: &mut [i16; H], s: &[i16; H], a: &[&[i16; H]], b: &[&[i16; H]]| simd::update_dot(o, s, a, b, w);
+                assert_eq!(run_list(&mut dot, &mut got, &src, &adds, &subs), scalar::screlu_dot_wide(&want, w), "{na} + {ns}");
+                assert!(got == want, "{na} + {ns} (fused)");
+            }
+        }
+    }
+
+    /// Hand-checked threat bitboards; `tools/nnue-trainer` has the same cases.
+    #[test]
+    fn threat_bbs_hand_checked() {
+        let bit = |s: u32| 1u64 << s;
+        let mut b = Board::new();
+        // W Ke1 Rh1 Ne4 Pc4, B Ke8 Pd5 Bc6 Rf6.
+        b.set_fen("4k3/8/2b2r2/3p4/2P1N3/8/8/4K2R w - - 0 1");
+        let (c4, e4, f6) = (26, 28, 45);
+        let ep = threat_bbs(&b.bb.pieces, ThreatMode::EnPrise);
+        // White: c4 pawn attacked by d5 and undefended; e4 knight attacked by a pawn.
+        assert_eq!(ep[0], [bit(c4), bit(e4), 0, 0, 0]);
+        // Black: f6 rook attacked by a knight; d5 pawn attacked by a pawn but defended by c6.
+        assert_eq!(ep[1], [0, 0, 0, bit(f6), 0]);
+        assert_eq!(threat_bbs(&b.bb.pieces, ThreatMode::None), NO_THREATS);
+        // Feature indices (as the trainer's `threat_mask_hand_checked`):
+        // the block follows the king buckets; same orientation and flip as pieces.
+        let (w, bl) = (Color::White, Color::Black);
+        assert_eq!(threat_feature::<None1Ep>(w, 0, 0, c4 as u8, 0), 768 + 26);
+        assert_eq!(threat_feature::<None1Ep>(w, 1, 3, f6 as u8, 0), 768 + 384 + 192 + 45);
+        assert_eq!(threat_feature::<None1Ep>(bl, 1, 3, f6 as u8, 0), 768 + 192 + 21);
+        assert_eq!(threat_feature::<None1Ep>(bl, 0, 1, e4 as u8, 0), 768 + 384 + 64 + 36);
+        // kb8m (kings e1 / e8 -> flip 7): rows 8*768 + ...
+        assert_eq!(threat_feature::<Kb8mEp>(w, 0, 0, c4 as u8, 7), 8 * 768 + (26 ^ 7));
+        assert_eq!(threat_feature::<Kb8mEp>(w, 1, 3, f6 as u8, 7), 8 * 768 + 384 + 192 + (45 ^ 7));
+        assert_eq!(threat_feature::<Kb16mEp>(bl, 0, 1, e4 as u8, 7), 16 * 768 + 384 + 64 + (36 ^ 7));
+        // W Kg1 Pc3 Nd4 Qh5 Ra1, B Ra8 Rd8 Ke8 Bb6 Rh8.
+        b.set_fen("r2rk2r/8/1b6/7Q/3N4/2P5/8/R5K1 w - - 0 1");
+        let ep = threat_bbs(&b.bb.pieces, ThreatMode::EnPrise);
+        // Nd4: attackers Bb6 (equal) and Rd8 (higher), defended by c3 -> no.
+        // Qh5: attacked by Rh8 (lower) -> yes. Ra1: attacked by Ra8 (equal),
+        // undefended -> yes. Kings never.
+        assert_eq!(ep[0], [0, 0, 0, bit(0), bit(39)]);
+        // Ra8: attacked by Ra1 (equal) but defended by Rd8 -> no. Rh8:
+        // attacked by the queen (higher), undefended -> yes.
+        assert_eq!(ep[1], [0, 0, 0, bit(63), 0]);
+    }
+
+    /// `threat_bbs` against a naive definition (attacker lists from ray
+    /// walks over the mailbox) over random game positions.
+    #[test]
+    fn threat_bbs_match_naive() {
+        // Kinds of colour `by`'s pieces attacking `sq` (no x-rays).
+        fn attackers(board: &Board, sq: i32, by: Color) -> Vec<usize> {
+            let mut out = Vec::new();
+            for from in 0..64i32 {
+                let Some(p) = board.squares[from as usize] else { continue };
+                if p.color != by || from == sq {
+                    continue;
+                }
+                let (df, dr) = (sq % 8 - from % 8, sq / 8 - from / 8);
+                let hit = match p.kind {
+                    PieceType::Pawn => df.abs() == 1 && dr == if by == Color::White { 1 } else { -1 },
+                    PieceType::Knight => (df.abs(), dr.abs()) == (1, 2) || (df.abs(), dr.abs()) == (2, 1),
+                    PieceType::King => df.abs() <= 1 && dr.abs() <= 1,
+                    _ => {
+                        let diag = df.abs() == dr.abs();
+                        let ortho = df == 0 || dr == 0;
+                        let ok = match p.kind {
+                            PieceType::Bishop => diag,
+                            PieceType::Rook => ortho,
+                            _ => diag || ortho,
+                        };
+                        ok && {
+                            let step = df.signum() + 8 * dr.signum();
+                            let mut s = from + step;
+                            let mut clear = true;
+                            while s != sq {
+                                clear &= board.squares[s as usize].is_none();
+                                s += step;
+                            }
+                            clear
+                        }
+                    }
+                };
+                if hit {
+                    out.push(p.kind as usize);
+                }
+            }
+            out
+        }
+        let value = [1, 3, 3, 5, 9, 100];
+        let mut next = rng(77);
+        let mut legal = Vec::new();
+        let mut set = 0usize;
+        for game in 0..40 {
+            let mut board = Board::new();
+            board.set_fen(FENS[game % FENS.len()]);
+            for _ in 0..80 {
+                board.generate_legal_moves(false, &mut legal);
+                if legal.is_empty() {
+                    break;
+                }
+                board.make_move(legal[(next() as usize) % legal.len()]);
+                let ep = threat_bbs(&board.bb.pieces, ThreatMode::EnPrise);
+                for sq in 0..64 {
+                    let Some(p) = board.squares[sq as usize] else { continue };
+                    if p.kind == PieceType::King {
+                        continue;
+                    }
+                    let (c, k) = (p.color as usize, p.kind as usize);
+                    let by = attackers(&board, sq, p.color.opposite());
+                    let def = attackers(&board, sq, p.color);
+                    let lower = by.iter().any(|&a| value[a] < value[k]);
+                    let want = lower || (!by.is_empty() && def.is_empty());
+                    assert_eq!(ep[c][k] >> sq & 1 == 1, want, "en prise sq {sq} game {game}");
+                    set += want as usize;
+                }
+            }
+        }
+        assert!(set > 1000, "{set}");
     }
 
     #[test]
