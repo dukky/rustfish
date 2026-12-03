@@ -6,17 +6,7 @@
       "front": true
     }
   ],
-  "current": {
-    "branch": "nnue-g13ch1024kb16mh32pw",
-    "mode": "net-gate",
-    "front": true,
-    "test_id": "q-nnue-g13ch1024kb16mh32pw-1203-2002",
-    "sha": "3a5bdaa9b9e73a5dd698139a5990988afef35e68",
-    "base_sha": "31d732b8f00c80e355e89744b159e7297eb9bb5f",
-    "started": "2026-12-03T20:02:51Z",
-    "bench": 172818,
-    "evalhash": "248c85c4a1cc6558"
-  },
+  "current": null,
   "check_base": "169dcea743a01921d4792e76464759006fd85e8c",
   "merges_since_check": 0,
   "merges_since_ladder": 0,
