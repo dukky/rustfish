@@ -2,7 +2,8 @@
   "pending": [
     {
       "branch": "datagen-rule50div",
-      "mode": "speedup"
+      "mode": "speedup",
+      "front": true
     }
   ],
   "current": {

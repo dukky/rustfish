@@ -747,3 +747,4 @@
 {"base_sha": "22c702a2cabedf17eced8240004970504d2ba12e", "branch": "nnue-g13ch1024kb16mh32pw", "logged_at": "2026-12-03T20:17:37Z", "mode": "ltc", "outcome": "dispatched", "priority": {"rule": "front"}, "sha": "6b617dbd67de775fe81b400d5c0b9ab77ed96bea", "test_id": "q-nnue-g13ch1024kb16mh32pw-1203-2017"}
 {"branch": "fix-smp-followups", "logged_at": "2026-12-03T20:21:26Z", "mode": "speedup", "outcome": "requeued", "reason": "speedup merge refused: main moved"}
 {"branch": "fix-smp-followups", "logged_at": "2026-12-03T20:22:37Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "4eb4673ec22af32279a4259e419cb8e01a540734"}
+{"branch": "datagen-rule50div", "logged_at": "2026-12-03T20:23:20Z", "mode": "speedup", "outcome": "requeued", "reason": "speedup merge refused: main moved"}
