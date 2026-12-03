@@ -1,5 +1,11 @@
 {
-  "pending": [],
+  "pending": [
+    {
+      "branch": "fix-smp-followups",
+      "mode": "speedup",
+      "front": true
+    }
+  ],
   "current": {
     "branch": "nnue-g13ch1024kb16mh32pw",
     "mode": "ltc",
