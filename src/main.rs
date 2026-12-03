@@ -13,6 +13,7 @@ mod search;
 mod syzygy;
 mod tt;
 mod tune;
+mod tunables;
 mod uci;
 
 use std::cmp::Reverse;
@@ -32,7 +33,6 @@ use uci::{flush_stdout, handle_bench, handle_divide, handle_evalhash, spawn_inpu
 const MATE_SCORE: i32 = 30_000;
 const INF: i32 = 1_000_000;
 const MAX_PLY: usize = 128;
-const ASPIRATION_WINDOW: i32 = 35;
 
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
 pub(crate) enum BookStyle {
@@ -1308,6 +1308,7 @@ fn uci_main() {
             println!("option name NodeTmBase type spin default 175 min 110 max 300");
             println!("option name NodeTmScale type spin default 75 min 50 max 300");
             println!("option name Rule50Div type spin default 180 min 101 max 2000");
+            tunables::print_uci_options();
             println!("uciok");
             flush_stdout();
             continue;

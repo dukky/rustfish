@@ -207,7 +207,12 @@ pub(crate) fn handle_setoption(cmd: &str, engine: &mut EngineState) {
             "lmrmindepth" => engine.search_params.lmr_min_depth = v.clamp(1, 12),
             "lmrextradepth" => engine.search_params.lmr_extra_depth = v.clamp(1, 16),
             "rule50div" => engine.search_params.rule50_div = v.clamp(101, 2000),
-            _ => {}
+            _ => {
+                // SPSA builds (`--features tune`): the table depends on two of them.
+                if crate::tunables::set(n.as_str(), v) {
+                    engine.lmr_table = crate::search::build_lmr_table();
+                }
+            }
         }
     }
 

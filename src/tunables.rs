@@ -1,0 +1,103 @@
+//! Search constants that SPSA can tune (`cargo build --features tune`).
+//!
+//! Every entry is a function. In a normal build it returns the constant and
+//! inlines away, so play is unchanged and bench-identical. With the `tune`
+//! feature each one reads a relaxed atomic that `setoption name <Uci> value <v>`
+//! sets, and the `uci` command lists them as spin options, so
+//! `.github/workflows/spsa.yml` can tune them like the regular options.
+//!
+//! LMR adjustments are in 1/1024 ply (LMR_ONE = one ply): SPSA can move them by
+//! fractions of a ply, and the reduction is rounded once at the end.
+
+/// One ply in the fractional LMR units.
+pub(crate) const LMR_ONE: i32 = 1024;
+
+macro_rules! tunables {
+    ($($name:ident, $uci:literal, $default:expr, $min:expr, $max:expr;)*) => {
+        #[cfg(not(feature = "tune"))]
+        mod imp {
+            $(
+                #[inline(always)]
+                pub(crate) fn $name() -> i32 {
+                    $default
+                }
+            )*
+            pub(crate) fn set(_name: &str, _value: i32) -> bool {
+                false
+            }
+            pub(crate) fn print_uci_options() {}
+        }
+
+        #[cfg(feature = "tune")]
+        mod imp {
+            #[allow(non_upper_case_globals)]
+            mod cell {
+                use std::sync::atomic::AtomicI32;
+                $(pub(crate) static $name: AtomicI32 = AtomicI32::new($default);)*
+            }
+            $(
+                #[inline(always)]
+                pub(crate) fn $name() -> i32 {
+                    cell::$name.load(std::sync::atomic::Ordering::Relaxed)
+                }
+            )*
+            /// `name` is the UCI name in lower case; returns whether it was ours.
+            pub(crate) fn set(name: &str, value: i32) -> bool {
+                $(
+                    if name == $uci.to_ascii_lowercase() {
+                        cell::$name.store(value.clamp($min, $max), std::sync::atomic::Ordering::Relaxed);
+                        return true;
+                    }
+                )*
+                false
+            }
+            pub(crate) fn print_uci_options() {
+                $(println!("option name {} type spin default {} min {} max {}", $uci, $default, $min, $max);)*
+            }
+        }
+
+        pub(crate) use imp::*;
+
+        #[cfg(test)]
+        pub(crate) const ALL: &[(&str, i32, i32, i32)] = &[$(($uci, $default, $min, $max),)*];
+    };
+}
+
+tunables! {
+    // Singular extensions: minimum depth; margin below the TT score in 1/16 cp per ply.
+    se_min_depth, "SeMinDepth", 8, 4, 14;
+    se_margin_per_depth_16, "SeMarginPerDepth16", 32, 8, 96;
+    // ProbCut margin over beta.
+    probcut_margin, "ProbcutMargin", 190, 80, 400;
+    // SEE pruning: quiets below -margin * depth^2, captures below -margin * depth.
+    see_quiet_margin, "SeeQuietMargin", 20, 5, 60;
+    see_capture_margin, "SeeCaptureMargin", 100, 30, 250;
+    // Reverse futility: growth per ply past depth 3.
+    rfp_deep_step, "RfpDeepStep", 100, 40, 200;
+    // Root aspiration half-window (widened by 2x this per fail).
+    aspiration_window, "AspirationWindow", 35, 10, 100;
+    // History bonus = min(mul * depth, max).
+    history_bonus_mul, "HistoryBonusMul", 160, 64, 400;
+    history_bonus_max, "HistoryBonusMax", 1536, 512, 4096;
+    // LMR: table = round(ln d * ln m * 1000 / div + base / 1000), in plies.
+    lmr_table_div, "LmrTableDiv", 2000, 1200, 3500;
+    lmr_table_base, "LmrTableBase", 500, 0, 1000;
+    // LMR adjustments, 1/1024 ply each.
+    lmr_extra_1024, "LmrExtra1024", 1024, 0, 2048;
+    lmr_check_1024, "LmrCheck1024", 1024, 0, 2048;
+    lmr_priority_1024, "LmrPriority1024", 1024, 0, 2048;
+    lmr_child_eval_1024, "LmrChildEval1024", 1024, 0, 2048;
+    lmr_child_eval_margin, "LmrChildEvalMargin", 25, 0, 100;
+    // Rounding of the summed fractional reduction (512 = to nearest).
+    lmr_round_1024, "LmrRound1024", 512, 0, 1023;
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn defaults_inside_ranges() {
+        for &(name, d, lo, hi) in super::ALL {
+            assert!(lo <= d && d <= hi, "{name}");
+        }
+    }
+}

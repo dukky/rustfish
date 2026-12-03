@@ -4,8 +4,6 @@ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::Arc;
 
 // Singular extensions: minimum depth, and singular-beta margin per ply of depth.
-const SE_MIN_DEPTH: i32 = 8;
-const SE_MARGIN_PER_DEPTH: i32 = 2;
 // Iteration cap for timed searches; leaves MAX_PLY headroom for extensions and qsearch.
 const MAX_SEARCH_DEPTH: i32 = 64;
 // Sudden-death clocks are budgeted as if this many moves remain.
@@ -29,7 +27,6 @@ const IIR_MIN_DEPTH: i32 = 4;
 // Reverse futility pruning applies up to this depth; beyond the tunable d1..d3
 // margins it grows by RFP_DEEP_STEP per ply, and shrinks by a quarter when improving.
 const RFP_MAX_DEPTH: i32 = 7;
-const RFP_DEEP_STEP: i32 = 100;
 // Static-eval stack sentinel for nodes searched in check.
 const NO_EVAL: i32 = i32::MIN;
 
@@ -271,14 +268,11 @@ fn stop_requested() -> bool {
 // Quiet SEE pruning: at depth <= this, a quiet other than a killer or the
 // counter-move in a non-PV node is skipped when SEE < -SEE_QUIET_MARGIN * depth^2.
 const SEE_QUIET_MAX_DEPTH: i32 = 8;
-const SEE_QUIET_MARGIN: i32 = 20;
 // Non-PV nodes up to this depth skip losing captures with SEE below -margin * depth.
 const SEE_PRUNE_MAX_DEPTH: i32 = 6;
-const SEE_PRUNE_CAPTURE_MARGIN: i32 = 100;
 // ProbCut: minimum depth, margin over beta, and depth reduction for the
 // verification search (child searched at depth - 1 - PROBCUT_REDUCTION).
 const PROBCUT_MIN_DEPTH: i32 = 5;
-const PROBCUT_MARGIN: i32 = 190;
 const PROBCUT_REDUCTION: i32 = 3;
 const LMR_MAX_DEPTH: usize = 64;
 const LMR_MAX_MOVES: usize = 64;
@@ -333,7 +327,10 @@ pub(crate) fn build_lmr_table() -> [[i32; LMR_MAX_MOVES]; LMR_MAX_DEPTH] {
                 result
             };
             // Base reduction: ln(d) * ln(m) / 2.0
-            table[d][m] = (ln_d * ln_m / 2.0 + 0.5) as i32;
+            // Defaults 2000 / 500: ln d * ln m / 2.0 + 0.5 exactly (both divisions are exact).
+            let div = crate::tunables::lmr_table_div() as f64 / 1000.0;
+            let base = crate::tunables::lmr_table_base() as f64 / 1000.0;
+            table[d][m] = (ln_d * ln_m / div + base) as i32;
         }
     }
     table
@@ -548,18 +545,16 @@ const HISTORY_MAX: i32 = 16_384;
 const _: () = assert!(HISTORY_MAX <= i16::MAX as i32);
 /// Cap on a single history bonus/malus (reached at depth 10), so one deep
 /// cutoff moves an entry at most ~9% of the way to the bound.
-const HISTORY_BONUS_MAX: i32 = 1_536;
 /// LMR reduces a quiet one ply less when its child's static eval (our view)
 /// is above alpha - this margin. Measured with a what-if sampler (ext-diag): a
 /// reduced quiet that fails low but beats alpha at full depth is 6-10x more
 /// likely when the move's static result is within 25 cp of alpha or above
 /// (0.7-2.0%) than when it is 100+ cp below (0.005-0.1%).
-const LMR_CHILD_EVAL_SAFE_MARGIN: i32 = 25;
 
 /// Linear in depth: 82% of fail highs happen at depth 1-3, where 16 * d^2
 /// gave 16..144 and barely trained the tables (search-diagnosis-2026-11-19).
 fn history_bonus(depth: i32) -> i32 {
-    (160 * depth).min(HISTORY_BONUS_MAX)
+    (crate::tunables::history_bonus_mul() * depth).min(crate::tunables::history_bonus_max())
 }
 
 /// "Gravity" update: h += delta - h * |delta| / HISTORY_MAX. Large values
@@ -1245,8 +1240,8 @@ fn aspiration_search(
     let mut alpha = -INF;
     let mut beta = INF;
     if d >= 4 {
-        alpha = prev_score - ASPIRATION_WINDOW;
-        beta = prev_score + ASPIRATION_WINDOW;
+        alpha = prev_score - crate::tunables::aspiration_window();
+        beta = prev_score + crate::tunables::aspiration_window();
     }
     loop {
         let result = search_root(board, d, alpha, beta, hash, search, engine, root_moves, rep_stack);
@@ -1254,11 +1249,11 @@ fn aspiration_search(
             return result;
         }
         if result.0 <= alpha {
-            alpha = (alpha - ASPIRATION_WINDOW * 2).max(-INF);
+            alpha = (alpha - crate::tunables::aspiration_window() * 2).max(-INF);
             continue;
         }
         if result.0 >= beta {
-            beta = (beta + ASPIRATION_WINDOW * 2).min(INF);
+            beta = (beta + crate::tunables::aspiration_window() * 2).min(INF);
             continue;
         }
         return result;
@@ -1746,7 +1741,7 @@ fn negamax_body(
             let mut margin = match depth {
                 1 => params.reverse_futility_margin_d1,
                 2 => params.reverse_futility_margin_d2,
-                d => params.reverse_futility_margin_d3 + (d - 3) * RFP_DEEP_STEP,
+                d => params.reverse_futility_margin_d3 + (d - 3) * crate::tunables::rfp_deep_step(),
             };
             if improving {
                 margin -= margin / 4;
@@ -1836,7 +1831,7 @@ fn negamax_body(
         && depth >= PROBCUT_MIN_DEPTH
         && beta.abs() < MATE_SCORE - MAX_PLY as i32 * 2
     {
-        let probcut_beta = beta + PROBCUT_MARGIN;
+        let probcut_beta = beta + crate::tunables::probcut_margin();
         let tt_says_no = tt_entry
             .map(|e| {
                 e.depth as i32 >= depth - 3 && score_from_tt(e.score, ply) < probcut_beta
@@ -1954,7 +1949,7 @@ fn negamax_body(
         // Singular extension: if every alternative to the TT move fails low
         // against a margin below the TT score, the TT move is singular.
         let mut extension = 0;
-        if stage == Stage::Tt && excluded.is_none() && depth >= SE_MIN_DEPTH {
+        if stage == Stage::Tt && excluded.is_none() && depth >= crate::tunables::se_min_depth() {
             if let Some(entry) = tt_entry {
                 let tt_score = score_from_tt(entry.score, ply);
                 if entry.best == Some(mv)
@@ -1962,7 +1957,7 @@ fn negamax_body(
                     && entry.depth as i32 >= depth - 3
                     && tt_score.abs() < MATE_SCORE - MAX_PLY as i32
                 {
-                    let singular_beta = tt_score - SE_MARGIN_PER_DEPTH * depth;
+                    let singular_beta = tt_score - crate::tunables::se_margin_per_depth_16() * depth / 16;
                     search.excluded[ply] = Some(mv);
                     // `depth` already carries this node's check extension and
                     // the verification search re-enters this node, which adds
@@ -2079,7 +2074,7 @@ fn negamax_body(
             && idx > 0
             && depth <= SEE_QUIET_MAX_DEPTH
             && best > -(MATE_SCORE - 1000)
-            && !see_ge(board, mv, -SEE_QUIET_MARGIN * depth * depth)
+            && !see_ge(board, mv, -crate::tunables::see_quiet_margin() * depth * depth)
         {
             continue;
         }
@@ -2100,7 +2095,7 @@ fn negamax_body(
             && !see_ge(
                 board,
                 mv,
-                -SEE_PRUNE_CAPTURE_MARGIN * depth - capture_history_score(engine, side, board, mv) / CAPTURE_HISTORY_SEE_DIV,
+                -crate::tunables::see_capture_margin() * depth - capture_history_score(engine, side, board, mv) / CAPTURE_HISTORY_SEE_DIV,
             )
         {
             continue;
@@ -2147,38 +2142,41 @@ fn negamax_body(
             {
                 let d = (depth as usize).min(LMR_MAX_DEPTH - 1);
                 let m = idx.min(LMR_MAX_MOVES - 1);
-                let mut r = engine.lmr_table[d][m];
+                // Fractional: 1/1024 ply (tunables::LMR_ONE), rounded once below.
+                let mut r = engine.lmr_table[d][m] * crate::tunables::LMR_ONE;
                 if depth >= params.lmr_extra_depth && idx >= params.lmr_extra_move_index {
-                    r += 1;
+                    r += crate::tunables::lmr_extra_1024();
                 }
                 // Quiet checks are more forcing than ordinary quiets, so they
                 // are reduced one ply less rather than exempt from LMR.
                 if gives_check {
-                    r = r.saturating_sub(1);
+                    r -= crate::tunables::lmr_check_1024();
                 }
                 // Killers, counter-moves and positive-history quiets reduce one ply less.
                 if priority_quiet {
-                    r -= 1;
+                    r -= crate::tunables::lmr_priority_1024();
                 }
                 // Node type: expected cut nodes reduce more, PV nodes less.
                 if cut_node {
-                    r += params.lmr_cut_node;
+                    r += params.lmr_cut_node * crate::tunables::LMR_ONE;
                 }
                 if pv_node {
-                    r -= params.lmr_pv_node;
+                    r -= params.lmr_pv_node * crate::tunables::LMR_ONE;
                 }
                 // Reduce more when our static eval is not improving.
                 if !improving {
-                    r += params.lmr_not_improving;
+                    r += params.lmr_not_improving * crate::tunables::LMR_ONE;
                 }
                 // A move whose static result already reaches (nearly) alpha is
                 // where a reduction hides a fail high: reduce it one ply less.
                 // The child evaluates itself from the same cache entry anyway.
                 if !gives_check
-                    && -engine.eval_cache.eval(board, child_key) > alpha - LMR_CHILD_EVAL_SAFE_MARGIN
+                    && -engine.eval_cache.eval(board, child_key) > alpha - crate::tunables::lmr_child_eval_margin()
                 {
-                    r -= 1;
+                    r -= crate::tunables::lmr_child_eval_1024();
                 }
+                // Round once; with whole-ply terms any offset in 0..1024 is exact.
+                let r = (r + crate::tunables::lmr_round_1024()).div_euclid(crate::tunables::LMR_ONE);
                 // `max(0)`: with LmrMinDepth = 1 (inside the UCI and SPSA
                 // ranges) a depth-1 node gives clamp(0, -1), which panics.
                 r.clamp(0, (depth - 2).max(0))
