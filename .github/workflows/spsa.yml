@@ -26,8 +26,8 @@ on:
         description: "SPSA params/state JSON, path in the repo"
         default: "tune/spsa-params.json"
       settings:
-        description: "JSON: tc, hash, shards, iterations (per shard job), pairs (game pairs per iteration), rounds, combine (mean|sum)"
-        default: '{"tc": "8+0.08", "hash": 16, "shards": 16, "iterations": 50, "pairs": 8, "rounds": 1, "combine": "mean"}'
+        description: "JSON: tc (8+0.08, or nodes=N for fixed nodes per move), hash, shards, iterations (per shard job), pairs (game pairs per iteration; 6 = 12 games = 3 full waves on a 4-core runner), rounds, combine (mean|sum)"
+        default: '{"tc": "8+0.08", "hash": 16, "shards": 18, "iterations": 40, "pairs": 6, "rounds": 1, "combine": "mean"}'
       round:
         default: "1"
       state:
@@ -125,6 +125,9 @@ jobs:
           SHARD: ${{ matrix.shard }}
           SEED: ${{ github.run_id }}-${{ matrix.shard }}
         run: |
+          # "nodes=N" plays fixed nodes per move with no clock (search constants
+          # without NPS noise); anything else is a fastchess tc.
+          case "$TC" in nodes=*) LIMIT="$TC" ;; *) LIMIT="tc=$TC" ;; esac
           STATE="spsa-state-$SHARD.json"
           python3 scripts/spsa.py start spsa-base.json --seed "$SEED" --out "$STATE"
           for i in $(seq 1 "$ITERS"); do
@@ -133,7 +136,7 @@ jobs:
             engines/fastchess \
               -engine cmd=engines/rustfish name=plus $(cat plus.opts) \
               -engine cmd=engines/rustfish name=minus $(cat minus.opts) \
-              -each proto=uci tc="$TC" option.Hash="$HASH" option.OwnBook=false \
+              -each proto=uci "$LIMIT" option.Hash="$HASH" option.OwnBook=false \
               -rounds "$PAIRS" -repeat \
               -concurrency "$(nproc)" \
               -openings file="$BOOK" format=epd order=random \

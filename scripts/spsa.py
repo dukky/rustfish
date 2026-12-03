@@ -40,6 +40,7 @@ Commands:
   perturb STATE [--plus-file F --minus-file F]  pick delta, write fastchess option args
   update  STATE --fastchess-log LOG | --ptnml a,b,c,d,e
   merge   BASE SHARD... --out NEW [--summary MD] [--combine mean|sum]
+  calibrate STATE --shards S --iters I --rounds R   r_end per param from a pilot (gradient spread)
   toy     [--rounds R --chain-iters N --shards S --combine C]  convergence demo on a fake quadratic
 """
 import argparse
@@ -112,7 +113,33 @@ def update(state, ptnml):
     state["iteration"] += 1
     state["iterations_run"] = state.get("iterations_run", 0) + 1
     state["ptnml"] = [a + b for a, b in zip(state.get("ptnml", [0] * 5), ptnml)]
+    # Gradient statistics per param, for the pilot / calibration: g = result * delta
+    # (plus-minus points along the param), over `pairs` game pairs.
+    pairs = sum(ptnml)
+    grad = state.setdefault("grad", {})
+    for name in state["params"]:
+        g = result * pending["delta"][name]
+        n, sg, sg2, sp = grad.get(name, [0, 0, 0, 0])
+        grad[name] = [n + 1, sg + g, sg2 + g * g, sp + pairs]
     return result
+
+
+def grad_stats(grad):
+    """Per param: iterations, mean g, its standard error, t, and the Elo of
+    theta + c_k*delta over theta - c_k*delta along that param (logistic slope at
+    50%: Elo ~= 347 * points difference per game)."""
+    out = {}
+    for name, (n, sg, sg2, sp) in grad.items():
+        if n < 2 or sp == 0:
+            continue
+        mean = sg / n
+        var = max(0.0, (sg2 - n * mean * mean) / (n - 1))
+        se = math.sqrt(var / n)
+        per_game = 2 * sp / n  # games per iteration
+        out[name] = {"n": n, "mean": mean, "se": se, "sd": math.sqrt(var),
+                     "t": mean / se if se > 0 else 0.0,
+                     "elo": 347 * mean / per_game, "elo_se": 347 * se / per_game}
+    return out
 
 
 def merge(base, shards, combine="mean"):
@@ -148,6 +175,15 @@ def merge(base, shards, combine="mean"):
     new.setdefault("history", []).append({
         "shards": len(shards), "combine": combine, "iterations": weights, "ptnml": ptnml,
         "games": 2 * sum(ptnml), "iteration_after": new["iteration"]})
+    grad = {k: list(v) for k, v in base.get("grad", {}).items()}
+    for s in shards:
+        for name, v in s.get("grad", {}).items():
+            # A shard starts from base's stats, so add only its own part.
+            b = base.get("grad", {}).get(name, [0, 0, 0, 0])
+            cur = grad.get(name, [0, 0, 0, 0])
+            grad[name] = [c + x - y for c, x, y in zip(cur, v, b)]
+    if grad:
+        new["grad"] = grad
     new.pop("ptnml", None)
     new.pop("iterations_run", None)
     return new
@@ -191,7 +227,46 @@ def summary_markdown(base, new):
             "Shards ran independent chains from the same theta; this is their "
             + ("summed" if h.get("combine") == "sum" else "iteration-weighted mean")
             + " delta (a parallel approximation of SPSA).\n\n")
-    return head + "\n".join(lines) + "\n\n```json\n" + json.dumps(new, indent=2) + "\n```\n"
+    return head + "\n".join(lines) + "\n\n" + grad_markdown(new) + "```json\n" + json.dumps(new, indent=2) + "\n```\n"
+
+
+def grad_markdown(state):
+    st = grad_stats(state.get("grad", {}))
+    if not st:
+        return ""
+    lines = ["Gradient so far (all rounds): Elo of theta+c over theta-c along each param, "
+             "with its SE; |t| < 1 means c is too small to see or the param is flat here.\n",
+             "| param | iters | Elo(+c vs -c) | SE | t |", "|---|---|---|---|---|"]
+    for name, g in st.items():
+        lines.append(f"| {name} | {g['n']} | {g['elo']:+.2f} | {g['elo_se']:.2f} | {g['t']:+.2f} |")
+    return "\n".join(lines) + "\n\n"
+
+
+def calibrate(state, shards, iters, rounds, combine="mean", noise_frac=0.5, gamma=0.101):
+    """From a pilot's gradient spread, r_end per param such that the random-walk
+    noise in theta over the planned run (same c schedule) is noise_frac * c_end.
+
+    theta moves by a_k / c_k * g per iteration. With `mean`, one round adds the mean
+    of `shards` chains of `iters` steps (variance / shards); with `sum` it adds all
+    of them. a_k is proportional to r_end, so the noise is too: solve for r_end."""
+    st = grad_stats(state.get("grad", {}))
+    n_total = iters * rounds * (shards if combine == "sum" else 1)
+    plan = dict(state, total_iterations=n_total, iteration=0, gamma=gamma)
+    out = {}
+    for name, p in state["params"].items():
+        if name not in st:
+            continue
+        q = dict(p, r_end=1.0)
+        plan["params"] = {name: q}
+        ssum = 0.0
+        for k in range(n_total):
+            c_k, a_k = schedule(plan, name, k)
+            ssum += (a_k / c_k) ** 2
+        var_g = st[name]["sd"] ** 2
+        noise_at_r1 = math.sqrt(ssum * var_g / (shards if combine == "mean" else 1))
+        out[name] = {"r_end": noise_frac * p["c_end"] / noise_at_r1 if noise_at_r1 > 0 else None,
+                     "elo_pm_c": st[name]["elo"], "elo_se": st[name]["elo_se"], "t": st[name]["t"]}
+    return out
 
 
 # ---------------------------------------------------------------- toy demo
@@ -279,6 +354,15 @@ def main():
     s = sub.add_parser("show")
     s.add_argument("state")
 
+    s = sub.add_parser("calibrate", help="r_end per param from a pilot's merged state")
+    s.add_argument("state")
+    s.add_argument("--shards", type=int, required=True)
+    s.add_argument("--iters", type=int, required=True, help="iterations per shard per round")
+    s.add_argument("--rounds", type=int, required=True)
+    s.add_argument("--combine", choices=("mean", "sum"), default="mean")
+    s.add_argument("--noise-frac", type=float, default=0.5)
+    s.add_argument("--gamma", type=float, default=0.101, help="the planned run's c decay (pilots use 0)")
+
     s = sub.add_parser("toy")
     s.add_argument("--rounds", type=int, default=4)
     s.add_argument("--chain-iters", type=int, default=500)
@@ -334,6 +418,11 @@ def main():
         print(md)
     elif args.cmd == "show":
         print(json.dumps(engine_values(load(args.state)), indent=2))
+    elif args.cmd == "calibrate":
+        res = calibrate(load(args.state), args.shards, args.iters, args.rounds, args.combine, args.noise_frac, args.gamma)
+        print("| param | Elo(+c vs -c) | SE | t | r_end |\n|---|---|---|---|---|")
+        for n, v in res.items():
+            print(f"| {n} | {v['elo_pm_c']:+.2f} | {v['elo_se']:.2f} | {v['t']:+.2f} | {v['r_end']:.3g} |")
     elif args.cmd == "toy":
         _, final_elo = toy(args.rounds, args.chain_iters, args.shards, args.pairs, args.seed, args.combine)
         print(f"final Elo deficit vs optimum: {final_elo:+.1f}")

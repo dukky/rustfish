@@ -1,0 +1,73 @@
+{
+  "comment": "SPSA v2 stage 1 PILOT (3 Dec 2026): the 9 continuous pruning margins only (small 0-5 integer knobs and time management left out). gamma 0 = constant c = c_end, r_end 0 = theta never moves: one round measures each param's gradient (Elo of theta+c vs theta-c, SE, t) at main's defaults. Then `spsa.py calibrate <spsa-result.json> --shards 18 --iters I --rounds R` gives r_end per param for the real run (combine mean, gamma 0.101); widen c_end where |t| stays < 1. Values = SearchParams::default on main 22c702a.",
+  "iteration": 0,
+  "total_iterations": 40,
+  "alpha": 0.602,
+  "gamma": 0.0,
+  "A_ratio": 0.1,
+  "params": {
+    "FutilityMarginD1": {
+      "value": 114,
+      "min": 40,
+      "max": 300,
+      "c_end": 15,
+      "r_end": 0.0
+    },
+    "FutilityMarginD2": {
+      "value": 220,
+      "min": 80,
+      "max": 500,
+      "c_end": 25,
+      "r_end": 0.0
+    },
+    "ReverseFutilityMarginD1": {
+      "value": 43,
+      "min": 30,
+      "max": 250,
+      "c_end": 12,
+      "r_end": 0.0
+    },
+    "ReverseFutilityMarginD2": {
+      "value": 82,
+      "min": 60,
+      "max": 400,
+      "c_end": 20,
+      "r_end": 0.0
+    },
+    "ReverseFutilityMarginD3": {
+      "value": 257,
+      "min": 100,
+      "max": 600,
+      "c_end": 30,
+      "r_end": 0.0
+    },
+    "ThreatEscapeBonus": {
+      "value": 8085,
+      "min": 0,
+      "max": 20000,
+      "c_end": 1500,
+      "r_end": 0.0
+    },
+    "LmpLimitD1": {
+      "value": 6,
+      "min": 2,
+      "max": 16,
+      "c_end": 1,
+      "r_end": 0.0
+    },
+    "LmpLimitD2": {
+      "value": 9,
+      "min": 4,
+      "max": 24,
+      "c_end": 1.5,
+      "r_end": 0.0
+    },
+    "LmpLimitD3": {
+      "value": 13,
+      "min": 6,
+      "max": 32,
+      "c_end": 2,
+      "r_end": 0.0
+    }
+  }
+}
