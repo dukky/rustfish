@@ -87,6 +87,8 @@ tunables! {
     lmr_child_eval_margin, "LmrChildEvalMargin", 25, 0, 100;
     // Rounding of the summed fractional reduction (512 = to nearest).
     lmr_round_1024, "LmrRound1024", 512, 0, 1023;
+    // Singular extension path budget: plies (x4) per extension on a root path.
+    se_path_plies_x4, "SePathPliesX4", 12, 4, 24;
 }
 
 #[cfg(test)]
