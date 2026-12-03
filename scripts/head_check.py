@@ -49,9 +49,13 @@ KING_LAYOUTS = {"none": ("LAYOUT_NONE", 1), "m1": ("LAYOUT_M1", 1), "kb4": ("LAY
 REC = 32
 
 
-def head_net_bytes(h, buckets, kb, h1=16):
-    """A pairwise head: W1 is H1 x H per output bucket."""
-    plain = kb * 768 * h + h + buckets * (2 * h + 1)
+THREATS = {"none": ("ThreatMode::None", 0), "ep": ("ThreatMode::EnPrise", 1)}
+
+
+def head_net_bytes(h, buckets, kb, h1=16, tb=0):
+    """A pairwise head: W1 is H1 x H per output bucket. `tb` threat blocks
+    of 768 FT rows follow the king buckets' rows."""
+    plain = (kb + tb) * 768 * h + h + buckets * (2 * h + 1)
     head = buckets * (h1 * h + h1 + 32 * h1 + 32 + 32 + 1)
     return 2 * (plain + head)
 
@@ -107,6 +111,8 @@ def main():
                     help="a --head pairwise-skip net (no linear output): sets head::SKIP")
     ap.add_argument("--h1", type=int, default=16, choices=(16, 32),
                     help="head L1 width (32: nets from an `--features h1-32` trainer; pass that trainer)")
+    ap.add_argument("--threats", default="none", choices=sorted(THREATS),
+                    help="threat inputs of the net (sets THREATS; nets from `nnue-trainer --threats`)")
     ap.add_argument("--jobs", type=int, default=2)
     ap.add_argument("--write-fixture", action="store_true",
                     help="after a passing check, write the trainer evals to net/head_fixture.txt (the gate fixture)")
@@ -114,10 +120,11 @@ def main():
 
     net = Path(args.net).expanduser().resolve()
     layout, kb = KING_LAYOUTS[args.king_buckets]
+    threat_mode, tb = THREATS[args.threats]
     args.no_check |= args.plain
-    want = head_net_bytes(args.hidden, args.buckets, kb, args.h1)
+    want = head_net_bytes(args.hidden, args.buckets, kb, args.h1, tb)
     if args.plain:
-        want = 2 * (kb * 768 * args.hidden + args.hidden + args.buckets * (2 * args.hidden + 1))
+        want = 2 * ((kb + tb) * 768 * args.hidden + args.hidden + args.buckets * (2 * args.hidden + 1))
     if net.stat().st_size != want:
         sys.exit(f"{net} is {net.stat().st_size} bytes; a H={args.hidden} {args.king_buckets} "
                  f"{args.buckets}-bucket {'plain' if args.plain else 'head'} net is {want}")
@@ -135,6 +142,7 @@ def main():
     src = set_const(src, "BUCKETS", "usize", args.buckets)
     src = set_const(src, "HEAD", "bool", "false" if args.plain else "true")
     src = set_const(src, "KING_LAYOUT", "KingLayout", layout)
+    src = set_const(src, "THREATS", "ThreatMode", threat_mode)
     nnue_rs.write_text(src)
     head_rs = wd / "src/nnue_head.rs"
     hsrc = head_rs.read_text()
@@ -157,7 +165,8 @@ def main():
                 fens.append(rec_to_fen(r))
         (wd / "fens.txt").write_text("\n".join(fens) + "\n")
         out = subprocess.run([args.trainer, "fen-eval", "--net", str(net), "--buckets", str(args.buckets),
-                              "--king-buckets", args.king_buckets, "--fens", str(wd / "fens.txt")]
+                              "--king-buckets", args.king_buckets, "--fens", str(wd / "fens.txt"),
+                              "--threats", args.threats]
                              + (["--head", "pairwise-skip"] if args.skip_head else []),
                              check=True, capture_output=True, text=True).stdout
         (wd / "fixture.txt").write_text(out)
