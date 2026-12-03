@@ -87,8 +87,8 @@ decision point resolves.
 ### 4. Measurement and release
 - **Ladder** after each merge batch (pool with the previous same-settings
   ladder); a 4-thread LTC/ladder (CCRL also has 4CPU lists).
-- **CCRL submission:** identity and docs are ready; the release and licence
-  are the owner's call (T80 adds an ODbL notice).
+- **Release: Rustduck 1.0 at ~3700** (owner, 3 Dec); checklist in
+  `docs/ccrl-submission.md` (provenance items 2-3 first; T80 adds an ODbL notice).
 
 ## Rough calendar (decisions in bold)
 
