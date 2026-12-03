@@ -753,3 +753,4 @@
 {"branch": "main", "logged_at": "2026-12-03T20:34:00Z", "mode": "ladder", "outcome": "removed", "reason": "queue.py remove"}
 {"branch": "lmr-protect-linear-r2", "logged_at": "2026-12-03T20:34:00Z", "mode": "ltc", "outcome": "removed", "reason": "queue.py remove"}
 {"branch": "history-bonus-224", "logged_at": "2026-12-03T20:34:00Z", "mode": "ltc", "outcome": "removed", "reason": "queue.py remove"}
+{"branch": "trainer-pack-fifo", "logged_at": "2026-12-03T20:51:46Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "963e096cc55be645c4f005b2ffa739ddfd7eb00c"}
