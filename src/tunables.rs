@@ -77,7 +77,7 @@ tunables! {
     // Root aspiration half-window (widened by 2x this per fail).
     aspiration_window, "AspirationWindow", 35, 10, 100;
     // History bonus = min(mul * depth, max).
-    history_bonus_mul, "HistoryBonusMul", 160, 64, 400;
+    history_bonus_mul, "HistoryBonusMul", 224, 64, 400;
     history_bonus_max, "HistoryBonusMax", 1536, 512, 4096;
     // LMR: table = round(ln d * ln m * 1000 / div + base / 1000), in plies.
     lmr_table_div, "LmrTableDiv", 2000, 1200, 3500;
