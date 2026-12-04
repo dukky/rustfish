@@ -1285,6 +1285,7 @@ fn main() {
             let best = handle_go(cmd, &mut board, &mut engine);
             search::ACTIVE_GO.store(0, std::sync::atomic::Ordering::SeqCst);
             println!("bestmove {}", best.unwrap_or_else(|| "0000".to_string()));
+            crate::search::diagprov::dump();
             flush_stdout();
             continue;
         }
