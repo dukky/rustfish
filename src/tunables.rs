@@ -97,6 +97,12 @@ tunables! {
     lmr_child_eval_margin, "LmrChildEvalMargin", 13, 0, 100;
     // Rounding of the summed fractional reduction (512 = to nearest).
     lmr_round_1024, "LmrRound1024", 512, 0, 1023;
+    // TT replacement: depth discount per search of age when picking a victim, and how
+    // much deeper (plies) a same-key entry from this search must be to survive a store.
+    // Chosen by our own grid (4 Dec: 300 positions, depths 8-16, hash 1 and 4 MB): age 4 /
+    // margin 8 searched ~3% fewer nodes than 8 / 4, and margin 0 cost ~10%.
+    tt_age_weight, "TtAgeWeight", 4, 0, 32;
+    tt_same_key_margin, "TtSameKeyMargin", 8, 0, 12;
     // Razoring margins (depth 1 / 2), split from the move-futility margin they used to share:
     // razoring errs 1.6-2.2% of the time, move futility < 0.2% (search agent, 4 Dec).
     razor_margin_d1, "RazorMarginD1", 117, 0, 500;
