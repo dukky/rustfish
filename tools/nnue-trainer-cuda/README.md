@@ -252,6 +252,15 @@ traffic beats the int8 decode), 3 forward blocks/SM (spills), head blocks of
 128 / 512 threads. Keeping the head fused into `forward` (2 blocks/SM)
 was as fast for pairwise but slower for the dense head, so it is split.
 
+## Final-stage speed (branch `trainer-speed`, 4 Dec 2026)
+
+H 1024 kb16m `--factorise --half --head pairwise` (H1 32), 150 W: 10.81 ->
+9.74 ms/batch (+11%), plain stage +10%, all byte-identical: grouped pairwise
+head forward (`head_forward_g`, `NNUE_CUDA_NO_HG=1` for the old kernel),
+byte head inputs, shared-memory bucket gradients in `adam_ft`
+(`NNUE_CUDA_NO_ADAMS=1`). Profile, exactness evidence, what lost and what
+is left: `docs/trainer-speed-2026-12-04.md`.
+
 ## Plain-path speed (branch `perf-cuda-plain`)
 
 Profile, H 1024 kb8m `--factorise --half`, idle 1080 Ti at 125 W (ms/batch
