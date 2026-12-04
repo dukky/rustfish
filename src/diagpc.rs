@@ -61,7 +61,19 @@ pub fn lf(depth: i32, nt: usize, feats: &[usize; NF], raised: bool, red_raised: 
     }
 }
 
-static KNOBS: [AtomicI64; 8] = [const { AtomicI64::new(i64::MIN) }; 8];
+// Margin buckets: (kind 0 nmp / 1 razor, dbk 3, nt CUT/ALL, slack 8): [tries, cuts, sampled, err]
+pub static MB: [AtomicU64; 2 * 3 * 2 * 8 * 4] = arr!(2 * 3 * 2 * 8 * 4);
+pub fn mbi(kind: usize, depth: i32, nt: usize, slack_bucket: i32) -> usize {
+    let k = match depth {
+        ..=2 => 0,
+        3..=5 => 1,
+        _ => 2,
+    };
+    let t = if nt == 1 { 0 } else { 1 };
+    (((kind * 3 + k) * 2 + t) * 8 + slack_bucket.clamp(0, 7) as usize) * 4
+}
+
+static KNOBS:[AtomicI64; 8] = [const { AtomicI64::new(i64::MIN) }; 8];
 /// Counterfactual knob RF_K<i> (env), `def` when unset.
 #[inline]
 pub fn knob(i: usize, def: i32) -> i32 {
@@ -195,6 +207,7 @@ pub fn dump() {
     dump_arr(&mut s, "stg", &STG);
     dump_arr(&mut s, "mv", &MV);
     dump_arr(&mut s, "lf", &LF);
+    dump_arr(&mut s, "mb", &MB);
     s.push_str("\"fl\":[");
     for (i, x) in FL.iter().enumerate() {
         if i > 0 {

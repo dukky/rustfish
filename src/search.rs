@@ -1739,6 +1739,8 @@ fn negamax_body(
             if se + margin <= alpha && dnp & crate::diagpc::NP_RAZOR == 0 {
                 let q = quiescence(board, alpha, beta, search, engine, rep_stack, key, ply, Some(in_check), prev_move);
                 crate::diagpc::prune(crate::diagpc::P_RAZOR, d0);
+                let rb = crate::diagpc::mbi(1, d0, dnt, (alpha - se - margin) / 25);
+                crate::diagpc::add(&crate::diagpc::MB, rb, 1);
                 if q <= alpha {
                 if crate::diagpc::sample(key, 1) {
                     crate::diagpc::VERIFYING.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -1748,6 +1750,8 @@ fn negamax_body(
                     crate::diagpc::add(&crate::diagpc::SUB, crate::diagpc::M_VERIFY, search.nodes - n0);
                     crate::diagpc::VERIFYING.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
                     crate::diagpc::verified(crate::diagpc::P_RAZOR, d0, v > alpha, v > alpha + 100);
+                    crate::diagpc::add(&crate::diagpc::MB, rb + 2, 1);
+                    if v > alpha { crate::diagpc::add(&crate::diagpc::MB, rb + 3, 1); }
                 }
                 }
                 crate::diagpc::exit(d0, dnt, crate::diagpc::X_RAZOR);
@@ -1817,8 +1821,13 @@ fn negamax_body(
             rep_stack.push(child_key);
             let null_idx_before = search.null_idx;
             search.null_idx = rep_stack.len() - 1;
-            let reduction = params.null_reduction_base + depth / params.null_reduction_depth_div;
+            let dse = static_eval.unwrap_or(beta);
+            let dslack = (dse - beta) / 50;
+            let dk3 = crate::diagpc::knob(3, 0);
+            let reduction = params.null_reduction_base + depth / params.null_reduction_depth_div
+                + if dk3 > 0 { ((dse - beta) / dk3).min(crate::diagpc::knob(4, 3)) } else { 0 };
             crate::diagpc::add(&crate::diagpc::NMP, crate::diagpc::db(d0) * 2, 1);
+            crate::diagpc::add(&crate::diagpc::MB, crate::diagpc::mbi(0, d0, dnt, dslack), 1);
             let n0 = search.nodes;
             let score = -negamax(
                 board,
@@ -1849,6 +1858,7 @@ fn negamax_body(
             }
             if score >= beta {
                 crate::diagpc::add(&crate::diagpc::NMP, crate::diagpc::db(d0) * 2 + 1, 1);
+                crate::diagpc::add(&crate::diagpc::MB, crate::diagpc::mbi(0, d0, dnt, dslack) + 1, 1);
                 crate::diagpc::prune(crate::diagpc::P_NMP, d0);
                 if crate::diagpc::sample(key, 3) {
                     crate::diagpc::VERIFYING.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -1858,6 +1868,8 @@ fn negamax_body(
                     crate::diagpc::add(&crate::diagpc::SUB, crate::diagpc::M_VERIFY, search.nodes - n0);
                     crate::diagpc::VERIFYING.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
                     crate::diagpc::verified(crate::diagpc::P_NMP, d0, v < beta, v < beta - 100);
+                    crate::diagpc::add(&crate::diagpc::MB, crate::diagpc::mbi(0, d0, dnt, dslack) + 2, 1);
+                    if v < beta { crate::diagpc::add(&crate::diagpc::MB, crate::diagpc::mbi(0, d0, dnt, dslack) + 3, 1); }
                 }
                 crate::diagpc::exit(d0, dnt, crate::diagpc::X_NMP);
                 // A mate found after passing is not proven for the real
