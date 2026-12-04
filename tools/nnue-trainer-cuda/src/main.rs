@@ -404,6 +404,9 @@ struct GpuTrainer {
     grouped: bool,
     /// Samples per head-gradient chunk (NNUE_CUDA_HEAD_CH, default CH).
     hch: usize,
+    /// NNUE_CUDA_ACC16 / NNUE_CUDA_DACC16: fp16 storage of acc (bit 0) and
+    /// dacc (bit 1) between the kernels (kernels.cu `f16`).
+    f16: i32,
     /// Pairwise heads: W1 as int8 (q_w1 * 64), natural and lane-major
     /// (quant_w1, every batch).
     qw: DBuf<u8>,
@@ -486,6 +489,11 @@ impl GpuTrainer {
         // byte-identical to the default).
         let hch = std::env::var("NNUE_CUDA_HEAD_CH").ok().map(|v| v.parse::<usize>().expect("NNUE_CUDA_HEAD_CH")).unwrap_or(CH);
         assert!(hch >= CH && hch % CH == 0, "NNUE_CUDA_HEAD_CH must be a multiple of {CH}");
+        let f16 = std::env::var_os("NNUE_CUDA_ACC16").is_some() as i32 | (std::env::var_os("NNUE_CUDA_DACC16").is_some() as i32) << 1;
+        if f16 != 0 {
+            assert!(grouped, "NNUE_CUDA_ACC16 / NNUE_CUDA_DACC16 need a pairwise head with H % 512 == 0 (head_forward_g)");
+            eprintln!("nnue-trainer-cuda: fp16 storage of{}{} (not byte-identical)", if f16 & 1 != 0 { " acc" } else { "" }, if f16 & 2 != 0 { " dacc" } else { "" });
+        }
         if hch != CH && sh.hd > 0 {
             eprintln!("nnue-trainer-cuda: head gradient chunks of {hch} samples (NNUE_CUDA_HEAD_CH)");
         }
@@ -523,6 +531,7 @@ impl GpuTrainer {
             hin8: DBuf::new(if grouped { b * sh.head_in() } else { 0 }),
             grouped,
             hch,
+            f16,
             qw: DBuf::new(if sh.hd >= 2 { 2 * sh.buckets * H1 * sh.head_in() } else { 0 }),
             wf: DBuf::new(if sh.hd == 1 { 2 * sh.buckets * H1 * sh.head_in() } else { 0 }),
             phead: DBuf::new(if sh.hd > 0 { chunks * sh.buckets * sh.head_len() } else { 0 }),
@@ -781,7 +790,7 @@ impl Backend for GpuTrainer {
             launch(k.quant_w1, (nq.div_ceil(256) as u32, 1), 256, st, &[P(self.pr.ptr), P(self.qw.ptr), P(self.wf.ptr), I(hi), I(bi), I(hd)]);
         }
         mark(1);
-        launch(fwd, (n as u32, 1), (h / 2) as u32, st, &[P(sl.ss.ptr), P(sl.order.ptr), P(wt), P(self.pr.ptr), P(self.acc.ptr), P(self.gout.ptr), P(sl.loss.ptr), I(hi), I(bi), I(hd), P(self.dacc.ptr)]);
+        launch(fwd, (n as u32, 1), (h / 2) as u32, st, &[P(sl.ss.ptr), P(sl.order.ptr), P(wt), P(self.pr.ptr), P(self.acc.ptr), P(self.gout.ptr), P(sl.loss.ptr), I(hi), I(bi), I(hd), P(self.dacc.ptr), I(self.f16)]);
         mark(2);
         if grouped {
             // Head forward + backward + dacc, a block per group of HG samples
@@ -793,7 +802,7 @@ impl Backend for GpuTrainer {
                 HT,
                 shmem,
                 st,
-                &[P(sl.ss.ptr), P(self.acc.ptr), P(self.pr.ptr), P(self.qw.ptr), P(self.gout.ptr), P(sl.loss.ptr), P(self.hsc.ptr), P(self.hin8.ptr), P(self.dacc.ptr), I(hi), I(bi), I(hd), F(nnue_trainer::ft_l1()), P(sl.hord.ptr), P(sl.grp.ptr)],
+                &[P(sl.ss.ptr), P(self.acc.ptr), P(self.pr.ptr), P(self.qw.ptr), P(self.gout.ptr), P(sl.loss.ptr), P(self.hsc.ptr), P(self.hin8.ptr), P(self.dacc.ptr), I(hi), I(bi), I(hd), F(nnue_trainer::ft_l1()), P(sl.hord.ptr), P(sl.grp.ptr), I(self.f16)],
             );
         } else if sh.hd > 0 {
             // Head forward + head backward + dacc, a block per sample; dynamic
@@ -816,10 +825,10 @@ impl Backend for GpuTrainer {
             ((h / 32) as u32, ni as u32),
             1024,
             st,
-            &[P(sl.ss.ptr), P(sl.pairs.ptr), P(sl.items.ptr), P(self.csr.ptr), P(self.acc.ptr), P(self.gout.ptr), P(self.pr.ptr), P(self.part.ptr), I(hi), P(self.hsc.ptr), P(self.dacc.ptr), I(hd), I(bi)],
+            &[P(sl.ss.ptr), P(sl.pairs.ptr), P(sl.items.ptr), P(self.csr.ptr), P(self.acc.ptr), P(self.gout.ptr), P(self.pr.ptr), P(self.part.ptr), I(hi), P(self.hsc.ptr), P(self.dacc.ptr), I(hd), I(bi), I(self.f16)],
         );
         mark(5);
-        launch(k.backward_rest, ((2 * h).div_ceil(256) as u32, chunks as u32), 256, st, &[P(sl.ss.ptr), P(self.acc.ptr), P(self.gout.ptr), P(self.pr.ptr), P(self.prest.ptr), I(hi), I(bi), I(nn), P(self.hsc.ptr), P(self.dacc.ptr), I(hd)]);
+        launch(k.backward_rest, ((2 * h).div_ceil(256) as u32, chunks as u32), 256, st, &[P(sl.ss.ptr), P(self.acc.ptr), P(self.gout.ptr), P(self.pr.ptr), P(self.prest.ptr), I(hi), I(bi), I(nn), P(self.hsc.ptr), P(self.dacc.ptr), I(hd), I(self.f16)]);
         mark(6);
         launch(k.reduce_rest, (nrest.div_ceil(256) as u32, 1), 256, st, &[P(self.prest.ptr), P(self.gr.ptr), I(hi), I(bi), I(chunks as i32), I(hd)]);
         mark(7);

@@ -78,10 +78,47 @@ __device__ __forceinline__ float4 row4(const __half *wt, size_t at) {
     return make_float4(a.x, a.y, b.x, b.y);
 }
 
+// fp16 storage of the per-batch intermediates (NNUE_CUDA_ACC16 /
+// NNUE_CUDA_DACC16, kernel flag f16: bit 0 acc, bit 1 dacc; not
+// byte-identical). Same buffers, read as __half. dacc is stored times
+// DSCALE (2^10, so its typical 1e-3..1e-7 magnitudes stay normal fp16) and
+// clamped to the fp16 range.
+#define DSCALE 1024.0f
+__device__ __forceinline__ float4 h4(uint2 u) {
+    float2 a = __half22float2(*(const __half2 *)&u.x), b = __half22float2(*(const __half2 *)&u.y);
+    return make_float4(a.x, a.y, b.x, b.y);
+}
+__device__ __forceinline__ uint2 to_h4(float4 v) {
+    __half2 a = __floats2half2_rn(v.x, v.y), b = __floats2half2_rn(v.z, v.w);
+    return make_uint2(*(const uint32_t *)&a, *(const uint32_t *)&b);
+}
+__device__ __forceinline__ float ld_acc(const float *acc, size_t i, int f16) {
+    return (f16 & 1) ? __half2float(((const __half *)acc)[i]) : acc[i];
+}
+__device__ __forceinline__ float4 ld_acc4(const float *acc, size_t i, int f16) {
+    return (f16 & 1) ? h4(*(const uint2 *)((const __half *)acc + i)) : *(const float4 *)(acc + i);
+}
+__device__ __forceinline__ void st_acc4(float *acc, size_t i, float4 v, int f16) {
+    if (f16 & 1)
+        *(uint2 *)((__half *)acc + i) = to_h4(v);
+    else
+        *(float4 *)(acc + i) = v;
+}
+__device__ __forceinline__ float dclamp(float x) { return fminf(fmaxf(x * DSCALE, -65504.0f), 65504.0f); }
+__device__ __forceinline__ void st_dacc4(float *dacc, size_t i, float4 v, int f16) {
+    if (f16 & 2)
+        *(uint2 *)((__half *)dacc + i) = to_h4(make_float4(dclamp(v.x), dclamp(v.y), dclamp(v.z), dclamp(v.w)));
+    else
+        *(float4 *)(dacc + i) = v;
+}
+__device__ __forceinline__ float ld_dacc(const float *dacc, size_t i, int f16) {
+    return (f16 & 2) ? __half2float(((const __half *)dacc)[i]) * (1.0f / DSCALE) : dacc[i];
+}
+
 template <typename W>
 __device__ __forceinline__ void forward_impl(const GSample *ss, const uint32_t *order, const W *wt, const float *rest,
                                              float *acc, float *gout, float *loss, int H, int buckets, int hd,
-                                             float *dacc) {
+                                             float *dacc, int f16) {
     int sample = order[blockIdx.x];
     const GSample &s = ss[sample];
     int q = H / 4, t = threadIdx.x, side = t / q, c = (t % q) * 4;
@@ -112,7 +149,7 @@ __device__ __forceinline__ void forward_impl(const GSample *ss, const uint32_t *
         float4 w = row4(wt, (size_t)feats[i] * H + c);
         a.x += w.x; a.y += w.y; a.z += w.z; a.w += w.w;
     }
-    *(float4 *)(acc + ((size_t)sample * 2 + side) * H + c) = a;
+    st_acc4(acc, ((size_t)sample * 2 + side) * H + c, a, f16);
     const float *w = ow + s.bucket * 2 * H + side * H + c;
     float x0 = fminf(fmaxf(a.x, 0.f), 1.f), x1 = fminf(fmaxf(a.y, 0.f), 1.f), x2 = fminf(fmaxf(a.z, 0.f), 1.f),
           x3 = fminf(fmaxf(a.w, 0.f), 1.f);
@@ -156,14 +193,16 @@ __device__ __forceinline__ void forward_impl(const GSample *ss, const uint32_t *
 }
 
 extern "C" __global__ void forward(const GSample *ss, const uint32_t *order, const float *wt, const float *rest,
-                                   float *acc, float *gout, float *loss, int H, int buckets, int hd, float *dacc) {
-    forward_impl(ss, order, wt, rest, acc, gout, loss, H, buckets, hd, dacc);
+                                   float *acc, float *gout, float *loss, int H, int buckets, int hd, float *dacc,
+                                   int f16) {
+    forward_impl(ss, order, wt, rest, acc, gout, loss, H, buckets, hd, dacc, f16);
 }
 
 // `--half`: the same with the fp16 copy of the merged FT rows.
 extern "C" __global__ void forward_half(const GSample *ss, const uint32_t *order, const __half *wt, const float *rest,
-                                        float *acc, float *gout, float *loss, int H, int buckets, int hd, float *dacc) {
-    forward_impl(ss, order, wt, rest, acc, gout, loss, H, buckets, hd, dacc);
+                                        float *acc, float *gout, float *loss, int H, int buckets, int hd, float *dacc,
+                                   int f16) {
+    forward_impl(ss, order, wt, rest, acc, gout, loss, H, buckets, hd, dacc, f16);
 }
 
 // ---------------------------------------------------------------- head forward (--head)
@@ -395,7 +434,7 @@ extern "C" __global__ void __launch_bounds__(HT, HGB) head_forward_g(const GSamp
                                                                 const int8_t *qw, float *gout, float *loss,
                                                                 float *hs, uint8_t *hin8, float *dacc, int H,
                                                                 int buckets, int hd, float l1, const uint32_t *hord,
-                                                                const uint32_t *grp) {
+                                                                const uint32_t *grp, int f16) {
     int t = threadIdx.x, lane = t & 31, warp = t >> 5;
     const int nwarps = HT / 32;
     extern __shared__ float dsm[];
@@ -428,11 +467,11 @@ extern "C" __global__ void __launch_bounds__(HT, HGB) head_forward_g(const GSamp
     }
     __syncthreads();
     for (int s = 0; s < cnt; s++) {
-        const float *as = acc + (size_t)js[s] * 2 * H;
+        const size_t ab = (size_t)js[s] * 2 * H;
         uint8_t *hrow = hin8 + (size_t)js[s] * nin;
         for (int l = t; l < nin; l += HT) {
             int sd = l >= half, i = l - sd * half;
-            float pn = pw_n(as[sd * H + i], as[sd * H + i + half]);
+            float pn = pw_n(ld_acc(acc, ab + sd * H + i, f16), ld_acc(acc, ab + sd * H + i + half, f16));
             in_s[s * nin + l] = pn / PW_QX;
             hrow[l] = (uint8_t)pn;
         }
@@ -553,12 +592,12 @@ extern "C" __global__ void __launch_bounds__(HT, HGB) head_forward_g(const GSamp
 #pragma unroll
         for (int s = 0; s < HG; s++) {
             if (s >= cnt) break;
-            const float *as = acc + (size_t)js[s] * 2 * H;
+            const size_t ab = (size_t)js[s] * 2 * H;
             float gj = gs[s];
 #pragma unroll
             for (int h2 = 0; h2 < 2; h2++) {
                 int cc = side * H + c0 + h2 * half, pc = h2 ? cc - half : cc + half;
-                float4 w4 = *(const float4 *)(ow + cc), a4 = *(const float4 *)(as + cc), p4 = *(const float4 *)(as + pc);
+                float4 w4 = *(const float4 *)(ow + cc), a4 = ld_acc4(acc, ab + cc, f16), p4 = ld_acc4(acc, ab + pc, f16);
                 float wo[4] = {w4.x, w4.y, w4.z, w4.w}, x[4] = {a4.x, a4.y, a4.z, a4.w}, xp[4] = {p4.x, p4.y, p4.z, p4.w},
                       d[4];
 #pragma unroll
@@ -569,7 +608,7 @@ extern "C" __global__ void __launch_bounds__(HT, HGB) head_forward_g(const GSamp
                     float m = __fmul_rn(cl, __fmaf_rn(wo[u], gj, gw));
                     d[u] = (x[u] > 0.f && x[u] < 1.f) ? __fmaf_rn(__fadd_rn(e[s][u], l1), cp, m) : 0.0f;
                 }
-                *(float4 *)(dacc + (size_t)js[s] * 2 * H + cc) = make_float4(d[0], d[1], d[2], d[3]);
+                st_dacc4(dacc, (size_t)js[s] * 2 * H + cc, make_float4(d[0], d[1], d[2], d[3]), f16);
             }
         }
     }
@@ -680,7 +719,8 @@ extern "C" __global__ void __launch_bounds__(1024) backward_ft(const GSample *ss
                                                                const Item *items, const uint32_t *csr,
                                                                const float *acc, const float *gout,
                                                                const float *rest, float *part, int H,
-                                                               const float *hs, const float *dacc, int hd, int buckets) {
+                                                               const float *hs, const float *dacc, int hd, int buckets,
+                                                               int f16) {
     __shared__ float sd[R][32];
     __shared__ uint32_t so[INPUTS];
     __shared__ uint32_t sl[LIST_WORDS];
@@ -700,7 +740,7 @@ extern "C" __global__ void __launch_bounds__(1024) backward_ft(const GSample *ss
             uint32_t pr = pairs[r0 + r];
             int j = pr >> 1, side = pr & 1;
             // Cached by forward / head_forward: same lane as acc[(j, side, col)].
-            sd[r][lane] = dacc[((size_t)j * 2 + side) * H + col];
+            sd[r][lane] = ld_dacc(dacc, ((size_t)j * 2 + side) * H + col, f16);
         }
         const uint32_t *cs = csr + (size_t)rg * CSRW;
         if (t < INPUTS) so[t] = cs[t];
@@ -727,7 +767,7 @@ extern "C" __global__ void __launch_bounds__(1024) backward_ft(const GSample *ss
 #define CH 256
 extern "C" __global__ void backward_rest(const GSample *ss, const float *acc, const float *gout, const float *rest,
                                          float *pr, int H, int buckets, int n, const float *hs, const float *dacc,
-                                         int hd) {
+                                         int hd, int f16) {
     int cc = blockIdx.x * blockDim.x + threadIdx.x;  // side * H + col
     int chunk = blockIdx.y;
     int j0 = chunk * CH, j1 = min(j0 + CH, n);
@@ -739,14 +779,14 @@ extern "C" __global__ void backward_rest(const GSample *ss, const float *acc, co
         for (int j = j0; j < j1; j++) {
             int b = ss[j].bucket;
             float gg = gout[j];
-            float x = acc[(size_t)j * 2 * H + cc];
+            float x = ld_acc(acc, (size_t)j * 2 * H + cc, f16);
             float c = fminf(fmaxf(x, 0.f), 1.f);
             float w = ow[b * 2 * H + cc];
 #pragma unroll
             for (int k = 0; k < 8; k++)
                 if (k == b) gw[k] += gg * c * c;
             if (hd) {
-                gb += dacc[(size_t)j * 2 * H + cc];
+                gb += ld_dacc(dacc, (size_t)j * 2 * H + cc, f16);
             } else {
                 gb += (x > 0.f && x < 1.f) ? gg * w * 2.0f * c : 0.0f;
             }
