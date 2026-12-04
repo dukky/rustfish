@@ -2156,6 +2156,8 @@ fn negamax_body(
         rep_stack.push(child_key);
         let gives_check = board.is_in_check(board.side_to_move);
 
+        let mut diag_r: i32 = -1;
+        let mut diag_rs = false;
         let mut score;
         if idx == 0 {
             score = -negamax(
@@ -2220,6 +2222,7 @@ fn negamax_body(
                 0
             };
             let reduced = reduction > 0;
+            diag_r = reduction as i32;
             let reduced_depth = (depth - 1 - reduction).max(0);
 
             score = -negamax(
@@ -2239,6 +2242,7 @@ fn negamax_body(
             );
 
             if reduced && score > alpha {
+                diag_rs = true;
                 score = -negamax(
                     board,
                     depth - 1,
@@ -2280,6 +2284,9 @@ fn negamax_body(
 
         if search.stop {
             return 0;
+        }
+        if excluded.is_none() {
+            crate::search::diagprov::rec_move(depth, quiet, quiet_history, quiet_continuation, priority_quiet, diag_r, diag_rs, idx, score >= beta);
         }
 
         if score > best {
@@ -3736,5 +3743,71 @@ mod tests {
         assert_eq!(ctx("4k3/8/8/3p4/8/8/8/2R1K3 w - - 0 1", "c1c4"), 2);
         // Both: knight attacked by a pawn moves to a pawn-attacked square.
         assert_eq!(ctx("4k3/8/8/3p4/4N2p/8/8/4K3 w - - 0 1", "e4g3"), 3);
+    }
+}
+
+pub(crate) mod diagprov {
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    // depth buckets: 1,2,3,4-5,6-8,9+ ; history buckets (9)
+    pub const DB: usize = 6;
+    pub const HB: usize = 9;
+    const EDGES: [i32; 8] = [-8000, -2000, -500, 0, 1, 500, 2000, 8000];
+    fn db(d: i32) -> usize { match d { ..=1 => 0, 2 => 1, 3 => 2, 4..=5 => 3, 6..=8 => 4, _ => 5 } }
+    fn hb(h: i32) -> usize { EDGES.iter().filter(|&&e| h >= e).count() }
+    macro_rules! arr { ($n:expr) => { [const { AtomicU64::new(0) }; $n] } }
+    // per (db, hb): searched quiets (idx>0), cuts, reduced, sum r, researched
+    pub static Q_N: [AtomicU64; DB * HB] = arr!(DB * HB);
+    pub static Q_CUT: [AtomicU64; DB * HB] = arr!(DB * HB);
+    pub static Q_RED: [AtomicU64; DB * HB] = arr!(DB * HB);
+    pub static Q_RSUM: [AtomicU64; DB * HB] = arr!(DB * HB);
+    pub static Q_RS: [AtomicU64; DB * HB] = arr!(DB * HB);
+    // sign pairs (h>0, ch>0): idx 0..4, per db
+    pub static SP_N: [AtomicU64; DB * 4] = arr!(DB * 4);
+    pub static SP_CUT: [AtomicU64; DB * 4] = arr!(DB * 4);
+    // priority: n, cut, reduced, rsum, researched
+    pub static PR: [AtomicU64; DB * 2 * 5] = arr!(DB * 2 * 5);
+    // nodes with a first searched move; fail-high nodes; fh at idx 0; sum idx of cut; quiet cut at idx>0 ; idx>0 cut by any
+    pub static ND: [AtomicU64; DB * 6] = arr!(DB * 6);
+    // continuation-history buckets for searched quiets idx>0
+    pub static C_N: [AtomicU64; DB * HB] = arr!(DB * HB);
+    pub static C_CUT: [AtomicU64; DB * HB] = arr!(DB * HB);
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn rec_move(depth: i32, quiet: bool, h: i32, ch: i32, pri: bool, r: i32, rs: bool, idx: usize, cut: bool) {
+        let d = db(depth);
+        if idx == 0 { ND[d * 6].fetch_add(1, Relaxed); }
+        if cut {
+            ND[d * 6 + 1].fetch_add(1, Relaxed);
+            if idx == 0 { ND[d * 6 + 2].fetch_add(1, Relaxed); }
+            ND[d * 6 + 3].fetch_add(idx as u64, Relaxed);
+            if quiet && idx > 0 { ND[d * 6 + 4].fetch_add(1, Relaxed); }
+        }
+        if !quiet || idx == 0 { return; }
+        let i = d * HB + hb(h);
+        Q_N[i].fetch_add(1, Relaxed);
+        if cut { Q_CUT[i].fetch_add(1, Relaxed); }
+        if r > 0 { Q_RED[i].fetch_add(1, Relaxed); Q_RSUM[i].fetch_add(r as u64, Relaxed); }
+        if rs { Q_RS[i].fetch_add(1, Relaxed); }
+        let c = d * HB + hb(ch);
+        C_N[c].fetch_add(1, Relaxed);
+        if cut { C_CUT[c].fetch_add(1, Relaxed); }
+        let sp = d * 4 + (h > 0) as usize * 2 + (ch > 0) as usize;
+        SP_N[sp].fetch_add(1, Relaxed);
+        if cut { SP_CUT[sp].fetch_add(1, Relaxed); }
+        let p = (d * 2 + pri as usize) * 5;
+        PR[p].fetch_add(1, Relaxed);
+        if cut { PR[p + 1].fetch_add(1, Relaxed); }
+        if r > 0 { PR[p + 2].fetch_add(1, Relaxed); PR[p + 3].fetch_add(r as u64, Relaxed); }
+        if rs { PR[p + 4].fetch_add(1, Relaxed); }
+    }
+
+    pub fn dump() {
+        let Ok(path) = std::env::var("RF_DIAG") else { return };
+        let j = |a: &[AtomicU64]| a.iter().map(|x| x.load(Relaxed).to_string()).collect::<Vec<_>>().join(",");
+        let out = format!(
+            "{{\"q_n\":[{}],\"q_cut\":[{}],\"q_red\":[{}],\"q_rsum\":[{}],\"q_rs\":[{}],\"sp_n\":[{}],\"sp_cut\":[{}],\"pr\":[{}],\"nd\":[{}],\"c_n\":[{}],\"c_cut\":[{}]}}\n",
+            j(&Q_N), j(&Q_CUT), j(&Q_RED), j(&Q_RSUM), j(&Q_RS), j(&SP_N), j(&SP_CUT), j(&PR), j(&ND), j(&C_N), j(&C_CUT)
+        );
+        let _ = std::fs::write(path, out);
     }
 }
