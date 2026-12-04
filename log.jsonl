@@ -761,3 +761,4 @@
 {"branch": "lmr-protect-linear-r2", "logged_at": "2026-12-04T07:13:02Z", "mode": "ltc", "outcome": "needs-human", "reason": "rebase conflict"}
 {"branch": "history-bonus-224", "logged_at": "2026-12-04T07:13:04Z", "mode": "ltc", "outcome": "needs-human", "reason": "rebase conflict"}
 {"base_sha": "c90e471bfd3f0c09e756e42f8a5219aecdc745cc", "branch": "se-cheap-v1", "logged_at": "2026-12-04T07:13:51Z", "mode": "ltc", "outcome": "dispatched", "priority": {"considered": 1, "gain": 6.62, "gain_source": "base-rate", "p_accept": 0.375, "rule": "score", "runner_hours": 100.89, "samples": 7, "score": 0.0246}, "sha": "0072ada7b0a5d6a41ea3fb638b79a825695a73cc", "test_id": "q-se-cheap-v1-1204-0713"}
+{"branch": "trainer-speed", "logged_at": "2026-12-04T11:41:39Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "44e17b7826ef0de768ae46d64073b7ab82d082a0"}
