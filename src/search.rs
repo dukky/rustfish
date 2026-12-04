@@ -424,9 +424,12 @@ fn node_threat_maps(board: &Board, params: &SearchParams) -> ThreatMaps {
 
 /// The opponent attack mask history is indexed by (0 = threat-blind).
 #[inline(always)]
-fn history_threats(maps: &ThreatMaps, params: &SearchParams) -> u64 {
+fn history_threats(board: &Board, maps: &ThreatMaps, params: &SearchParams) -> u64 {
     if params.threat_history {
-        maps.all
+        // Diag: from-bit = own piece attacked by a lesser enemy piece; to-bit
+        // (empty squares for quiets) = attacked by anything.
+        let own = board.bb.occ[color_index(board.side_to_move)];
+        (maps.all & !own) | threatened_pieces(board, maps, 1)
     } else {
         0
     }
@@ -727,7 +730,7 @@ impl MovePicker {
         } else {
             node_threat_maps(board, params)
         };
-        let threats = history_threats(&maps, params);
+        let threats = history_threats(board, &maps, params);
         let escape = params.threat_escape_bonus;
         let threatened = threatened_pieces(board, &maps, escape);
         let mut picker = Self {
@@ -3153,7 +3156,7 @@ fn move_order_score(
     let castle = if mv.is_castle { 10 } else { 0 };
     let continuation = continuation_history_score(engine, board.side_to_move, prev_move, mv);
     let params = &engine.search_params;
-    let threats = history_threats(maps, params);
+    let threats = history_threats(board, maps, params);
     let bonus = params.threat_escape_bonus;
     let escape = threat_escape_bonus(board, maps, threatened_pieces(board, maps, bonus), mv, bonus);
     history_score(history, board.side_to_move, threats, mv) + continuation / 2 + promo + castle + escape
