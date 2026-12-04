@@ -49,6 +49,7 @@ Release (Rustduck 1.0) at ~3700. Longer view: `docs/long-term-plan.md`.
 | CI | `se-cheap-v1` LTC and the gauge |
 | Desktop CPU | SPSA 2b; T80 games overnight |
 | Desktop GPU | idle for the owner's evening; gen 14 from 23:25, then the T80 RL arms |
+| Desktop CPU (owner 4 Dec: CPU + GPU free 18:00-23:20) | `~/agent-runs/evening-pause.sh` (tmux `evpause`): SIGSTOP SPSA / games / pool8 pack at 18:00, SIGCONT 23:20; unfinished T80 conversions (Apr, maybe May) stopped at 18:00 and restarted at 23:20 (log `evening-pause.log`) |
 | Laptop CPU | TT grid, then search-agent screens |
 
 **CI capacity:** one LTC uses 18 of 20 runner slots, so parallel LTCs only split runners; screen locally first.
