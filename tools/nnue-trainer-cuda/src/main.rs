@@ -69,6 +69,10 @@ struct Prof {
     host_ms: f64,
     wait_ms: f64,
     n: u64,
+    /// Wall clock of the first and the last batch collected (steady-state
+    /// wall time per batch, without the loader fill or epoch-end work).
+    first: Option<std::time::Instant>,
+    last: Option<std::time::Instant>,
 }
 
 impl Prof {
@@ -85,7 +89,7 @@ impl Prof {
                 })
                 .collect::<Vec<_>>()
         };
-        Prof { ev: [mk(), mk()], names: Self::STAGES.to_vec(), ms: vec![0.0; Self::STAGES.len()], host_ms: 0.0, wait_ms: 0.0, n: 0 }
+        Prof { ev: [mk(), mk()], names: Self::STAGES.to_vec(), ms: vec![0.0; Self::STAGES.len()], host_ms: 0.0, wait_ms: 0.0, n: 0, first: None, last: None }
     }
     fn mark(&self, slot: usize, i: usize, st: Handle) {
         ck(unsafe { cuEventRecord(self.ev[slot][i], st) }, "event record");
@@ -98,6 +102,9 @@ impl Prof {
             self.ms[i] += t as f64;
         }
         self.n += 1;
+        let now = std::time::Instant::now();
+        self.first.get_or_insert(now);
+        self.last = Some(now);
     }
     fn report(&mut self) {
         if self.n == 0 {
@@ -110,9 +117,16 @@ impl Prof {
             line += &format!(" {name} {:.3}", ms / n);
         }
         line += &format!("; host prep {:.3} ms, host wait {:.3} ms", self.host_ms / n, self.wait_ms / n);
+        if let (Some(a), Some(b)) = (self.first, self.last) {
+            if self.n > 1 {
+                let w = (b - a).as_secs_f64() * 1e3 / (self.n - 1) as f64;
+                line += &format!("; wall {w:.3} ms/batch");
+            }
+        }
         eprintln!("{line}");
         self.ms.iter_mut().for_each(|x| *x = 0.0);
         (self.host_ms, self.wait_ms, self.n) = (0.0, 0.0, 0);
+        (self.first, self.last) = (None, None);
     }
 }
 
