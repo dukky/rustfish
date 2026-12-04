@@ -263,8 +263,8 @@ impl TransTable {
         let bucket = self.bucket(key);
 
         // Pick the slot: the one already holding this key, else an empty one,
-        // else the least valuable (shallowest, discounted 8 plies per search
-        // of age) so entries from old searches are evicted first.
+        // else the least valuable (shallowest, discounted `tt_age_weight` plies
+        // per search of age) so entries from old searches are evicted first.
         let mut victim = 0usize;
         let mut victim_data = 0u64;
         let mut victim_value = i32::MAX;
@@ -287,7 +287,7 @@ impl TransTable {
                 break;
             }
             let rel_age = (current_age.wrapping_sub(data_age(data)) & AGE_MASK) as i32;
-            let value = depth_i - 8 * rel_age;
+            let value = depth_i - crate::tunables::tt_age_weight() * rel_age;
             if value < victim_value {
                 victim = i;
                 victim_data = data;
@@ -296,12 +296,12 @@ impl TransTable {
         }
 
         // Same position: overwrite unless the stored entry is from this search
-        // and clearly deeper (Stockfish-style slack of 4 plies), so fresh
+        // and clearly deeper (by more than `tt_same_key_margin` plies), so fresh
         // bounds and moves from later iterations are kept. Exact always wins.
         let replace = !same_key
             || bound == Bound::Exact
             || data_age(victim_data) != current_age
-            || depth.clamp(0, 254) + 4 > data_depth(victim_data);
+            || depth.clamp(0, 254) + crate::tunables::tt_same_key_margin() > data_depth(victim_data);
 
         if replace {
             // Keep the old best move when the new search found none.

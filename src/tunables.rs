@@ -90,6 +90,12 @@ tunables! {
     lmr_child_eval_margin, "LmrChildEvalMargin", 25, 0, 100;
     // Rounding of the summed fractional reduction (512 = to nearest).
     lmr_round_1024, "LmrRound1024", 512, 0, 1023;
+    // TT replacement: depth discount per search of age when picking a victim; and how
+    // much deeper (plies) a same-key entry from this search must be to survive a store.
+    // TT replacement (own grid, 4 Dec: 300 positions, depths 8-16, hash 1 and 4 MB; age 4 / margin 8
+    // searched ~3% fewer nodes than 8 / 4, and 0 margins cost ~10%).
+    tt_age_weight, "TtAgeWeight", 4, 0, 32;
+    tt_same_key_margin, "TtSameKeyMargin", 8, 0, 12;
 }
 
 #[cfg(test)]
