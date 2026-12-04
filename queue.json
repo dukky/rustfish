@@ -1,10 +1,6 @@
 {
   "pending": [
     {
-      "branch": "lmr-protect-linear-r2",
-      "mode": "ltc"
-    },
-    {
       "branch": "history-bonus-224",
       "mode": "ltc"
     },
