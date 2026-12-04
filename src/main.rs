@@ -1014,7 +1014,7 @@ impl Default for SearchParams {
             lmp_limit_d2: 9,
             lmp_limit_d3: 13,
             lmr_min_depth: 3,
-            lmr_not_improving: 0,
+            lmr_not_improving: 1,
             lmr_min_move_index: 3,
             lmr_extra_depth: 5,
             lmr_extra_move_index: 7,
@@ -1311,7 +1311,7 @@ fn uci_main() {
                 println!("option name LmpLimitD2 type spin default 9 min 0 max 32");
                 println!("option name LmpLimitD3 type spin default 13 min 0 max 40");
                 println!("option name LmrMinDepth type spin default 3 min 1 max 12");
-                println!("option name LmrNotImproving type spin default 0 min 0 max 3");
+                println!("option name LmrNotImproving type spin default 1 min 0 max 3");
                 println!("option name LmrMinMoveIndex type spin default 3 min 1 max 24");
                 println!("option name LmrExtraDepth type spin default 5 min 1 max 16");
                 println!("option name LmrExtraMoveIndex type spin default 7 min 1 max 32");
