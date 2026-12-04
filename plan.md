@@ -54,6 +54,8 @@ Release (Rustduck 1.0) at ~3700. Longer view: `docs/long-term-plan.md`.
 
 **GPU power (4 Dec):** 250 W gave no speedup (1.35M pos/s steady vs 1.65M at 150 W; GPU util 40-78%: feed-limited, not power-limited). pool8 (62 GB packed) was on the D: HDD since 16:21; copied back to the SSD (`~/rustfish-data/pool8.rfp`, symlink `pool8.bin`) before gen 14. Keep training inputs on SSD; D:/F: for archives only.
 
+**Trainer speed, next free GPU half hour (~15 min):** at 250 W with pool8 on SSD the GPU sits at 100%; all three maths flags + 250 W = 2.01M pos/s vs 1.63M base at 150 W (loss 0.019384 vs 0.019389; base at 250 W measured 4 Dec evening to split power vs flags). Next: `NNUE_CUDA_PROF` profile at 250 W (has the bottleneck moved?), `NNUE_CUDA_LAZY_ADAM` A/B arm (speed + loss), `--loader-threads 2` vs 0 (main thread ~90% of a core). Use the maths binary for gen 15 if the split holds.
+
 **CI capacity:** one LTC uses 18 of 20 runner slots, so parallel LTCs only split runners; screen locally first.
 
 **Infra:**
