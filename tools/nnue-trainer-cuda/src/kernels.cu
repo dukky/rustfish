@@ -439,36 +439,53 @@ extern "C" __global__ void __launch_bounds__(HT, HGB) head_forward_g(const GSamp
     }
     __syncthreads();
     const float *b1 = hsm;
-    for (int q = warp; q < H1; q += nwarps) {
-        float z[HG];
+    {
+        // Warp w: rows q = w + nwarps i (QR of them); each head input is read
+        // from shared memory once for all QR rows. Every (row, sample) sum
+        // still runs over m ascending, then the shuffle tree.
+        constexpr int QR = H1 / (HT / 32);
+        float z[QR][HG];
 #pragma unroll
-        for (int s = 0; s < HG; s++) z[s] = 0.f;
+        for (int i = 0; i < QR; i++)
+#pragma unroll
+            for (int s = 0; s < HG; s++) z[i][s] = 0.f;
         const int K = nin / 32;
-        const uint4 *r = (const uint4 *)(qw + (size_t)buckets * H1 * nin + (size_t)bk * H1 * nin + (size_t)q * nin +
-                                         lane * K);
+        const int8_t *wq = qw + (size_t)buckets * H1 * nin + (size_t)bk * H1 * nin + lane * K;
         for (int m0 = 0; m0 < K; m0 += 16) {
-            uint4 u = r[m0 / 16];
-            // One word (4 weights) at a time: a full unroll hoists 16 x HG
-            // shared loads and spills.
+            uint4 u[QR];
+#pragma unroll
+            for (int i = 0; i < QR; i++) u[i] = *(const uint4 *)(wq + (size_t)(warp + nwarps * i) * nin + m0);
 #pragma unroll 1
             for (int wi = 0; wi < 4; wi++) {
-                uint32_t wd = wi == 0 ? u.x : wi == 1 ? u.y : wi == 2 ? u.z : u.w;
+                uint32_t wd[QR];
+#pragma unroll
+                for (int i = 0; i < QR; i++) wd[i] = wi == 0 ? u[i].x : wi == 1 ? u[i].y : wi == 2 ? u[i].z : u[i].w;
 #pragma unroll
                 for (int k4 = 0; k4 < 4; k4++) {
-                    int8_t kv = (int8_t)(wd >> (8 * k4));
-                    float wk = (float)kv * (1.0f / 64.0f);
                     int m = m0 + 4 * wi + k4;
+                    float x[HG];
 #pragma unroll
-                    for (int s = 0; s < HG; s++)
-                        if (s < cnt) z[s] += in_s[s * nin + lane + 32 * m] * wk;
+                    for (int s = 0; s < HG; s++) x[s] = s < cnt ? in_s[s * nin + lane + 32 * m] : 0.f;
+#pragma unroll
+                    for (int i = 0; i < QR; i++) {
+                        int8_t kv = (int8_t)(wd[i] >> (8 * k4));
+                        float wk = (float)kv * (1.0f / 64.0f);
+#pragma unroll
+                        for (int s = 0; s < HG; s++)
+                            if (s < cnt) z[i][s] += x[s] * wk;
+                    }
                 }
             }
         }
 #pragma unroll
-        for (int s = 0; s < HG; s++) {
-            float zz = z[s];
-            for (int o = 16; o; o >>= 1) zz += __shfl_down_sync(0xffffffff, zz, o);
-            if (lane == 0 && s < cnt) z1s[s][q] = b1[q] + zz;
+        for (int i = 0; i < QR; i++) {
+            int q = warp + nwarps * i;
+#pragma unroll
+            for (int s = 0; s < HG; s++) {
+                float zz = z[i][s];
+                for (int o = 16; o; o >>= 1) zz += __shfl_down_sync(0xffffffff, zz, o);
+                if (lane == 0 && s < cnt) z1s[s][q] = b1[q] + zz;
+            }
         }
     }
     __syncthreads();
@@ -785,7 +802,7 @@ extern "C" __global__ void __launch_bounds__(256) backward_head_w1(const float *
     const uint32_t *js = bidx + (size_t)bi * CH;
     int nj = bcnt[bi];
     // The list's dz1 rows and sample indices staged once for the block.
-    __shared__ float dzs[CH][H1];
+    __shared__ __align__(16) float dzs[CH][H1];
     __shared__ uint32_t jss[CH];
     // hin8 bytes -> pw_in values (n / PW_QX, the same division).
     __shared__ float pwv[128];
@@ -803,8 +820,16 @@ extern "C" __global__ void __launch_bounds__(256) backward_head_w1(const float *
     for (int z = 0; z < nj; z++) {
         // The head input (pw_in / sq01) as the forward formed it.
         float a2 = hin8 ? pwv[hin8[(size_t)jss[z] * nin + cc]] : hin[(size_t)jss[z] * nin + cc];
+        // dz1 as 16-byte broadcast loads (same products and sums).
+        const float4 *d4 = (const float4 *)dzs[z];
 #pragma unroll
-        for (int q = 0; q < H1; q++) g[q] += dzs[z][q] * a2;
+        for (int q4 = 0; q4 < H1 / 4; q4++) {
+            float4 d = d4[q4];
+            g[4 * q4] += d.x * a2;
+            g[4 * q4 + 1] += d.y * a2;
+            g[4 * q4 + 2] += d.z * a2;
+            g[4 * q4 + 3] += d.w * a2;
+        }
     }
     float *out = ph + ((size_t)chunk * buckets + b) * head_len(H, hd);
 #pragma unroll
