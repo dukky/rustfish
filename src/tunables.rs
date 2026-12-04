@@ -74,6 +74,8 @@ tunables! {
     see_capture_margin, "SeeCaptureMargin", 100, 30, 250;
     // Reverse futility: growth per ply past depth 3.
     rfp_deep_step, "RfpDeepStep", 100, 40, 200;
+    // Razoring (depth 1-2) at expected cut nodes: extra margin.
+    razor_cut_margin, "RazorCutMargin", 150, 0, 400;
     // Root aspiration half-window (widened by 2x this per fail).
     aspiration_window, "AspirationWindow", 35, 10, 100;
     // History bonus = min(mul * depth, max).

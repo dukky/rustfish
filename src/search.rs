@@ -1728,6 +1728,10 @@ fn negamax_body(
             } else {
                 params.futility_margin_d2
             };
+            // An expected cut node whose eval is far below alpha is a
+            // misprediction, and qsearch misjudges it 2x as often as at ALL
+            // nodes near the margin: ask for a wider gap there.
+            let margin = if cut_node { margin + crate::tunables::razor_cut_margin() } else { margin };
             if se + margin <= alpha {
                 return quiescence(board, alpha, beta, search, engine, rep_stack, key, ply, Some(in_check), prev_move);
             }
