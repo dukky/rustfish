@@ -1,6 +1,26 @@
 {
-  "pending": [],
-  "current": null,
+  "pending": [
+    {
+      "branch": "lmr-protect-linear-r2",
+      "mode": "ltc"
+    },
+    {
+      "branch": "history-bonus-224",
+      "mode": "ltc"
+    },
+    {
+      "branch": "se-cheap-v1",
+      "mode": "ltc"
+    }
+  ],
+  "current": {
+    "branch": "main",
+    "mode": "ladder",
+    "test_id": "q-ladder-1204-0613",
+    "sha": "04861b6d0556253f55a5a34b7bac417add2ce71c",
+    "base_sha": "04861b6d0556253f55a5a34b7bac417add2ce71c",
+    "started": "2026-12-04T06:13:32Z"
+  },
   "check_base": "169dcea743a01921d4792e76464759006fd85e8c",
   "merges_since_check": 0,
   "merges_since_ladder": 0,
