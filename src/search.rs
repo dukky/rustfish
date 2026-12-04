@@ -360,6 +360,10 @@ pub(crate) struct Search {
     static_evals: [i32; MAX_PLY],
     /// Move skipped by a singular-extension verification search at this ply.
     excluded: [Option<Move>; MAX_PLY],
+    /// Move-loop fail highs of the nodes at this ply since their parent
+    /// started its move loop: how many of the parent's moves so far were
+    /// refuted by a searched reply (rather than by a static prune or the TT).
+    refutations: [u16; MAX_PLY],
     move_buf: Vec<Move>,
     /// Nodes spent under each root move (from * 64 + to) over the whole search,
     /// for node-fraction time management. Allocated by the first search_root.
@@ -403,6 +407,7 @@ impl Search {
             killers: [[None; 2]; MAX_PLY],
             static_evals: [NO_EVAL; MAX_PLY],
             excluded: [None; MAX_PLY],
+            refutations: [0; MAX_PLY],
             move_buf: Vec::with_capacity(256),
             root_nodes: Vec::new(),
             null_idx: 0,
@@ -1929,6 +1934,7 @@ fn negamax_body(
     }
 
     let threats = picker.threats;
+    search.refutations[ply + 1] = 0;
     let mut best = -INF;
     let mut best_move = None;
     let side = board.side_to_move;
@@ -2167,6 +2173,12 @@ fn negamax_body(
                 if !improving {
                     r += params.lmr_not_improving * crate::tunables::LMR_ONE;
                 }
+                // No earlier move here was refuted by a searched reply: every
+                // one fell to a static prune or the TT at the child, so this
+                // node is clearly lost and late quiets raise alpha 4-5x less often.
+                if search.refutations[ply + 1] == 0 {
+                    r += crate::tunables::lmr_no_refutation_1024();
+                }
                 // A move whose static result already reaches (nearly) alpha is
                 // where a reduction hides a fail high: reduce it one ply less.
                 // The child evaluates itself from the same cache entry anyway.
@@ -2254,6 +2266,7 @@ fn negamax_body(
             alpha = score;
         }
         if alpha >= beta {
+            search.refutations[ply] = search.refutations[ply].saturating_add(1);
             let bonus = history_bonus(depth);
             if !quiet && is_capture_move(board, mv) {
                 apply_capture_history_delta(engine, side, board, mv, bonus);
