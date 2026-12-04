@@ -36,12 +36,16 @@ __device__ __forceinline__ const float *head_of(const float *rest, int H, int bu
     return rest + H + buckets * 2 * H + buckets + (size_t)b * head_len(H, hd);
 }
 __device__ __forceinline__ float q_w1(float w) { return fminf(fmaxf(roundf(w * 64.0f), -127.0f), 127.0f) * (1.0f / 64.0f); }
-__device__ __forceinline__ float pw_in(float a, float b) {
+// pw_in = pw_n / PW_QX: pw_n is an integer in 0..127, so it is also stored
+// as a byte (head_forward_g -> backward_head_w1) and divided again there,
+// which gives the same float.
+__device__ __forceinline__ float pw_n(float a, float b) {
     float p = fminf(fmaxf(a, 0.f), 1.f) * fminf(fmaxf(b, 0.f), 1.f);
     // No fma contraction: round the product first, as the CPU trainer.
     // + 1/1024: exact ties of integer accumulators round up (nnue_trainer::PW_HALF).
-    return floorf(__fmul_rn(p, PW_QX) + 0.5009765625f) / PW_QX;
+    return floorf(__fmul_rn(p, PW_QX) + 0.5009765625f);
 }
+__device__ __forceinline__ float pw_in(float a, float b) { return pw_n(a, b) / PW_QX; }
 __device__ __forceinline__ float sq01(float z) {
     float c = fminf(fmaxf(z, 0.f), 1.f);
     return c * c;
@@ -374,6 +378,186 @@ extern "C" __global__ void __launch_bounds__(HT) head_forward(const GSample *ss,
     }
 }
 
+// Pairwise heads with H % 512 == 0: head_forward for a group of up to HG
+// samples of one output bucket per block (grp[block] = first index into
+// `hord`, the samples sorted by output bucket, | count << 24). Each W1 word
+// is loaded once for the group instead of once per sample (the z1 sums and
+// the dacc e terms read the bucket's whole W1 per sample). Every sample's
+// sums keep head_forward's order and roundings exactly: z1 lane partials
+// over m ascending then the shuffle tree, L2 / L3 / head backward by warp s
+// for sample s as warp 0 did, e over q ascending; acc is read from global
+// memory (same values as head_forward's shared copy).
+#define HG 4
+#ifndef HGB
+#define HGB 3
+#endif
+extern "C" __global__ void __launch_bounds__(HT, HGB) head_forward_g(const GSample *ss, const float *acc, const float *rest,
+                                                                const int8_t *qw, float *gout, float *loss,
+                                                                float *hs, uint8_t *hin8, float *dacc, int H,
+                                                                int buckets, int hd, float l1, const uint32_t *hord,
+                                                                const uint32_t *grp) {
+    int t = threadIdx.x, lane = t & 31, warp = t >> 5;
+    const int nwarps = HT / 32;
+    extern __shared__ float dsm[];
+    const int nin = H, half = H / 2;
+    float *in_s = dsm;  // [HG][nin]
+    __shared__ float hsm[HSMALL], w2p[H2][H1 + 1], obs, tgs[HG], lins[HG], gs[HG];
+    __shared__ float z1s[HG][H1], dz2s[HG][H2], dz1s[HG][H1];
+    __shared__ int js[HG];
+    uint32_t gw = grp[blockIdx.x];
+    const int g0 = gw & 0xffffff, cnt = gw >> 24;
+    const int bk = ss[hord[g0]].bucket;
+    const float *ow = rest + H + (size_t)bk * 2 * H, *ob = rest + H + buckets * 2 * H;
+    const float *w1 = head_of(rest, H, buckets, bk, hd);
+    const int8_t *qb = qw + (size_t)bk * H1 * nin;
+    {
+        const float *src = w1 + H1 * nin;
+        for (int k = t; k < HSMALL; k += HT) {
+            float v = src[k];
+            hsm[k] = v;
+            int r = k - H1;
+            if (r >= 0 && r < H2 * H1) w2p[r / H1][r % H1] = v;
+        }
+        if (t == 0) obs = ob[bk];
+        if (t < cnt) {
+            int j = hord[g0 + t];
+            js[t] = j;
+            tgs[t] = ss[j].target;
+            lins[t] = gout[j];
+        }
+    }
+    __syncthreads();
+    for (int s = 0; s < cnt; s++) {
+        const float *as = acc + (size_t)js[s] * 2 * H;
+        uint8_t *hrow = hin8 + (size_t)js[s] * nin;
+        for (int l = t; l < nin; l += HT) {
+            int sd = l >= half, i = l - sd * half;
+            float pn = pw_n(as[sd * H + i], as[sd * H + i + half]);
+            in_s[s * nin + l] = pn / PW_QX;
+            hrow[l] = (uint8_t)pn;
+        }
+    }
+    __syncthreads();
+    const float *b1 = hsm;
+    for (int q = warp; q < H1; q += nwarps) {
+        float z[HG];
+#pragma unroll
+        for (int s = 0; s < HG; s++) z[s] = 0.f;
+        const int K = nin / 32;
+        const uint4 *r = (const uint4 *)(qw + (size_t)buckets * H1 * nin + (size_t)bk * H1 * nin + (size_t)q * nin +
+                                         lane * K);
+        for (int m0 = 0; m0 < K; m0 += 16) {
+            uint4 u = r[m0 / 16];
+            // One word (4 weights) at a time: a full unroll hoists 16 x HG
+            // shared loads and spills.
+#pragma unroll 1
+            for (int wi = 0; wi < 4; wi++) {
+                uint32_t wd = wi == 0 ? u.x : wi == 1 ? u.y : wi == 2 ? u.z : u.w;
+#pragma unroll
+                for (int k4 = 0; k4 < 4; k4++) {
+                    int8_t kv = (int8_t)(wd >> (8 * k4));
+                    float wk = (float)kv * (1.0f / 64.0f);
+                    int m = m0 + 4 * wi + k4;
+#pragma unroll
+                    for (int s = 0; s < HG; s++)
+                        if (s < cnt) z[s] += in_s[s * nin + lane + 32 * m] * wk;
+                }
+            }
+        }
+#pragma unroll
+        for (int s = 0; s < HG; s++) {
+            float zz = z[s];
+            for (int o = 16; o; o >>= 1) zz += __shfl_down_sync(0xffffffff, zz, o);
+            if (lane == 0 && s < cnt) z1s[s][q] = b1[q] + zz;
+        }
+    }
+    __syncthreads();
+    if (warp < cnt) {
+        const int s = warp, j = js[s];
+        const float *w2 = b1 + H1, *b2 = w2 + H2 * H1, *w3 = b2 + H2, *b3 = w3 + H2;
+        (void)w2;
+        float z1 = (lane < H1) ? z1s[s][lane] : 0.f;
+        float z2 = b2[lane];
+        const int ka = hd == 3 ? H1 - 1 : H1;
+#pragma unroll
+        for (int k = 0; k < H1; k++)
+            if (k < ka) z2 += sq01(z1s[s][k]) * w2p[lane][k];
+        float o3 = sq01(z2) * w3[lane];
+        for (int o = 16; o; o >>= 1) o3 += __shfl_down_sync(0xffffffff, o3, o);
+        float g = 0.0f;
+        if (lane == 0) {
+            float out = obs + lins[s];
+            out += b3[0] + o3;
+            if (hd == 3) out += z1s[s][H1 - 1];
+            float pred = 1.0f / (1.0f + expf(-out));
+            float err = pred - tgs[s];
+            g = 2.0f * err * pred * (1.0f - pred);
+            gout[j] = g;
+            loss[j] = err * err;
+            gs[s] = g;
+        }
+        g = __shfl_sync(0xffffffff, g, 0);
+        float dz2 = g * w3[lane] * dsq01(z2);
+        dz2s[s][lane] = dz2;
+        __syncwarp();
+        float *hsp = hs + (size_t)j * HS;
+        hsp[H1 + lane] = z2;
+        hsp[2 * H1 + H2 + lane] = dz2;
+        if (lane < H1) {
+            float sm = 0.0f;
+#pragma unroll
+            for (int m = 0; m < H2; m++) sm += dz2s[s][m] * w2p[m][lane];
+            hsp[lane] = z1;
+            float d1 = (hd == 3 && lane == H1 - 1) ? g : sm * dsq01(z1);
+            hsp[H1 + H2 + lane] = d1;
+            dz1s[s][lane] = d1;
+        }
+    }
+    __syncthreads();
+    for (int g4 = t; g4 < H / 4; g4 += HT) {
+        int pi = 4 * g4, side = pi >= half, c0 = pi - side * half;
+        float e[HG][4];
+#pragma unroll
+        for (int s = 0; s < HG; s++)
+#pragma unroll
+            for (int u = 0; u < 4; u++) e[s][u] = 0.f;
+#pragma unroll 4
+        for (int q = 0; q < H1; q++) {
+            int k4 = *(const int *)(qb + (size_t)q * H + pi);
+#pragma unroll
+            for (int s = 0; s < HG; s++) {
+                if (s < cnt) {
+                    float dq = dz1s[s][q];
+#pragma unroll
+                    for (int u = 0; u < 4; u++) e[s][u] += dq * ((float)(int8_t)(k4 >> (8 * u)) * (1.0f / 64.0f));
+                }
+            }
+        }
+#pragma unroll
+        for (int s = 0; s < HG; s++) {
+            if (s >= cnt) break;
+            const float *as = acc + (size_t)js[s] * 2 * H;
+            float gj = gs[s];
+#pragma unroll
+            for (int h2 = 0; h2 < 2; h2++) {
+                int cc = side * H + c0 + h2 * half, pc = h2 ? cc - half : cc + half;
+                float4 w4 = *(const float4 *)(ow + cc), a4 = *(const float4 *)(as + cc), p4 = *(const float4 *)(as + pc);
+                float wo[4] = {w4.x, w4.y, w4.z, w4.w}, x[4] = {a4.x, a4.y, a4.z, a4.w}, xp[4] = {p4.x, p4.y, p4.z, p4.w},
+                      d[4];
+#pragma unroll
+                for (int u = 0; u < 4; u++) {
+                    float cl = fminf(fmaxf(x[u], 0.f), 1.f);
+                    float cp = fminf(fmaxf(xp[u], 0.f), 1.f);
+                    float gw = __fmul_rn(wo[u], gj);
+                    float m = __fmul_rn(cl, __fmaf_rn(wo[u], gj, gw));
+                    d[u] = (x[u] > 0.f && x[u] < 1.f) ? __fmaf_rn(__fadd_rn(e[s][u], l1), cp, m) : 0.0f;
+                }
+                *(float4 *)(dacc + (size_t)js[s] * 2 * H + cc) = make_float4(d[0], d[1], d[2], d[3]);
+            }
+        }
+    }
+}
+
 // ------------------------------------------------- W1 copies (--head)
 
 // Once per batch before head_forward, two copies of every bucket's W1:
@@ -591,7 +775,7 @@ extern "C" __global__ void reduce_rest(const float *pr, float *grest, int H, int
 // ph[chunk][bucket][head_len]. W1: thread = lane cc of 2H, grid.y = chunk *
 // buckets + bucket; bidx[bucket, chunk] lists that chunk's samples of the
 // bucket in sample order, so the sum matches the old bucket-filtered scan.
-extern "C" __global__ void __launch_bounds__(256) backward_head_w1(const float *hin, const float *hs, float *ph,
+extern "C" __global__ void __launch_bounds__(256) backward_head_w1(const float *hin, const uint8_t *hin8, const float *hs, float *ph,
                                                                     const uint32_t *bidx, const uint32_t *bcnt, int H,
                                                                     int buckets, int chunks, int hd) {
     int cc = blockIdx.x * blockDim.x + threadIdx.x;
@@ -603,6 +787,9 @@ extern "C" __global__ void __launch_bounds__(256) backward_head_w1(const float *
     // The list's dz1 rows and sample indices staged once for the block.
     __shared__ float dzs[CH][H1];
     __shared__ uint32_t jss[CH];
+    // hin8 bytes -> pw_in values (n / PW_QX, the same division).
+    __shared__ float pwv[128];
+    if (threadIdx.x < 128) pwv[threadIdx.x] = (float)threadIdx.x / PW_QX;
     for (int k = threadIdx.x; k < nj * H1; k += blockDim.x) {
         int z = k / H1, q = k % H1;
         dzs[z][q] = hs[(size_t)js[z] * HS + H1 + H2 + q];
@@ -615,7 +802,7 @@ extern "C" __global__ void __launch_bounds__(256) backward_head_w1(const float *
     for (int q = 0; q < H1; q++) g[q] = 0.0f;
     for (int z = 0; z < nj; z++) {
         // The head input (pw_in / sq01) as the forward formed it.
-        float a2 = hin[(size_t)jss[z] * nin + cc];
+        float a2 = hin8 ? pwv[hin8[(size_t)jss[z] * nin + cc]] : hin[(size_t)jss[z] * nin + cc];
 #pragma unroll
         for (int q = 0; q < H1; q++) g[q] += dzs[z][q] * a2;
     }
