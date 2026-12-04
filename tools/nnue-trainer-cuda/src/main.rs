@@ -407,6 +407,8 @@ struct GpuTrainer {
     /// NNUE_CUDA_ACC16 / NNUE_CUDA_DACC16: fp16 storage of acc (bit 0) and
     /// dacc (bit 1) between the kernels (kernels.cu `f16`).
     f16: i32,
+    /// NNUE_CUDA_LAZY_ADAM: adam_ft skips FT rows the batch did not touch.
+    lazy: bool,
     /// Pairwise heads: W1 as int8 (q_w1 * 64), natural and lane-major
     /// (quant_w1, every batch).
     qw: DBuf<u8>,
@@ -494,6 +496,11 @@ impl GpuTrainer {
             assert!(grouped, "NNUE_CUDA_ACC16 / NNUE_CUDA_DACC16 need a pairwise head with H % 512 == 0 (head_forward_g)");
             eprintln!("nnue-trainer-cuda: fp16 storage of{}{} (not byte-identical)", if f16 & 1 != 0 { " acc" } else { "" }, if f16 & 2 != 0 { " dacc" } else { "" });
         }
+        let lazy = std::env::var_os("NNUE_CUDA_LAZY_ADAM").is_some();
+        if lazy {
+            assert!(cfg.wd_active, "NNUE_CUDA_LAZY_ADAM needs the active-row flags (--wd-active-only, the default with king buckets)");
+            eprintln!("nnue-trainer-cuda: lazy Adam on untouched FT rows (not byte-identical)");
+        }
         if hch != CH && sh.hd > 0 {
             eprintln!("nnue-trainer-cuda: head gradient chunks of {hch} samples (NNUE_CUDA_HEAD_CH)");
         }
@@ -532,6 +539,7 @@ impl GpuTrainer {
             grouped,
             hch,
             f16,
+            lazy,
             qw: DBuf::new(if sh.hd >= 2 { 2 * sh.buckets * H1 * sh.head_in() } else { 0 }),
             wf: DBuf::new(if sh.hd == 1 { 2 * sh.buckets * H1 * sh.head_in() } else { 0 }),
             phead: DBuf::new(if sh.hd > 0 { chunks * sh.buckets * sh.head_len() } else { 0 }),
@@ -858,7 +866,7 @@ impl Backend for GpuTrainer {
             256,
             ash,
             st,
-            &[C(c), P(self.pw.ptr), P(self.mw.ptr), P(self.vw.ptr), P(self.pf.ptr), P(self.mf.ptr), P(self.vf.ptr), P(self.wt.ptr), P(if self.half { self.wth.ptr } else { 0 }), P(self.part.ptr), P(sl.ilo.ptr), P(act), I(hi), I(kb as i32), I((self.fl > 0) as i32)],
+            &[C(c), P(self.pw.ptr), P(self.mw.ptr), P(self.vw.ptr), P(self.pf.ptr), P(self.mf.ptr), P(self.vf.ptr), P(self.wt.ptr), P(if self.half { self.wth.ptr } else { 0 }), P(self.part.ptr), P(sl.ilo.ptr), P(act), I(hi), I(kb as i32), I((self.fl > 0) as i32), I(self.lazy as i32)],
         );
         mark(11);
         launch(k.adam_flat, (nrest.div_ceil(256) as u32, 1), 256, st, &[C(c), P(self.pr.ptr), P(self.mr.ptr), P(self.vr.ptr), P(self.gr.ptr), I(nrest as i32)]);

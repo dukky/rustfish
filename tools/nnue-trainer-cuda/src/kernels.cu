@@ -981,12 +981,15 @@ __device__ __forceinline__ void adam_ft_impl(const AdamC &c, float *__restrict__
                                              float *__restrict__ vf, float *__restrict__ wt, __half *__restrict__ wth,
                                              const float *__restrict__ part, const int *__restrict__ ilo,
                                              const uint8_t *__restrict__ active, int H, int kb, int fac, size_t e,
-                                             float *gb) {
+                                             float *gb, int lazy) {
     size_t nf = (size_t)INPUTS * H;
     int f = e / H;
     for (int b = 0; b < kb; b++) {
         float s = 0.0f;
-        for (int k = ilo[b]; k < ilo[b + 1]; k++) s += part[(size_t)k * nf + e];
+        // A row the batch did not touch has a zero gradient: with `lazy`
+        // its partials are not read (the sum is 0 either way).
+        if (!(lazy && !active[b * INPUTS + f]))
+            for (int k = ilo[b]; k < ilo[b + 1]; k++) s += part[(size_t)k * nf + e];
         gb[b * GS] = s;
     }
     float fp = 0.0f;
@@ -1002,6 +1005,18 @@ __device__ __forceinline__ void adam_ft_impl(const AdamC &c, float *__restrict__
     }
     for (int b = 0; b < kb; b++) {
         size_t i = b * nf + e;
+        if (lazy && !active[b * INPUTS + f]) {
+            // NNUE_CUDA_LAZY_ADAM (not byte-identical): untouched rows keep
+            // W, m and v; only the merged row follows the new factoriser.
+            if (fac) {
+                float w = fminf(fmaxf(pw[i] + fp, -CLIP), CLIP);
+                if (wth)
+                    wth[i] = __float2half_rn(w);
+                else
+                    wt[i] = w;
+            }
+            continue;
+        }
         float decay = (active && !active[b * INPUTS + f]) ? 1.0f : c.decay;
         float pp = pw[i], mm = mw[i], vv = vw[i];
         adam1(c, decay, pp, mm, vv, gb[b * GS]);
@@ -1018,22 +1033,23 @@ __device__ __forceinline__ void adam_ft_impl(const AdamC &c, float *__restrict__
 
 extern "C" __global__ void adam_ft(AdamC c, float *pw, float *mw, float *vw, float *pf, float *mf, float *vf,
                                    float *wt, __half *wth, const float *part, const int *ilo,
-                                   const uint8_t *active, int H, int kb, int fac) {
+                                   const uint8_t *active, int H, int kb, int fac, int lazy) {
     size_t e = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
     if (e >= (size_t)INPUTS * H) return;
     float gb[64];
-    adam_ft_impl<1>(c, pw, mw, vw, pf, mf, vf, wt, wth, part, ilo, active, H, kb, fac, e, gb);
+    adam_ft_impl<1>(c, pw, mw, vw, pf, mf, vf, wt, wth, part, ilo, active, H, kb, fac, e, gb, lazy);
 }
 
 // The same with the bucket gradients in shared memory (kb * 256 floats of
 // dynamic shared memory; blocks of 256), not in local memory.
 extern "C" __global__ void __launch_bounds__(256) adam_ft_s(AdamC c, float *pw, float *mw, float *vw, float *pf, float *mf,
                                                           float *vf, float *wt, __half *wth, const float *part,
-                                                          const int *ilo, const uint8_t *active, int H, int kb, int fac) {
+                                                          const int *ilo, const uint8_t *active, int H, int kb, int fac,
+                                                          int lazy) {
     extern __shared__ float gbs[];
     size_t e = (size_t)blockIdx.x * 256 + threadIdx.x;
     if (e >= (size_t)INPUTS * H) return;
-    adam_ft_impl<256>(c, pw, mw, vw, pf, mf, vf, wt, wth, part, ilo, active, H, kb, fac, e, gbs + threadIdx.x);
+    adam_ft_impl<256>(c, pw, mw, vw, pf, mf, vf, wt, wth, part, ilo, active, H, kb, fac, e, gbs + threadIdx.x, lazy);
 }
 
 // `--half`: fp16 copy of the merged FT rows (at import).
