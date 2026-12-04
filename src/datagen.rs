@@ -513,7 +513,7 @@ fn board_to_fen(board: &Board) -> String {
 
 // ---------------------------------------------------------------- relabel
 
-/// `relabel <in.bin> <out.bin> [nodes] [threads]`: rescore 32-byte trainer
+/// `relabel <in.bin> <out.bin> [nodes] [threads] [twin.bin]`: rescore 32-byte trainer
 /// records (`tools/nnue-trainer`, `unpack` output) with this engine's search,
 /// the way datagen labels its own positions: `go nodes N` (default 5000),
 /// score in net units from White's view, the record's result byte kept.
@@ -526,13 +526,14 @@ fn board_to_fen(board: &Board) -> String {
 /// Work is split into chunks of consecutive records (consecutive positions of
 /// one game share a TT, as in datagen); each chunk starts from a cleared engine
 /// and output is written in chunk order, so a run is byte-identical for any
-/// thread count. Used for the T80 labels-vs-positions test (plan.md, 4 Dec).
+/// thread count. `twin.bin` (optional) gets the same kept records with their
+/// original scores, for a like-for-like A/B. Used for the T80 labels-vs-positions test (plan.md, 4 Dec).
 pub(crate) fn handle_relabel(cmd: &str) {
     const REC: usize = 32;
     const CHUNK: usize = 4096;
     let args: Vec<&str> = cmd.split_whitespace().skip(1).collect();
     if args.len() < 2 {
-        eprintln!("usage: relabel <in.bin> <out.bin> [nodes] [threads]");
+        eprintln!("usage: relabel <in.bin> <out.bin> [nodes] [threads] [twin.bin]");
         return;
     }
     let nodes: u64 = args.get(2).and_then(|v| v.parse().ok()).unwrap_or(5000).max(1);
@@ -553,17 +554,28 @@ pub(crate) fn handle_relabel(cmd: &str) {
             return;
         }
     };
+    let twin = match args.get(4) {
+        Some(p) => match File::create(p) {
+            Ok(f) => Some(BufWriter::new(f)),
+            Err(e) => {
+                eprintln!("relabel: cannot create {}: {}", p, e);
+                return;
+            }
+        },
+        None => None,
+    };
     eprintln!("relabel: {} records, {} chunks, nodes {}, threads {} -> {}", n, chunks, nodes, threads, args[1]);
     struct Out {
         out: BufWriter<File>,
+        twin: Option<BufWriter<File>>,
         next: usize,
-        pending: BTreeMap<usize, Vec<u8>>,
+        pending: BTreeMap<usize, (Vec<u8>, Vec<u8>)>,
     }
     let data = Arc::new(data);
     let next_chunk = Arc::new(AtomicU64::new(0));
     let kept = Arc::new(AtomicU64::new(0));
     let done_recs = Arc::new(AtomicU64::new(0));
-    let output = Arc::new(Mutex::new(Out { out: BufWriter::new(out), next: 0, pending: BTreeMap::new() }));
+    let output = Arc::new(Mutex::new(Out { out: BufWriter::new(out), twin, next: 0, pending: BTreeMap::new() }));
     let start = std::time::Instant::now();
     let mut handles = Vec::new();
     for _ in 0..threads {
@@ -586,6 +598,7 @@ pub(crate) fn handle_relabel(cmd: &str) {
                 let lo = c * CHUNK;
                 let hi = ((c + 1) * CHUNK).min(n);
                 let mut buf = Vec::with_capacity((hi - lo) * REC);
+                let mut tbuf = Vec::with_capacity((hi - lo) * REC);
                 for i in lo..hi {
                     let r = &data[i * REC..(i + 1) * REC];
                     let Some(fen) = record_fen(r) else { continue };
@@ -609,15 +622,19 @@ pub(crate) fn handle_relabel(cmd: &str) {
                     rec.copy_from_slice(r);
                     rec[24..26].copy_from_slice(&s.to_le_bytes());
                     buf.extend_from_slice(&rec);
+                    tbuf.extend_from_slice(r);
                 }
                 kept.fetch_add((buf.len() / REC) as u64, Ordering::Relaxed);
                 let d = done_recs.fetch_add((hi - lo) as u64, Ordering::Relaxed) + (hi - lo) as u64;
                 if let Ok(mut o) = output.lock() {
-                    o.pending.insert(c, buf);
+                    o.pending.insert(c, (buf, tbuf));
                     loop {
                         let next = o.next;
-                        let Some(b) = o.pending.remove(&next) else { break };
+                        let Some((b, t)) = o.pending.remove(&next) else { break };
                         let _ = o.out.write_all(&b);
+                        if let Some(tw) = o.twin.as_mut() {
+                            let _ = tw.write_all(&t);
+                        }
                         o.next += 1;
                     }
                 }
@@ -641,6 +658,9 @@ pub(crate) fn handle_relabel(cmd: &str) {
     }
     if let Ok(mut o) = output.lock() {
         let _ = o.out.flush();
+        if let Some(tw) = o.twin.as_mut() {
+            let _ = tw.flush();
+        }
     }
     eprintln!(
         "relabel done: {} records, kept {}, {:.0}s",
