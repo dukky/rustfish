@@ -25,16 +25,7 @@
       "mode": "ltc"
     }
   ],
-  "current": {
-    "branch": "spsa-dir-lmrbase",
-    "mode": "ltc",
-    "test_id": "q-spsa-dir-lmrbase-1204-1511",
-    "sha": "15ce69fdaa1a0d1107ded341cda934903b0c68d7",
-    "base_sha": "9fff26d41c31e0ba157351a5aa49b99e378a4452",
-    "started": "2026-12-04T15:11:59Z",
-    "bench": 174605,
-    "evalhash": "248c85c4a1cc6558"
-  },
+  "current": null,
   "check_base": "169dcea743a01921d4792e76464759006fd85e8c",
   "merges_since_check": 0,
   "merges_since_ladder": 0,
