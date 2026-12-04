@@ -491,7 +491,7 @@ const LMR_CHILD_EVAL_SAFE_MARGIN: i32 = 25;
 /// Linear in depth: 82% of fail highs happen at depth 1-3, where 16 * d^2
 /// gave 16..144 and barely trained the tables (search-diagnosis-2026-11-19).
 fn history_bonus(depth: i32) -> i32 {
-    (160 * depth).min(HISTORY_BONUS_MAX)
+    { let d = depth.max(0); (20 * d * d + 40 * d).min(1800) }
 }
 
 /// "Gravity" update: h += delta - h * |delta| / HISTORY_MAX. Large values
