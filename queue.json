@@ -1,11 +1,15 @@
 {
-  "pending": [
-    {
-      "branch": "se-cheap-v1",
-      "mode": "ltc"
-    }
-  ],
-  "current": null,
+  "pending": [],
+  "current": {
+    "branch": "se-cheap-v1",
+    "mode": "ltc",
+    "test_id": "q-se-cheap-v1-1204-0713",
+    "sha": "0072ada7b0a5d6a41ea3fb638b79a825695a73cc",
+    "base_sha": "c90e471bfd3f0c09e756e42f8a5219aecdc745cc",
+    "started": "2026-12-04T07:13:51Z",
+    "bench": 235167,
+    "evalhash": "248c85c4a1cc6558"
+  },
   "check_base": "169dcea743a01921d4792e76464759006fd85e8c",
   "merges_since_check": 0,
   "merges_since_ladder": 0,
