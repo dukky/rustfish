@@ -74,6 +74,8 @@ tunables! {
     see_capture_margin, "SeeCaptureMargin", 100, 30, 250;
     // Reverse futility: growth per ply past depth 3.
     rfp_deep_step, "RfpDeepStep", 100, 40, 200;
+    // Null move only when the static eval beats beta by this margin.
+    nmp_eval_margin, "NmpEvalMargin", 30, 0, 150;
     // Root aspiration half-window (widened by 2x this per fail).
     aspiration_window, "AspirationWindow", 35, 10, 100;
     // History bonus = min(mul * depth, max).

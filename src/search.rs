@@ -1765,7 +1765,9 @@ fn negamax_body(
         let side_c = color_index(board.side_to_move);
         let side_pcs = &board.bb.pieces[side_c];
         let has_non_pawn = (side_pcs[1] | side_pcs[2] | side_pcs[3] | side_pcs[4]) != 0;
-        if has_non_pawn && static_eval.is_some_and(|se| se >= beta) {
+        // Within a few centipawns of beta the null search rarely fails high
+        // (about 1 in 10) and is wrong more often when it does: start above it.
+        if has_non_pawn && static_eval.is_some_and(|se| se >= beta + crate::tunables::nmp_eval_margin()) {
             let old_ep = board.en_passant;
             let old_halfmove = board.halfmove_clock;
             let old_fullmove = board.fullmove_number;
