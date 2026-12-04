@@ -535,7 +535,7 @@ const _: () = assert!(GRAVITY_CAP + BONUS_LIMIT < i16::MAX as i32);
 #[inline]
 fn quiet_bonus(depth: i32) -> i32 {
     let d = depth.max(0);
-    (20 * d * d + 40 * d).min(BONUS_LIMIT)
+    (160 * d).min(1536)
 }
 
 /// Self-limiting update towards +-cap: h += delta - h * |delta| / cap.
