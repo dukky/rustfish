@@ -1371,6 +1371,10 @@ fn uci_main() {
             datagen::handle_datagen(cmd);
             continue;
         }
+        if cmd.starts_with("relabel ") {
+            datagen::handle_relabel(cmd);
+            continue;
+        }
         if cmd.starts_with("extract ") {
             tune::handle_extract(cmd);
             continue;

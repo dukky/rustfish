@@ -510,3 +510,244 @@ fn board_to_fen(board: &Board) -> String {
     s.push_str(&format!(" {} {}", board.halfmove_clock, board.fullmove_number));
     s
 }
+
+// ---------------------------------------------------------------- relabel
+
+/// `relabel <in.bin> <out.bin> [nodes] [threads]`: rescore 32-byte trainer
+/// records (`tools/nnue-trainer`, `unpack` output) with this engine's search,
+/// the way datagen labels its own positions: `go nodes N` (default 5000),
+/// score in net units from White's view, the record's result byte kept.
+/// Records whose position is in check, whose best move is a capture or
+/// promotion, or whose score is a mate score are dropped (datagen's filter).
+/// The records carry no castling, en-passant or move counters: a side may
+/// castle if its king and rook stand on their original squares, there is no
+/// en-passant square and the move counters are 0 / 1.
+///
+/// Work is split into chunks of consecutive records (consecutive positions of
+/// one game share a TT, as in datagen); each chunk starts from a cleared engine
+/// and output is written in chunk order, so a run is byte-identical for any
+/// thread count. Used for the T80 labels-vs-positions test (plan.md, 4 Dec).
+pub(crate) fn handle_relabel(cmd: &str) {
+    const REC: usize = 32;
+    const CHUNK: usize = 4096;
+    let args: Vec<&str> = cmd.split_whitespace().skip(1).collect();
+    if args.len() < 2 {
+        eprintln!("usage: relabel <in.bin> <out.bin> [nodes] [threads]");
+        return;
+    }
+    let nodes: u64 = args.get(2).and_then(|v| v.parse().ok()).unwrap_or(5000).max(1);
+    let threads: usize = args.get(3).and_then(|v| v.parse().ok()).unwrap_or(1).max(1);
+    let data = match std::fs::read(args[0]) {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("relabel: cannot read {}: {}", args[0], e);
+            return;
+        }
+    };
+    let n = data.len() / REC;
+    let chunks = n.div_ceil(CHUNK);
+    let out = match File::create(args[1]) {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("relabel: cannot create {}: {}", args[1], e);
+            return;
+        }
+    };
+    eprintln!("relabel: {} records, {} chunks, nodes {}, threads {} -> {}", n, chunks, nodes, threads, args[1]);
+    struct Out {
+        out: BufWriter<File>,
+        next: usize,
+        pending: BTreeMap<usize, Vec<u8>>,
+    }
+    let data = Arc::new(data);
+    let next_chunk = Arc::new(AtomicU64::new(0));
+    let kept = Arc::new(AtomicU64::new(0));
+    let done_recs = Arc::new(AtomicU64::new(0));
+    let output = Arc::new(Mutex::new(Out { out: BufWriter::new(out), next: 0, pending: BTreeMap::new() }));
+    let start = std::time::Instant::now();
+    let mut handles = Vec::new();
+    for _ in 0..threads {
+        let (data, next_chunk, kept, done_recs, output) =
+            (data.clone(), next_chunk.clone(), kept.clone(), done_recs.clone(), output.clone());
+        handles.push(std::thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(move || {
+            QUIET_SEARCH.with(|q| q.set(true));
+            let mut board = Board::new();
+            let mut engine = EngineState::new();
+            engine.set_hash(DATAGEN_HASH_MB);
+            engine.own_book = false;
+            engine.threads = 1;
+            let go = format!("go nodes {}", nodes);
+            loop {
+                let c = next_chunk.fetch_add(1, Ordering::Relaxed) as usize;
+                if c >= chunks {
+                    break;
+                }
+                engine.clear_for_new_game();
+                let lo = c * CHUNK;
+                let hi = ((c + 1) * CHUNK).min(n);
+                let mut buf = Vec::with_capacity((hi - lo) * REC);
+                for i in lo..hi {
+                    let r = &data[i * REC..(i + 1) * REC];
+                    let Some(fen) = record_fen(r) else { continue };
+                    crate::uci::handle_position(&format!("position fen {}", fen), &mut board, &mut engine);
+                    if board.is_in_check(board.side_to_move) {
+                        continue;
+                    }
+                    let Some(uci) = handle_go(&go, &mut board, &mut engine) else { continue };
+                    let Some(mv) = parse_uci_move(&mut board, &uci) else { continue };
+                    let noisy =
+                        mv.is_en_passant || mv.promotion.is_some() || board.squares[mv.to as usize].is_some();
+                    let score = LAST_SEARCH_SCORE.with(|s| s.get());
+                    let white = board.side_to_move == Color::White;
+                    let white_score = if white { score } else { -score };
+                    if noisy || white_score.abs() >= MATE_THRESHOLD {
+                        continue;
+                    }
+                    let div = if board.nnue.is_some() { crate::eval::NNUE_EVAL_DIV } else { 1 };
+                    let s = (white_score * div).clamp(-32000, 32000) as i16;
+                    let mut rec = [0u8; REC];
+                    rec.copy_from_slice(r);
+                    rec[24..26].copy_from_slice(&s.to_le_bytes());
+                    buf.extend_from_slice(&rec);
+                }
+                kept.fetch_add((buf.len() / REC) as u64, Ordering::Relaxed);
+                let d = done_recs.fetch_add((hi - lo) as u64, Ordering::Relaxed) + (hi - lo) as u64;
+                if let Ok(mut o) = output.lock() {
+                    o.pending.insert(c, buf);
+                    loop {
+                        let next = o.next;
+                        let Some(b) = o.pending.remove(&next) else { break };
+                        let _ = o.out.write_all(&b);
+                        o.next += 1;
+                    }
+                }
+                if c % 256 == 0 {
+                    let t = start.elapsed().as_secs_f64();
+                    eprintln!(
+                        "relabel: {}/{} records ({:.1}%), kept {}, {:.0} rec/s, {:.0}s",
+                        d,
+                        n,
+                        100.0 * d as f64 / n as f64,
+                        kept.load(Ordering::Relaxed),
+                        d as f64 / t,
+                        t
+                    );
+                }
+            }
+        }).expect("spawn a relabel thread"));
+    }
+    for h in handles {
+        let _ = h.join();
+    }
+    if let Ok(mut o) = output.lock() {
+        let _ = o.out.flush();
+    }
+    eprintln!(
+        "relabel done: {} records, kept {}, {:.0}s",
+        n,
+        kept.load(Ordering::Relaxed),
+        start.elapsed().as_secs_f64()
+    );
+}
+
+/// FEN of a 32-byte trainer record (see `handle_relabel`), or None if it is malformed.
+fn record_fen(r: &[u8]) -> Option<String> {
+    let mut occ = u64::from_le_bytes(r[..8].try_into().ok()?);
+    let mut sq = [None::<u8>; 64];
+    let mut i = 0usize;
+    while occ != 0 {
+        let s = occ.trailing_zeros() as usize;
+        occ &= occ - 1;
+        if i >= 32 {
+            return None;
+        }
+        let nib = r[8 + i / 2] >> (4 * (i & 1)) & 0xF;
+        if nib & 7 > 5 {
+            return None;
+        }
+        sq[s] = Some(nib);
+        i += 1;
+    }
+    let mut fen = String::new();
+    for rank in (0..8).rev() {
+        let mut empty = 0;
+        for file in 0..8 {
+            match sq[rank * 8 + file] {
+                None => empty += 1,
+                Some(p) => {
+                    if empty > 0 {
+                        fen.push((b'0' + empty) as char);
+                        empty = 0;
+                    }
+                    let c = b"pnbrqk"[(p & 7) as usize] as char;
+                    fen.push(if p & 8 != 0 { c } else { c.to_ascii_uppercase() });
+                }
+            }
+        }
+        if empty > 0 {
+            fen.push((b'0' + empty) as char);
+        }
+        if rank > 0 {
+            fen.push('/');
+        }
+    }
+    let at = |s: usize, p: u8| sq[s] == Some(p);
+    let (wk, wr, bk, br) = (5u8, 3u8, 13u8, 11u8);
+    let mut castle = String::new();
+    if at(4, wk) && at(7, wr) {
+        castle.push('K');
+    }
+    if at(4, wk) && at(0, wr) {
+        castle.push('Q');
+    }
+    if at(60, bk) && at(63, br) {
+        castle.push('k');
+    }
+    if at(60, bk) && at(56, br) {
+        castle.push('q');
+    }
+    if castle.is_empty() {
+        castle.push('-');
+    }
+    let stm = if r[27] == 1 { 'b' } else { 'w' };
+    Some(format!("{} {} {} - 0 1", fen, stm, castle))
+}
+
+#[cfg(test)]
+mod relabel_tests {
+    #[test]
+    fn record_fen_startpos() {
+        // Encode the start position as the trainer does (square order a1..h8).
+        let fen_board = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR";
+        let mut squares = [0xFFu8; 64];
+        let (mut rank, mut file) = (7i32, 0i32);
+        for c in fen_board.chars() {
+            match c {
+                '/' => {
+                    rank -= 1;
+                    file = 0;
+                }
+                '1'..='8' => file += c as i32 - '0' as i32,
+                _ => {
+                    let kind = "pnbrqk".find(c.to_ascii_lowercase()).unwrap() as u8;
+                    squares[(rank * 8 + file) as usize] = (c.is_ascii_lowercase() as u8) << 3 | kind;
+                    file += 1;
+                }
+            }
+        }
+        let mut rec = [0u8; 32];
+        let (mut occ, mut n) = (0u64, 0usize);
+        for (s, &p) in squares.iter().enumerate() {
+            if p != 0xFF {
+                occ |= 1 << s;
+                rec[8 + n / 2] |= p << (4 * (n & 1));
+                n += 1;
+            }
+        }
+        rec[..8].copy_from_slice(&occ.to_le_bytes());
+        assert_eq!(
+            super::record_fen(&rec).unwrap(),
+            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+        );
+    }
+}
