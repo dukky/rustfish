@@ -65,8 +65,8 @@ macro_rules! tunables {
 
 tunables! {
     // Singular extensions: minimum depth; margin below the TT score in 1/16 cp per ply.
-    se_min_depth, "SeMinDepth", 8, 4, 14;
-    se_margin_per_depth_16, "SeMarginPerDepth16", 32, 8, 96;
+    se_min_depth, "SeMinDepth", 7, 4, 14;
+    se_margin_per_depth_16, "SeMarginPerDepth16", 38, 8, 96;
     // ProbCut margin over beta.
     probcut_margin, "ProbcutMargin", 190, 80, 400;
     // SEE pruning: quiets below -margin * depth^2, captures below -margin * depth.
