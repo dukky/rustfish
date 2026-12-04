@@ -10,6 +10,14 @@ results, strength chart) is on the dashboard, **https://rustfish-dash.dev.duk.im
 
 ## State 2026-12-03 ~20:10 (read this first)
 
+## Results 4 Dec morning (overnight 3-4 Dec; read first)
+- **Gen 13c LTC rejected** +1.09 [-2.37, 4.55] (9576 g): gen 13 stays. **Ladder main 04861b6: 3648 [3632, 3664]**; pooled with 29 Nov (3631, 3636) ~3638.
+- **Threat screen (ctl13t vs ctl13, best-scale val-g12 / val-g11 / valL1008):** 0.018569 / 0.021931 / 0.021505 vs 0.018778 / 0.022204 / 0.021759 = **-2.1e-4 / -2.7e-4 / -2.5e-4**: the same as gen 8's margin (which lost at STC with -21% NPS), not the ~2x bar. **Threats stay out of gen 14; full chain not run; A3 closed** unless the speed cost falls (i8 threat rows).
+- **T80 arms vs ctl13 (same, on OUR val sets, which favour own-data nets: games decide):** T1 (T80-only final stage) 0.019438 / 0.023021 / 0.022500 (**+6.6e-4 / +8.2e-4 / +7.4e-4 worse**); T3 (own + T80 final stage) 0.018744 / 0.022236 / 0.021858 (-3e-5 / +3e-5 / +1.0e-4, ~equal); T2 (whole chain on T80) 0.020581 / 0.024251 / 0.024104 (+1.8e-3 to +2.3e-3, best scale x0.88-0.93: a different eval scale). Nets in `~/rustfish-data/t80arms/` (+ .perm.bin). **Next: 200k-node games vs ctl13** (embed T1, T3, T2 and ctl13), since val loss on our own labels cannot rank a net trained on other labels. Data: `~/rustfish-data/t80/` Jan 2.14B + Feb 1.92B positions (15.2 GB).
+- **SPSA pilots** (gradient = Elo of theta+c over theta-c, 1 SE ~2 Elo): stage 1 (CI run 47264746479, 720 it x 18 shards): **RFP margins want to be smaller** (D1 -3.7 t -1.9, D2 -2.3, D3 -4.2 t -2.1), **LmpLimitD3 larger** (+3.5, t 1.8), the rest flat. Stage 2a (desktop, 3 rounds x 5 x 40): **LmrTableBase higher = more reduction everywhere +7.0 (t 3.35)**; the rest flat. Calibrated r_end: stage 1 0.0218 (18 x 40 x 30), stage 2a 0.0083. Cheapest next step: SPRT the pilot directions directly (e.g. LmrTableBase 600; RFP -c, LmpD3 +c) before long runs.
+- Queue: `lmr-protect-linear-r2` and `history-bonus-224` **rebase conflicts** (needs-human; B2 conflicts with the tunables change of the same line); `se-cheap-v1:ltc` next.
+- Desktop CPU and GPU idle since ~05:20 (SPSA pilot done; tmux gone).
+
 **This file is the main plan.** Longer-term ideas and the calendar to the end of 2026 are in `docs/long-term-plan.md` (workstreams, decision points; update it when a decision resolves).
 
 **GPU windows (owner, 3 Dec):** overnight is best; the owner uses the PC Friday evening, Saturday late afternoon/evening and possibly Sunday daytime, and will say when an evening is free. Thu and Fri nights are free.
