@@ -576,15 +576,15 @@ fn quiet_slot(board: &Board, maps: &ThreatMaps, mv: Move) -> (usize, usize) {
 fn quiet_history(history: &HistoryTable, board: &Board, maps: &ThreatMaps, mv: Move) -> i32 {
     let s = color_index(board.side_to_move);
     let (kind, ctx) = quiet_slot(board, maps, mv);
-    let _ = (kind, ctx);
-    history.from_to[s][mv.from as usize][mv.to as usize] as i32
+    let _ = kind;
+    history.from_to[s][ctx][mv.from as usize][mv.to as usize] as i32
 }
 
 fn update_quiet_history(engine: &mut EngineState, board: &Board, maps: &ThreatMaps, mv: Move, delta: i32) {
     let s = color_index(board.side_to_move);
     let (kind, ctx) = quiet_slot(board, maps, mv);
     let h = &mut engine.history;
-    gravity_toward(&mut h.from_to[s][mv.from as usize][mv.to as usize], delta, FROM_TO_CAP);
+    gravity_toward(&mut h.from_to[s][ctx][mv.from as usize][mv.to as usize], delta, FROM_TO_CAP);
     let _ = (kind, ctx, DANGER_CAP);
 }
 

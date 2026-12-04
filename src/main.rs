@@ -954,12 +954,12 @@ impl Board {
 /// capture tables it stores i16, bounded by gravity in search.rs.
 #[derive(Clone, Copy)]
 struct HistoryTable {
-    from_to: [[[i16; 64]; 64]; 2],
+    from_to: [[[[i16; 64]; 64]; 4]; 2],
     piece_to: [[[[i16; 64]; 6]; 4]; 2],
 }
 
 impl HistoryTable {
-    const ZERO: Self = Self { from_to: [[[0; 64]; 64]; 2], piece_to: [[[[0; 64]; 6]; 4]; 2] };
+    const ZERO: Self = Self { from_to: [[[[0; 64]; 64]; 4]; 2], piece_to: [[[[0; 64]; 6]; 4]; 2] };
 }
 type CounterMoveTable = [[[Option<Move>; 64]; 64]; 2];
 type ContinuationHistoryTable = [[[[i16; 64]; 64]; 64]; 2];
@@ -1154,7 +1154,7 @@ impl EngineState {
     // Halves every entry once; walked in memory order (the 2 MB
     // continuation table used to be strided, ~4% of a 5000-node search).
     fn decay_history(&mut self) {
-        let from_to = self.history.from_to.as_flattened_mut().as_flattened_mut();
+        let from_to = self.history.from_to.as_flattened_mut().as_flattened_mut().as_flattened_mut();
         let piece_to = self.history.piece_to.as_flattened_mut().as_flattened_mut().as_flattened_mut();
         let cont = self.continuation_history.as_flattened_mut().as_flattened_mut().as_flattened_mut();
         for e in from_to.iter_mut().chain(piece_to.iter_mut()) {
