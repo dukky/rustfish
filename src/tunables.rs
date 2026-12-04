@@ -70,12 +70,12 @@ tunables! {
     // ProbCut margin over beta.
     probcut_margin, "ProbcutMargin", 190, 80, 400;
     // SEE pruning: quiets below -margin * depth^2, captures below -margin * depth.
-    see_quiet_margin, "SeeQuietMargin", 20, 5, 60;
+    see_quiet_margin, "SeeQuietMargin", 16, 5, 60;
     see_capture_margin, "SeeCaptureMargin", 100, 30, 250;
     // Reverse futility: growth per ply past depth 3.
     rfp_deep_step, "RfpDeepStep", 100, 40, 200;
     // Root aspiration half-window (widened by 2x this per fail).
-    aspiration_window, "AspirationWindow", 35, 10, 100;
+    aspiration_window, "AspirationWindow", 29, 10, 100;
     // History bonus = min(mul * depth, max).
     history_bonus_mul, "HistoryBonusMul", 160, 64, 400;
     history_bonus_max, "HistoryBonusMax", 1536, 512, 4096;
