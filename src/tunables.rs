@@ -88,6 +88,10 @@ tunables! {
     lmr_priority_1024, "LmrPriority1024", 1024, 0, 2048;
     lmr_child_eval_1024, "LmrChildEval1024", 1024, 0, 2048;
     lmr_child_eval_margin, "LmrChildEvalMargin", 25, 0, 100;
+    // Reduce less after the opponent's move lost more than this margin by
+    // the two static evals (ours + theirs before the move).
+    lmr_swing_1024, "LmrSwing1024", 1024, 0, 2048;
+    lmr_swing_margin, "LmrSwingMargin", 60, 0, 300;
     // Rounding of the summed fractional reduction (512 = to nearest).
     lmr_round_1024, "LmrRound1024", 512, 0, 1023;
 }

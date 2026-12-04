@@ -1929,6 +1929,15 @@ fn negamax_body(
     }
 
     let threats = picker.threats;
+    // The opponent's last move lost material or position by both static
+    // evals (ours now plus theirs before it, each from its side's view):
+    // our late moves raise alpha 2-3x more often here, so reduce them less.
+    let opp_swing = match static_eval {
+        Some(se) if ply >= 1 && search.static_evals[ply - 1] != NO_EVAL => {
+            se + search.static_evals[ply - 1] > crate::tunables::lmr_swing_margin()
+        }
+        _ => false,
+    };
     let mut best = -INF;
     let mut best_move = None;
     let side = board.side_to_move;
@@ -2174,6 +2183,9 @@ fn negamax_body(
                     && -engine.eval_cache.eval(board, child_key) > alpha - crate::tunables::lmr_child_eval_margin()
                 {
                     r -= crate::tunables::lmr_child_eval_1024();
+                }
+                if opp_swing {
+                    r -= crate::tunables::lmr_swing_1024();
                 }
                 // Round once; with whole-ply terms any offset in 0..1024 is exact.
                 let r = (r + crate::tunables::lmr_round_1024()).div_euclid(crate::tunables::LMR_ONE);
