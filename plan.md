@@ -52,6 +52,8 @@ Release (Rustduck 1.0) at ~3700. Longer view: `docs/long-term-plan.md`.
 | Desktop CPU (owner 4 Dec: CPU + GPU free 18:00-23:20) | `~/agent-runs/evening-pause.sh` (tmux `evpause`): SIGSTOP SPSA / games / pool8 pack at 18:00, SIGCONT 23:20; unfinished T80 conversions (Apr, maybe May) stopped at 18:00 and restarted at 23:20 (log `evening-pause.log`) |
 | Laptop CPU | TT grid, then search-agent screens |
 
+**GPU power (4 Dec):** 250 W gave no speedup (1.35M pos/s steady vs 1.65M at 150 W; GPU util 40-78%: feed-limited, not power-limited). pool8 (62 GB packed) was on the D: HDD since 16:21; copied back to the SSD (`~/rustfish-data/pool8.rfp`, symlink `pool8.bin`) before gen 14. Keep training inputs on SSD; D:/F: for archives only.
+
 **CI capacity:** one LTC uses 18 of 20 runner slots, so parallel LTCs only split runners; screen locally first.
 
 **Infra:**
