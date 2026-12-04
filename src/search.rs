@@ -523,7 +523,7 @@ const GRAVITY_CAP: i32 = 15_000;
 /// move-specific from-to table carries most of the weight, the coarse
 /// piece-to danger table is a small correction (v1 split them evenly and
 /// lost 15 Elo at STC).
-const FROM_TO_CAP: i32 = 12_000;
+const FROM_TO_CAP: i32 = 15_000;
 const DANGER_CAP: i32 = GRAVITY_CAP - FROM_TO_CAP;
 /// Largest single history bonus: 12% of the cap.
 const BONUS_LIMIT: i32 = 1_800;
@@ -576,8 +576,8 @@ fn quiet_slot(board: &Board, maps: &ThreatMaps, mv: Move) -> (usize, usize) {
 fn quiet_history(history: &HistoryTable, board: &Board, maps: &ThreatMaps, mv: Move) -> i32 {
     let s = color_index(board.side_to_move);
     let (kind, ctx) = quiet_slot(board, maps, mv);
+    let _ = (kind, ctx);
     history.from_to[s][mv.from as usize][mv.to as usize] as i32
-        + history.piece_to[s][ctx][kind][mv.to as usize] as i32
 }
 
 fn update_quiet_history(engine: &mut EngineState, board: &Board, maps: &ThreatMaps, mv: Move, delta: i32) {
@@ -585,7 +585,7 @@ fn update_quiet_history(engine: &mut EngineState, board: &Board, maps: &ThreatMa
     let (kind, ctx) = quiet_slot(board, maps, mv);
     let h = &mut engine.history;
     gravity_toward(&mut h.from_to[s][mv.from as usize][mv.to as usize], delta, FROM_TO_CAP);
-    gravity_toward(&mut h.piece_to[s][ctx][kind][mv.to as usize], delta, DANGER_CAP);
+    let _ = (kind, ctx, DANGER_CAP);
 }
 
 fn counter_move_for(engine: &EngineState, side: Color, prev_move: Option<Move>) -> Option<Move> {
