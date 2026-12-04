@@ -11,6 +11,9 @@ here. If you believe something is missing or wrong, please open an issue.
   null-move pruning, late move reductions, futility pruning, singular extensions, ProbCut, killer and
   history heuristics, static exchange evaluation, quiescence search): decades of published computer-chess
   research, much of it collected on the [Chess Programming Wiki](https://www.chessprogramming.org/).
+- **Threat-aware history** (quiet-move history indexed by whether the move's from- and to-squares are
+  attacked): an idea published and shared in the open-source engine community. Our tables, update rule
+  and the way search reads them are our own (see `docs/provenance-review-2026-12-04.md`).
 - **NNUE** (efficiently updatable neural network evaluation): Yu Nasu, 2018. Our network shapes, trainers
   (`tools/nnue-trainer*`) and all training data are our own (see `docs/nnue.md`).
 - **Upcoming-repetition (cycle) detection with cuckoo tables**: Marcel van Kervinck's published method.
