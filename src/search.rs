@@ -1655,9 +1655,14 @@ fn negamax_body(
         return alpha;
     }
 
+    let dnt: usize = if search.excluded[ply].is_some() { 3 } else if beta - alpha > 1 { 0 } else if cut_node { 1 } else { 2 };
+    let d0 = depth;
+    crate::diagpc::add(&crate::diagpc::NODE, crate::diagpc::db(depth) * crate::diagpc::NT + dnt, 1);
     if depth <= 0 {
+        crate::diagpc::exit(0, dnt, crate::diagpc::X_QS);
         return quiescence(board, alpha, beta, search, engine, rep_stack, key, ply, Some(in_check), prev_move);
     }
+    let dnp = crate::diagpc::NOPRUNE[ply].swap(0, std::sync::atomic::Ordering::Relaxed);
 
     let alpha_orig = alpha;
     let pv_node = beta - alpha > 1;
@@ -1675,11 +1680,14 @@ fn negamax_body(
         let needed = if iir { depth - 1 } else { depth };
         if excluded.is_none() && !pv_node && entry.depth as i32 >= needed {
             let tt_score = score_from_tt(entry.score, ply);
-            match entry.bound {
-                Bound::Exact => return tt_score,
-                Bound::Lower if tt_score >= beta => return tt_score,
-                Bound::Upper if tt_score <= alpha => return tt_score,
-                _ => {}
+            let cut = match entry.bound {
+                Bound::Exact => true,
+                Bound::Lower => tt_score >= beta,
+                Bound::Upper => tt_score <= alpha,
+            };
+            if cut {
+                crate::diagpc::exit(d0, dnt, crate::diagpc::X_TT);
+                return tt_score;
             }
         }
     }
@@ -1728,14 +1736,28 @@ fn negamax_body(
             } else {
                 params.futility_margin_d2
             };
-            if se + margin <= alpha {
-                return quiescence(board, alpha, beta, search, engine, rep_stack, key, ply, Some(in_check), prev_move);
+            if se + margin <= alpha && dnp & crate::diagpc::NP_RAZOR == 0 {
+                let q = quiescence(board, alpha, beta, search, engine, rep_stack, key, ply, Some(in_check), prev_move);
+                crate::diagpc::prune(crate::diagpc::P_RAZOR, d0);
+                if q <= alpha {
+                if crate::diagpc::sample(key, 1) {
+                    crate::diagpc::VERIFYING.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let n0 = search.nodes;
+                    crate::diagpc::NOPRUNE[ply].store(dnp | crate::diagpc::NP_RAZOR, std::sync::atomic::Ordering::Relaxed);
+                    let v = negamax(board, d0 - in_check as i32, alpha, alpha + 1, ply, search, engine, rep_stack, key, prev_move, allow_null, Some(in_check), cut_node);
+                    crate::diagpc::add(&crate::diagpc::SUB, crate::diagpc::M_VERIFY, search.nodes - n0);
+                    crate::diagpc::VERIFYING.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+                    crate::diagpc::verified(crate::diagpc::P_RAZOR, d0, v > alpha, v > alpha + 100);
+                }
+                }
+                crate::diagpc::exit(d0, dnt, crate::diagpc::X_RAZOR);
+                return q;
             }
         }
 
         if excluded.is_none()
             && beta - alpha <= 1
-            && depth <= RFP_MAX_DEPTH
+            && depth <= crate::diagpc::knob(2, RFP_MAX_DEPTH)
             && beta.abs() < MATE_SCORE - 1000
         {
             let mut margin = match depth {
@@ -1746,7 +1768,18 @@ fn negamax_body(
             if improving {
                 margin -= margin / 4;
             }
-            if se - margin >= beta {
+            if se - margin >= beta && dnp & crate::diagpc::NP_RFP == 0 {
+                crate::diagpc::prune(crate::diagpc::P_RFP, d0);
+                if crate::diagpc::sample(key, 2) {
+                    crate::diagpc::VERIFYING.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let n0 = search.nodes;
+                    crate::diagpc::NOPRUNE[ply].store(dnp | crate::diagpc::NP_RFP, std::sync::atomic::Ordering::Relaxed);
+                    let v = negamax(board, d0 - in_check as i32, beta - 1, beta, ply, search, engine, rep_stack, key, prev_move, allow_null, Some(in_check), cut_node);
+                    crate::diagpc::add(&crate::diagpc::SUB, crate::diagpc::M_VERIFY, search.nodes - n0);
+                    crate::diagpc::VERIFYING.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+                    crate::diagpc::verified(crate::diagpc::P_RFP, d0, v < beta, v < beta - 100);
+                }
+                crate::diagpc::exit(d0, dnt, crate::diagpc::X_RFP);
                 return se;
             }
         }
@@ -1761,7 +1794,7 @@ fn negamax_body(
         depth -= 1;
     }
 
-    if allow_null && excluded.is_none() && depth >= 3 && !in_check && beta - alpha <= 1 {
+    if allow_null && excluded.is_none() && depth >= 3 && !in_check && beta - alpha <= 1 && dnp & crate::diagpc::NP_NMP == 0 {
         let side_c = color_index(board.side_to_move);
         let side_pcs = &board.bb.pieces[side_c];
         let has_non_pawn = (side_pcs[1] | side_pcs[2] | side_pcs[3] | side_pcs[4]) != 0;
@@ -1785,6 +1818,8 @@ fn negamax_body(
             let null_idx_before = search.null_idx;
             search.null_idx = rep_stack.len() - 1;
             let reduction = params.null_reduction_base + depth / params.null_reduction_depth_div;
+            crate::diagpc::add(&crate::diagpc::NMP, crate::diagpc::db(d0) * 2, 1);
+            let n0 = search.nodes;
             let score = -negamax(
                 board,
                 depth - 1 - reduction,
@@ -1802,6 +1837,7 @@ fn negamax_body(
             );
             rep_stack.pop();
             search.null_idx = null_idx_before;
+            crate::diagpc::add(&crate::diagpc::SUB, crate::diagpc::M_NMP, search.nodes - n0);
 
             board.en_passant = old_ep;
             board.halfmove_clock = old_halfmove;
@@ -1812,6 +1848,18 @@ fn negamax_body(
                 return 0;
             }
             if score >= beta {
+                crate::diagpc::add(&crate::diagpc::NMP, crate::diagpc::db(d0) * 2 + 1, 1);
+                crate::diagpc::prune(crate::diagpc::P_NMP, d0);
+                if crate::diagpc::sample(key, 3) {
+                    crate::diagpc::VERIFYING.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let n0 = search.nodes;
+                    crate::diagpc::NOPRUNE[ply].store(dnp | crate::diagpc::NP_NMP, std::sync::atomic::Ordering::Relaxed);
+                    let v = negamax(board, d0 - in_check as i32, beta - 1, beta, ply, search, engine, rep_stack, key, prev_move, allow_null, Some(in_check), cut_node);
+                    crate::diagpc::add(&crate::diagpc::SUB, crate::diagpc::M_VERIFY, search.nodes - n0);
+                    crate::diagpc::VERIFYING.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+                    crate::diagpc::verified(crate::diagpc::P_NMP, d0, v < beta, v < beta - 100);
+                }
+                crate::diagpc::exit(d0, dnt, crate::diagpc::X_NMP);
                 // A mate found after passing is not proven for the real
                 // position (and its distance counts the null ply): fail high
                 // with beta instead.
@@ -1827,8 +1875,9 @@ fn negamax_body(
     // does not skip it) and store a bound for the full node.
     if !in_check
         && excluded.is_none()
+        && dnp & crate::diagpc::NP_PC == 0
         && beta - alpha <= 1
-        && depth >= PROBCUT_MIN_DEPTH
+        && depth >= crate::diagpc::knob(0, PROBCUT_MIN_DEPTH)
         && beta.abs() < MATE_SCORE - MAX_PLY as i32 * 2
     {
         let probcut_beta = beta + crate::tunables::probcut_margin();
@@ -1839,6 +1888,7 @@ fn negamax_body(
             .unwrap_or(false);
         if let (false, Some(se)) = (tt_says_no, static_eval) {
             let see_threshold = probcut_beta - se;
+            crate::diagpc::add(&crate::diagpc::PC, crate::diagpc::db(d0) * 4, 1);
             let mut picker = MovePicker::new(
                 board,
                 engine,
@@ -1859,6 +1909,8 @@ fn negamax_body(
                 engine.tt.prefetch(child_key);
                 engine.eval_cache.prefetch(child_key);
                 rep_stack.push(child_key);
+                crate::diagpc::add(&crate::diagpc::PC, crate::diagpc::db(d0) * 4 + 1, 1);
+                let n0 = search.nodes;
                 let mut score = -quiescence(
                     board,
                     -probcut_beta,
@@ -1871,10 +1923,13 @@ fn negamax_body(
                     None,
                     Some(mv),
                 );
+                crate::diagpc::add(&crate::diagpc::SUB, crate::diagpc::M_PCQ, search.nodes - n0);
+                let n0 = search.nodes;
                 if score >= probcut_beta && !search.stop {
+                    crate::diagpc::add(&crate::diagpc::PC, crate::diagpc::db(d0) * 4 + 2, 1);
                     score = -negamax(
                         board,
-                        depth - 1 - PROBCUT_REDUCTION,
+                        depth - 1 - crate::diagpc::knob(1, PROBCUT_REDUCTION),
                         -probcut_beta,
                         -probcut_beta + 1,
                         ply + 1,
@@ -1890,10 +1945,23 @@ fn negamax_body(
                 }
                 rep_stack.pop();
                 board.undo_move(mv, undo);
+                crate::diagpc::add(&crate::diagpc::SUB, crate::diagpc::M_PCS, search.nodes - n0);
                 if search.stop {
                     return 0;
                 }
                 if score >= probcut_beta {
+                    crate::diagpc::add(&crate::diagpc::PC, crate::diagpc::db(d0) * 4 + 3, 1);
+                    crate::diagpc::prune(crate::diagpc::P_PC, d0);
+                if crate::diagpc::sample(key, 4) {
+                    crate::diagpc::VERIFYING.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let n0 = search.nodes;
+                    crate::diagpc::NOPRUNE[ply].store(dnp | crate::diagpc::NP_PC, std::sync::atomic::Ordering::Relaxed);
+                    let v = negamax(board, d0 - in_check as i32, beta - 1, beta, ply, search, engine, rep_stack, key, prev_move, allow_null, Some(in_check), cut_node);
+                    crate::diagpc::add(&crate::diagpc::SUB, crate::diagpc::M_VERIFY, search.nodes - n0);
+                    crate::diagpc::VERIFYING.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+                    crate::diagpc::verified(crate::diagpc::P_PC, d0, v < beta, v < beta - 100);
+                }
+                    crate::diagpc::exit(d0, dnt, crate::diagpc::X_PC);
                     engine.tt.store(
                         key,
                         depth - 3,
@@ -1922,13 +1990,19 @@ fn negamax_body(
         &mut search.move_buf,
     );
     if picker.is_empty() {
+        crate::diagpc::exit(d0, dnt, crate::diagpc::X_OTHER);
         if in_check {
             return -MATE_SCORE + ply as i32;
         }
         return 0;
     }
+    if dnt < 3 {
+        crate::diagpc::add(&crate::diagpc::MV, (crate::diagpc::db(d0) * 3 + dnt) * 2, 1);
+    }
 
     let threats = picker.threats;
+    crate::diagpc::CUTCNT[ply + 1].store(0, std::sync::atomic::Ordering::Relaxed);
+    let dttk: usize = match tt_move { None => 0, Some(t) if is_capture_move(board, t) => 1, Some(_) => 2 };
     let mut best = -INF;
     let mut best_move = None;
     let side = board.side_to_move;
@@ -1959,6 +2033,8 @@ fn negamax_body(
                 {
                     let singular_beta = tt_score - crate::tunables::se_margin_per_depth_16() * depth / 16;
                     search.excluded[ply] = Some(mv);
+                    crate::diagpc::add(&crate::diagpc::SE, crate::diagpc::db(depth) * 4, 1);
+                    let n0 = search.nodes;
                     // `depth` already carries this node's check extension and
                     // the verification search re-enters this node, which adds
                     // it again: take it off here so it counts once.
@@ -1978,16 +2054,21 @@ fn negamax_body(
                         cut_node,
                     );
                     search.excluded[ply] = None;
+                    crate::diagpc::add(&crate::diagpc::SUB, crate::diagpc::M_SEV, search.nodes - n0);
                     if search.stop {
                         return 0;
                     }
                     if s < singular_beta {
+                        crate::diagpc::add(&crate::diagpc::SE, crate::diagpc::db(depth) * 4 + 1, 1);
                         extension = 1;
                     } else if singular_beta >= beta && beta - alpha <= 1 {
                         // Multi-cut: the TT move and at least one alternative
                         // both beat beta.
+                        crate::diagpc::add(&crate::diagpc::SE, crate::diagpc::db(depth) * 4 + 2, 1);
+                        crate::diagpc::exit(d0, dnt, crate::diagpc::X_MC);
                         return singular_beta;
                     } else if tt_score >= beta {
+                        crate::diagpc::add(&crate::diagpc::SE, crate::diagpc::db(depth) * 4 + 3, 1);
                         // Negative extension: not singular, and the TT score
                         // already beats beta, so an alternative likely cuts too.
                         extension = -params.se_negative_extension;
@@ -2040,6 +2121,20 @@ fn negamax_body(
             // prune the first move, and a node with every move pruned returns
             // -INF to its parent.
             if idx >= limit.max(1) {
+                crate::diagpc::prune(crate::diagpc::P_LMP, depth);
+                if crate::diagpc::sample(key ^ ((mv.from as u64) << 8 | mv.to as u64), 5) {
+                    crate::diagpc::VERIFYING.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let n0 = search.nodes;
+                    let undo = board.make_move(mv);
+                    let ck = child_hash(key, board, mv, undo, &engine.zobrist);
+                    rep_stack.push(ck);
+                    let v = -negamax(board, depth - 1, -alpha - 1, -alpha, ply + 1, search, engine, rep_stack, ck, Some(mv), true, None, !cut_node);
+                    rep_stack.pop();
+                    board.undo_move(mv, undo);
+                    crate::diagpc::add(&crate::diagpc::SUB, crate::diagpc::M_VERIFY, search.nodes - n0);
+                    crate::diagpc::VERIFYING.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+                    crate::diagpc::verified(crate::diagpc::P_LMP, depth, v > alpha, v >= beta);
+                }
                 continue;
             }
         }
@@ -2060,6 +2155,20 @@ fn negamax_body(
                 let ci = check_info.get_or_insert_with(|| CheckInfo::new(board));
                 if !ci.gives_check(board, mv) {
                     best = best.max(futility_value);
+                    crate::diagpc::prune(crate::diagpc::P_FUT, depth);
+                if crate::diagpc::sample(key ^ ((mv.from as u64) << 8 | mv.to as u64), 6) {
+                    crate::diagpc::VERIFYING.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let n0 = search.nodes;
+                    let undo = board.make_move(mv);
+                    let ck = child_hash(key, board, mv, undo, &engine.zobrist);
+                    rep_stack.push(ck);
+                    let v = -negamax(board, depth - 1, -alpha - 1, -alpha, ply + 1, search, engine, rep_stack, ck, Some(mv), true, None, !cut_node);
+                    rep_stack.pop();
+                    board.undo_move(mv, undo);
+                    crate::diagpc::add(&crate::diagpc::SUB, crate::diagpc::M_VERIFY, search.nodes - n0);
+                    crate::diagpc::VERIFYING.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+                    crate::diagpc::verified(crate::diagpc::P_FUT, depth, v > alpha, v >= beta);
+                }
                     continue;
                 }
             }
@@ -2076,6 +2185,20 @@ fn negamax_body(
             && best > -(MATE_SCORE - 1000)
             && !see_ge(board, mv, -crate::tunables::see_quiet_margin() * depth * depth)
         {
+            crate::diagpc::prune(crate::diagpc::P_SEEQ, depth);
+                if crate::diagpc::sample(key ^ ((mv.from as u64) << 8 | mv.to as u64), 7) {
+                    crate::diagpc::VERIFYING.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let n0 = search.nodes;
+                    let undo = board.make_move(mv);
+                    let ck = child_hash(key, board, mv, undo, &engine.zobrist);
+                    rep_stack.push(ck);
+                    let v = -negamax(board, depth - 1, -alpha - 1, -alpha, ply + 1, search, engine, rep_stack, ck, Some(mv), true, None, !cut_node);
+                    rep_stack.pop();
+                    board.undo_move(mv, undo);
+                    crate::diagpc::add(&crate::diagpc::SUB, crate::diagpc::M_VERIFY, search.nodes - n0);
+                    crate::diagpc::VERIFYING.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+                    crate::diagpc::verified(crate::diagpc::P_SEEQ, depth, v > alpha, v >= beta);
+                }
             continue;
         }
 
@@ -2098,6 +2221,20 @@ fn negamax_body(
                 -crate::tunables::see_capture_margin() * depth - capture_history_score(engine, side, board, mv) / CAPTURE_HISTORY_SEE_DIV,
             )
         {
+            crate::diagpc::prune(crate::diagpc::P_SEEC, depth);
+                if crate::diagpc::sample(key ^ ((mv.from as u64) << 8 | mv.to as u64), 8) {
+                    crate::diagpc::VERIFYING.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let n0 = search.nodes;
+                    let undo = board.make_move(mv);
+                    let ck = child_hash(key, board, mv, undo, &engine.zobrist);
+                    rep_stack.push(ck);
+                    let v = -negamax(board, depth - 1, -alpha - 1, -alpha, ply + 1, search, engine, rep_stack, ck, Some(mv), true, None, !cut_node);
+                    rep_stack.pop();
+                    board.undo_move(mv, undo);
+                    crate::diagpc::add(&crate::diagpc::SUB, crate::diagpc::M_VERIFY, search.nodes - n0);
+                    crate::diagpc::VERIFYING.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+                    crate::diagpc::verified(crate::diagpc::P_SEEC, depth, v > alpha, v >= beta);
+                }
             continue;
         }
 
@@ -2118,6 +2255,11 @@ fn negamax_body(
         let gives_check = board.is_in_check(board.side_to_move);
 
         let mut score;
+        let nmv0 = search.nodes;
+        let mut dred = 0i32;
+        let mut drs = false;
+        let mut drs_above = false;
+        crate::diagpc::RED[ply + 1].store(0, std::sync::atomic::Ordering::Relaxed);
         if idx == 0 {
             score = -negamax(
                 board,
@@ -2184,7 +2326,10 @@ fn negamax_body(
                 0
             };
             let reduced = reduction > 0;
+            crate::diagpc::RED[ply + 1].store(reduction as u64, std::sync::atomic::Ordering::Relaxed);
             let reduced_depth = (depth - 1 - reduction).max(0);
+            dred = reduction;
+            let n1 = search.nodes;
 
             score = -negamax(
                 board,
@@ -2202,7 +2347,20 @@ fn negamax_body(
                 reduced || !cut_node,
             );
 
+            crate::diagpc::add(&crate::diagpc::SUB, if reduced { crate::diagpc::M_LMR1 } else { crate::diagpc::M_NORED }, search.nodes - n1);
+            if reduced && score <= alpha && !search.stop && crate::diagpc::sample(child_key, 9) {
+                crate::diagpc::prune(crate::diagpc::P_LMR, depth);
+                crate::diagpc::VERIFYING.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let n0 = search.nodes;
+                let v = -negamax(board, depth - 1, -alpha - 1, -alpha, ply + 1, search, engine, rep_stack, child_key, Some(mv), true, Some(gives_check), !cut_node);
+                crate::diagpc::add(&crate::diagpc::SUB, crate::diagpc::M_VERIFY, search.nodes - n0);
+                crate::diagpc::VERIFYING.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+                crate::diagpc::verified(crate::diagpc::P_LMR, depth, v > alpha, v >= beta);
+            }
+            crate::diagpc::RED[ply + 1].store(0, std::sync::atomic::Ordering::Relaxed);
+            let n1 = search.nodes;
             if reduced && score > alpha {
+                drs = true;
                 score = -negamax(
                     board,
                     depth - 1,
@@ -2220,6 +2378,11 @@ fn negamax_body(
                 );
             }
 
+            if drs {
+                drs_above = score > alpha;
+                crate::diagpc::add(&crate::diagpc::SUB, crate::diagpc::M_LMRRS, search.nodes - n1);
+            }
+            let n1 = search.nodes;
             if score > alpha && score < beta {
                 score = -negamax(
                     board,
@@ -2236,6 +2399,39 @@ fn negamax_body(
                     Some(gives_check),
                     false,
                 );
+                crate::diagpc::add(&crate::diagpc::SUB, crate::diagpc::M_PVSRS, search.nodes - n1);
+            }
+        }
+        if idx == 0 {
+            crate::diagpc::add(&crate::diagpc::SUB, crate::diagpc::M_FIRST, search.nodes - nmv0);
+        }
+        if dnt < 3 {
+            crate::diagpc::add(&crate::diagpc::MV, (crate::diagpc::db(d0) * 3 + dnt) * 2 + 1, 1);
+            if idx > 0 {
+                let sb = ((crate::diagpc::db(depth) * 3 + dnt) * crate::diagpc::RB + crate::diagpc::rb(dred)) * 4;
+                crate::diagpc::add(&crate::diagpc::LMR, sb, 1);
+                if drs { crate::diagpc::add(&crate::diagpc::LMR, sb + 1, 1); }
+                if drs_above { crate::diagpc::add(&crate::diagpc::LMR, sb + 2, 1); }
+                if score >= beta && !search.stop { crate::diagpc::add(&crate::diagpc::LMR, sb + 3, 1); }
+                if quiet && dred > 0 {
+                    let ow = match static_eval {
+                        Some(se) if ply >= 1 && search.static_evals[ply - 1] != NO_EVAL => {
+                            let w = se + search.static_evals[ply - 1];
+                            if w < -60 { 0 } else if w < -20 { 1 } else if w <= 20 { 2 } else if w <= 60 { 3 } else { 4 }
+                        }
+                        _ => 5,
+                    };
+                    let cc = crate::diagpc::CUTCNT[ply + 1].load(std::sync::atomic::Ordering::Relaxed) as usize;
+                    let hr = crate::diagpc::RED[ply].load(std::sync::atomic::Ordering::Relaxed) as usize;
+                    let ttk = dttk;
+                    let ib = idx.min(40) / 8;
+                    crate::diagpc::lf(depth, dnt, &[improving as usize, cc, ow, hr, ttk * 2 + (ib > 1) as usize], score > alpha, drs);
+                }
+                let si = match stage { Stage::Tt => 0, Stage::GoodCapture => 1, Stage::PriorityQuiet => 2, Stage::Quiet => 3, Stage::BadCapture => 4 };
+                let gb = (crate::diagpc::db(depth) * crate::diagpc::ST + si) * 3;
+                crate::diagpc::add(&crate::diagpc::STG, gb, 1);
+                if score >= beta { crate::diagpc::add(&crate::diagpc::STG, gb + 1, 1); }
+                crate::diagpc::add(&crate::diagpc::STG, gb + 2, search.nodes - nmv0);
             }
         }
 
@@ -2254,6 +2450,8 @@ fn negamax_body(
             alpha = score;
         }
         if alpha >= beta {
+            crate::diagpc::exit(d0, dnt, if idx == 0 { crate::diagpc::X_FH0 } else { crate::diagpc::X_FHL });
+            crate::diagpc::CUTCNT[ply].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let bonus = history_bonus(depth);
             if !quiet && is_capture_move(board, mv) {
                 apply_capture_history_delta(engine, side, board, mv, bonus);
@@ -2299,6 +2497,14 @@ fn negamax_body(
         idx += 1;
     }
 
+    if dnt == 2 && best <= alpha_orig {
+        if let Some(se) = static_eval {
+            let i = crate::diagpc::db(d0) * 2;
+            crate::diagpc::FL[i].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            crate::diagpc::FL[i + 1].fetch_add((se - best).clamp(-1000, 1000) as i64, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+    crate::diagpc::exit(d0, dnt, if best <= alpha_orig { crate::diagpc::X_FL } else { crate::diagpc::X_EX });
     if excluded.is_some() {
         // Only the excluded move was legal: alternatives are "infinitely" bad.
         return if best == -INF { alpha } else { best };
@@ -2349,6 +2555,7 @@ fn quiescence(
     prev_move: Option<Move>,
 ) -> i32 {
     search.nodes += 1;
+    crate::diagpc::add(&crate::diagpc::QS, 0, 1);
     if search.should_stop() {
         return 0;
     }
@@ -2383,7 +2590,7 @@ fn quiescence(
         if entry.depth >= 0 {
             let tt_score = score_from_tt(entry.score, ply);
             match entry.bound {
-                Bound::Exact => return tt_score,
+                Bound::Exact => { crate::diagpc::add(&crate::diagpc::QS, 1, 1); return tt_score }
                 Bound::Lower if tt_score >= beta => return tt_score,
                 Bound::Upper if tt_score <= alpha => return tt_score,
                 _ => {}
@@ -2412,6 +2619,7 @@ fn quiescence(
     let mut best = floor;
     if let Some(stand_pat) = static_eval {
         if stand_pat >= beta {
+            crate::diagpc::add(&crate::diagpc::QS, 2, 1);
             return stand_pat;
         }
         best = best.max(stand_pat);
@@ -2461,6 +2669,7 @@ fn quiescence(
             st.prefetch_pending();
         }
         rep_stack.push(child_key);
+        crate::diagpc::add(&crate::diagpc::QS, 3, 1);
         let score = -quiescence(board, -beta, -alpha, search, engine, rep_stack, child_key, ply + 1, None, Some(mv));
         rep_stack.pop();
         board.undo_move(mv, undo);
@@ -2470,6 +2679,7 @@ fn quiescence(
         }
 
         if score >= beta {
+            crate::diagpc::add(&crate::diagpc::QS, 4, 1);
             engine
                 .tt
                 .store(

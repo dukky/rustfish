@@ -1,6 +1,7 @@
 mod bitboard;
 mod book;
 mod cycle;
+mod diagpc;
 mod datagen;
 mod eval;
 mod evalcache;
@@ -1348,6 +1349,7 @@ fn uci_main() {
             let best = handle_go(cmd, &mut board, &mut engine);
             search::ACTIVE_GO.store(0, std::sync::atomic::Ordering::SeqCst);
             println!("bestmove {}", best.unwrap_or_else(|| "0000".to_string()));
+            crate::diagpc::dump();
             flush_stdout();
             continue;
         }
