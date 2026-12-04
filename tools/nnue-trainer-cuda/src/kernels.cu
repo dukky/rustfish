@@ -901,23 +901,26 @@ extern "C" __global__ void adam_flat(AdamC c, float *p, float *m, float *v, cons
 // (fac): F first from every bucket's gradient (bucket order), then each
 // bucket's W, then the merged rows into wt. Without: each bucket's row.
 // `active` (null = plain decay): rows without the batch's flag skip decay.
-extern "C" __global__ void adam_ft(AdamC c, float *pw, float *mw, float *vw, float *pf, float *mf, float *vf,
-                                   float *wt, __half *wth, const float *part, const int *ilo,
-                                   const uint8_t *active, int H, int kb, int fac) {
-    size_t e = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+// gb: the element's per-bucket gradients, gb[b * GS] (local memory, or a
+// shared-memory column with adam_ft_s).
+template <int GS>
+__device__ __forceinline__ void adam_ft_impl(const AdamC &c, float *__restrict__ pw, float *__restrict__ mw,
+                                             float *__restrict__ vw, float *__restrict__ pf, float *__restrict__ mf,
+                                             float *__restrict__ vf, float *__restrict__ wt, __half *__restrict__ wth,
+                                             const float *__restrict__ part, const int *__restrict__ ilo,
+                                             const uint8_t *__restrict__ active, int H, int kb, int fac, size_t e,
+                                             float *gb) {
     size_t nf = (size_t)INPUTS * H;
-    if (e >= nf) return;
     int f = e / H;
-    float gb[64];
     for (int b = 0; b < kb; b++) {
         float s = 0.0f;
         for (int k = ilo[b]; k < ilo[b + 1]; k++) s += part[(size_t)k * nf + e];
-        gb[b] = s;
+        gb[b * GS] = s;
     }
     float fp = 0.0f;
     if (fac) {
         float gf = 0.0f;
-        for (int b = 0; b < kb; b++) gf += gb[b];
+        for (int b = 0; b < kb; b++) gf += gb[b * GS];
         float pp = pf[e], mm = mf[e], vv = vf[e];
         adam1(c, c.decay, pp, mm, vv, gf);
         pf[e] = pp;
@@ -929,7 +932,7 @@ extern "C" __global__ void adam_ft(AdamC c, float *pw, float *mw, float *vw, flo
         size_t i = b * nf + e;
         float decay = (active && !active[b * INPUTS + f]) ? 1.0f : c.decay;
         float pp = pw[i], mm = mw[i], vv = vw[i];
-        adam1(c, decay, pp, mm, vv, gb[b]);
+        adam1(c, decay, pp, mm, vv, gb[b * GS]);
         pw[i] = pp;
         mw[i] = mm;
         vw[i] = vv;
@@ -939,6 +942,26 @@ extern "C" __global__ void adam_ft(AdamC c, float *pw, float *mw, float *vw, flo
         else
             wt[i] = w;
     }
+}
+
+extern "C" __global__ void adam_ft(AdamC c, float *pw, float *mw, float *vw, float *pf, float *mf, float *vf,
+                                   float *wt, __half *wth, const float *part, const int *ilo,
+                                   const uint8_t *active, int H, int kb, int fac) {
+    size_t e = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+    if (e >= (size_t)INPUTS * H) return;
+    float gb[64];
+    adam_ft_impl<1>(c, pw, mw, vw, pf, mf, vf, wt, wth, part, ilo, active, H, kb, fac, e, gb);
+}
+
+// The same with the bucket gradients in shared memory (kb * 256 floats of
+// dynamic shared memory; blocks of 256), not in local memory.
+extern "C" __global__ void __launch_bounds__(256) adam_ft_s(AdamC c, float *pw, float *mw, float *vw, float *pf, float *mf,
+                                                          float *vf, float *wt, __half *wth, const float *part,
+                                                          const int *ilo, const uint8_t *active, int H, int kb, int fac) {
+    extern __shared__ float gbs[];
+    size_t e = (size_t)blockIdx.x * 256 + threadIdx.x;
+    if (e >= (size_t)INPUTS * H) return;
+    adam_ft_impl<256>(c, pw, mw, vw, pf, mf, vf, wt, wth, part, ilo, active, H, kb, fac, e, gbs + threadIdx.x);
 }
 
 // `--half`: fp16 copy of the merged FT rows (at import).

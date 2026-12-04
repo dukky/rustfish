@@ -356,6 +356,7 @@ struct Kernels {
     reduce_rest: Handle,
     adam_flat: Handle,
     adam_ft: Handle,
+    adam_ft_s: Handle,
     backward_head_w1: Handle,
     backward_head_small: Handle,
     reduce_head: Handle,
@@ -466,6 +467,7 @@ impl GpuTrainer {
             reduce_rest: get("reduce_rest"),
             adam_flat: get("adam_flat"),
             adam_ft: get("adam_ft"),
+            adam_ft_s: get("adam_ft_s"),
             backward_head_w1: get("backward_head_w1"),
             backward_head_small: get("backward_head_small"),
             reduce_head: get("reduce_head"),
@@ -825,10 +827,13 @@ impl Backend for GpuTrainer {
         }
         let act = if wd_active { sl.active.ptr } else { 0 };
         mark(10);
-        launch(
-            k.adam_ft,
+        // Bucket gradients in shared memory when they fit (kb <= 32: 32 KB).
+        let (adam, ash) = if kb <= 32 && std::env::var_os("NNUE_CUDA_NO_ADAMS").is_none() { (k.adam_ft_s, (kb * 256 * 4) as u32) } else { (k.adam_ft, 0) };
+        launch_sh(
+            adam,
             ((INPUTS * h).div_ceil(256) as u32, 1),
             256,
+            ash,
             st,
             &[C(c), P(self.pw.ptr), P(self.mw.ptr), P(self.vw.ptr), P(self.pf.ptr), P(self.mf.ptr), P(self.vf.ptr), P(self.wt.ptr), P(if self.half { self.wth.ptr } else { 0 }), P(self.part.ptr), P(sl.ilo.ptr), P(act), I(hi), I(kb as i32), I((self.fl > 0) as i32)],
         );
