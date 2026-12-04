@@ -23,7 +23,8 @@ Release (Rustduck 1.0) at ~3700. Longer view: `docs/long-term-plan.md`.
 | 3 | Search | **Per-node gap agent**: measure where nodes go, 3-6 one-idea `search-*` branches, local STC screens, passers to LTC | agent + laptop CPU | started 4 Dec ~14:40, ~5 h | its report -> queue passers `:ltc` |
 | 4 | Search | **SPSA v2** (owner spec: few params per stage, pilot -> calibrate -> long run, mean combine, fixed nodes for search constants, SPRT the result) | desktop CPU | stage 2b pilot running (8 params, 50k nodes, ~22:00); stages 1/2a directions are #1 | 2b done -> `spsa.py calibrate`, SPRT the clear directions; long runs on the params that show a gradient |
 | 5 | Release / search | **Provenance items**: `tt.rs` comment + TT age weight / same-key margin from our own measurement (`tt-own-constants`, grid on the laptop ~17:00) -> LTC nonreg; SE closes if a `se-cheap-*` passes, else retune its tuple in place | laptop + CI | grid running | grid done -> set values, queue `:ltc --nonreg` |
-| 6 | Data | **T80 labels vs positions**: RLlc0 / RLours arms (own + 31.4M T80 positions, Lc0 vs our labels), then 200k-node games vs ctl13 and each other | GPU 23:30-~02:00, desktop CPU games | armed (`gpu-jobs/t80rl.sh`) | results Sat morning -> **owner decision on T80 for gen 14** (ODbL notice + CREDITS wording if yes) |
+| 5b | Net | **GEN 14 trains tonight** (owner 4 Dec: most expected Elo per compute first): gen 13 final stage from gen13/m1 on own pool + newer own data + T80 Jan+Feb (~32%), 8 x 8.54B, no keep-best, exact speed binary; `gpu-jobs/gen14.sh` 23:25 -> ~10:45 Sat | GPU | armed | done -> embed, net-gate + LTC Sat; **T80 stays provisional until the owner decides (before merge)** |
+| 6 | Data | **T80 labels vs positions**: RLlc0 / RLours arms (own + 31.4M T80 positions, Lc0 vs our labels), then 200k-node games vs ctl13 and each other | GPU after gen 14 (~10:45-13:15 Sat), desktop CPU games | armed (`gpu-jobs/t80rl.sh`, waits for the GPU) | results Sat afternoon -> **owner decision on T80 for gen 14** (ODbL notice + CREDITS wording if yes) |
 | 7 | Net | **Gen 14**: final stage from gen 13 m1 on own (+ T80 if #6 says labels) data, `bin/nnue-trainer-cuda-maths` with `NNUE_CUDA_HEAD_CH=1024 NNUE_CUDA_ACC16=1 NNUE_CUDA_DACC16=1` (rerun the combined A/B first: it died on the full disk) | GPU ~10.5 h over nights | waits on #6 | -> net-gate + LTC |
 | 8 | Data | Datagen restart (own data) with `rule50div=2000` | desktop CPU | stopped since 3 Dec (CPU on SPSA / relabel) | only if #6 keeps own data as the main source and SPSA frees the CPU |
 | 9 | Net | Cheap int8 pairwise head (speed) | agent + CI `:speedup` | not started | after gen 14 is training |
@@ -42,8 +43,10 @@ Release (Rustduck 1.0) at ~3700. Longer view: `docs/long-term-plan.md`.
 |---|---|
 | CI | `se-cheap-v1` LTC and the gauge |
 | Desktop CPU | SPSA 2b; T80 games overnight |
-| Desktop GPU | idle for the owner's evening; T80 arms from 23:30 |
+| Desktop GPU | idle for the owner's evening; gen 14 from 23:25, then the T80 RL arms |
 | Laptop CPU | TT grid, then search-agent screens |
+
+**CI capacity:** one LTC uses 18 of 20 runner slots, so parallel LTCs only split runners; screen locally first.
 
 **Infra:**
 - **Desktop disk:** keep >= 20 GB free. pool8 is being packed to D: (HDD, cold data) and symlinked. Optional owner step: `fstrim` + compact the vhdx to return space to C:.
