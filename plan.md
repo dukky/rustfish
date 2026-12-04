@@ -5,12 +5,52 @@ rules live in `docs/development.md`; net experiments in
 `docs/nnue-experiments.md`; results in `tests/*.jsonl`, `net/chain.json` and
 the `queue-state` branch. Update this file whenever work starts, lands or dies.
 
-_Last updated: 2026-11-28 10:30 (UK)._ Live state (current test, queue,
+_Last updated: 2026-12-04 ~15:00 (UK)._ Live state (current test, queue,
 results, strength chart) is on the dashboard, **https://rustfish-dash.dev.duk.im**.
 
-## State 2026-12-03 ~20:10 (read this first)
+## Priorities and work queue (4 Dec 2026; read this first, re-rank when a result lands)
 
-## Results 4 Dec morning (overnight 3-4 Dec; read first)
+**Rule (owner):** work the highest expected Elo per agent hour, desktop hour and CI hour first. **Owner 4 Dec: search is the
+main lever now; data and net follow the T80 decision.** Strength: **~3638** CCRL Blitz (pooled; ladder 3648 on 4 Dec).
+Release (Rustduck 1.0) at ~3700. Longer view: `docs/long-term-plan.md`.
+
+### Ranked work
+
+| # | Area | Work | Resource | State / next action | Trigger |
+|---|---|---|---|---|---|
+| 1 | Search | **LTC queue**: `se-cheap-v1` (SE path budget), `spsa-dir-lmrbase` (LMR base 0.6), `spsa-dir-rfp-lmp` (RFP 31/62/227, LMP D3 15), `history-bonus-224-r2` | CI (serial LTC [0, 5]) | v1 running since 07:13; rest queued | v1 H0 -> queue `se-cheap-v3`, then v2 |
+| 2 | Search | **Clover 200k-node gauge** on main | CI (peer-match, run 47354046956) | running | result -> search agent + this table (last -135.9, 27 Nov) |
+| 3 | Search | **Per-node gap agent**: measure where nodes go, 3-6 one-idea `search-*` branches, local STC screens, passers to LTC | agent + laptop CPU | started 4 Dec ~14:40, ~5 h | its report -> queue passers `:ltc` |
+| 4 | Search | **SPSA v2** (owner spec: few params per stage, pilot -> calibrate -> long run, mean combine, fixed nodes for search constants, SPRT the result) | desktop CPU | stage 2b pilot running (8 params, 50k nodes, ~22:00); stages 1/2a directions are #1 | 2b done -> `spsa.py calibrate`, SPRT the clear directions; long runs on the params that show a gradient |
+| 5 | Release / search | **Provenance items**: `tt.rs` comment + TT age weight / same-key margin from our own measurement (`tt-own-constants`, grid on the laptop ~17:00) -> LTC nonreg; SE closes if a `se-cheap-*` passes, else retune its tuple in place | laptop + CI | grid running | grid done -> set values, queue `:ltc --nonreg` |
+| 6 | Data | **T80 labels vs positions**: RLlc0 / RLours arms (own + 31.4M T80 positions, Lc0 vs our labels), then 200k-node games vs ctl13 and each other | GPU 23:30-~02:00, desktop CPU games | armed (`gpu-jobs/t80rl.sh`) | results Sat morning -> **owner decision on T80 for gen 14** (ODbL notice + CREDITS wording if yes) |
+| 7 | Net | **Gen 14**: final stage from gen 13 m1 on own (+ T80 if #6 says labels) data, `bin/nnue-trainer-cuda-maths` with `NNUE_CUDA_HEAD_CH=1024 NNUE_CUDA_ACC16=1 NNUE_CUDA_DACC16=1` (rerun the combined A/B first: it died on the full disk) | GPU ~10.5 h over nights | waits on #6 | -> net-gate + LTC |
+| 8 | Data | Datagen restart (own data) with `rule50div=2000` | desktop CPU | stopped since 3 Dec (CPU on SPSA / relabel) | only if #6 keeps own data as the main source and SPSA frees the CPU |
+| 9 | Net | Cheap int8 pairwise head (speed) | agent + CI `:speedup` | not started | after gen 14 is training |
+| 10 | Search | 4-thread LTC / ladder (CCRL also rates 4CPU) | CI | not started | when the LTC queue is short |
+
+**Closed or shelved (with reopen triggers):**
+- **Threat inputs:** closed 4 Dec; the loss gain equals gen 8's, at -22% NPS. Reopen only if int8 threat rows cut the cost.
+- **H1536:** shelved 27 Nov; its STC was H0 at 0.85x NPS. Reopen with a faster engine or a new kind of data; needs +20 at 200k nodes.
+- **More than 16 king buckets:** untested. Reopen as a cheap reduced-scale arm if the data grows.
+- **History redesign:** not needed (provenance review: KEEP).
+- **ALL-node reduction, aspiration, check-extension variants:** closed. See the log and the audit table.
+
+**Lanes now:**
+
+| Lane | Doing |
+|---|---|
+| CI | `se-cheap-v1` LTC and the gauge |
+| Desktop CPU | SPSA 2b; T80 games overnight |
+| Desktop GPU | idle for the owner's evening; T80 arms from 23:30 |
+| Laptop CPU | TT grid, then search-agent screens |
+
+**Infra:**
+- **Desktop disk:** keep >= 20 GB free. pool8 is being packed to D: (HDD, cold data) and symlinked. Optional owner step: `fstrim` + compact the vhdx to return space to C:.
+
+## Log 2026-12-03 evening (state then; superseded by the priorities above)
+
+## Log 2026-12-04 (results and actions, newest at the bottom of each block)
 - **Gen 13c LTC rejected** +1.09 [-2.37, 4.55] (9576 g): gen 13 stays. **Ladder main 04861b6: 3648 [3632, 3664]**; pooled with 29 Nov (3631, 3636) ~3638.
 - **Threat screen (ctl13t vs ctl13, best-scale val-g12 / val-g11 / valL1008):** 0.018569 / 0.021931 / 0.021505 vs 0.018778 / 0.022204 / 0.021759 = **-2.1e-4 / -2.7e-4 / -2.5e-4**: the same as gen 8's margin (which lost at STC with -21% NPS), not the ~2x bar. **Threats stay out of gen 14; full chain not run; A3 closed** unless the speed cost falls (i8 threat rows).
 - **T80 arms vs ctl13 (same, on OUR val sets, which favour own-data nets: games decide):** T1 (T80-only final stage) 0.019438 / 0.023021 / 0.022500 (**+6.6e-4 / +8.2e-4 / +7.4e-4 worse**); T3 (own + T80 final stage) 0.018744 / 0.022236 / 0.021858 (-3e-5 / +3e-5 / +1.0e-4, ~equal); T2 (whole chain on T80) 0.020581 / 0.024251 / 0.024104 (+1.8e-3 to +2.3e-3, best scale x0.88-0.93: a different eval scale). Nets in `~/rustfish-data/t80arms/` (+ .perm.bin). **Next: 200k-node games vs ctl13** (embed T1, T3, T2 and ctl13), since val loss on our own labels cannot rank a net trained on other labels. Data: `~/rustfish-data/t80/` Jan 2.14B + Feb 1.92B positions (15.2 GB).
@@ -62,7 +102,7 @@ results, strength chart) is on the dashboard, **https://rustfish-dash.dev.duk.im
 - **Threat inputs (A3):** brief in `docs/threat-inputs-brief.md`; **spawn the agent from the new session** (general-purpose, background) with that brief. Head start: desktop `~/dev/rustfish` local branch `cuda-threats` (9b06583, 12 Nov, unpushed): `--threats ep` in the CPU + CUDA trainers (~1,400 lines), no engine side. GPU estimate: ~8 h to know (ctl13 1.2 h + threat arm 5-7 h at reduced scale), gen 14 with threats ~40-45 h.
 - **SMP:** the SMP work is Lazy SMP 7353aee, merged by the queue as `:speedup` 27 Nov 17:39 (4T +57 vs old SMP, +80 vs 1T at STC); nothing newer exists. **Its follow-ups were dropped (add to the audit, do them):** (1) `nnue_head.rs:176` SCRATCH misalignment (UB seen in macOS debug; check x86/Windows release, fix the alignment); (2) `cycle.rs:87` shift overflow, fix `!(u64::MAX >> (63 - lo))` with a test; (3) a 4-thread LTC / ladder (CCRL also runs 4CPU lists) once gen 13c settles. AGENTS.md Threads line fixed 3 Dec.
 
-## Handoff 2026-11-29 ~11:00 (read this first; owner pausing again until ~Wed 2 Dec)
+## Handoff 2026-11-29 ~11:00 (history)
 
 **Since 28 Nov (unattended):** `eval-scale-rule50` **MERGED at LTC +6.19 [2.58, 9.80]** (8424 g; main 4e8ec06). Clean-room LTC non-regressions **both FAILED**: `cleanroom-tt` -7.94 (3240 g, LLR -2.98), `cleanroom-se` -9.01 (3240 g, LLR -3.45), so with history v1/v2 also lost, the clean-room TT, SE and history rewrites all need new designs (they passed STC; the LTC losses suggest they extend or keep less at depth). Not merged; provenance items 2-3 stay open. `tm-drop-bonus` LTC H0 +0.55 (7560 g). **Gen 13 done 29 Nov 09:16:** best-scale val-g13 **0.018590** vs g12b 0.018765, valL1008 **0.021571** vs 0.021774 (val-g12 0.018233 is partly trained on). Datagen at D2055 (5k nodes).
 
@@ -74,7 +114,7 @@ results, strength chart) is on the dashboard, **https://rustfish-dash.dev.duk.im
 
 ### Previous handoff (28 Nov)
 
-## Handoff 2026-11-28 ~10:30 (read this first; owner pausing Claude sessions until ~Wed 2 Dec, after the weekly reset)
+## Handoff 2026-11-28 ~10:30 (history)
 
 **Strength: 3641 CCRL Blitz** (ladder 28 Nov, main `6921f0b`: gen 12b + NNUE speed stack + Syzygy 3-4-5; CI 3625-3657; +20 over 3620).
 Target 3700 (~60 to go). The next big step is **gen 13** (training now).
@@ -647,7 +687,7 @@ Verdict: independent implementation, no verbatim copying (0 shared constants, co
 
 **Release prep (owner, 27 Nov):** licence **Apache-2.0** (LICENSE, Cargo `license`), `CREDITS.md`, README licence + AI-disclosure sections (8e3461a); `id author dukky` (branch `release-id-author`, queued `:speedup`). **Clean-room rewrites of items (2) TT replacement and (3) history layout / SE shape: agent started 27 Nov ~11:20** (spec doc first, branches `cleanroom-tt`, `cleanroom-history-se`, non-regression at LTC). **Rename needed:** "Rustfish" is taken (Ronald de Man's 2018 Rust port of Stockfish, syzygy1/Rustfish); candidates with no engine found by a quick search: Rustduck (matches the Lichess account), Patina, Verdigris (Ferrite is taken). **Clean-room (27 Nov, interim; spec docs/cleanroom-tt-history-se.md):** `cleanroom-tt` 86c751d (bench 200459) STC nonreg running (-1.2 after 1152); `cleanroom-history` v1 **H0 -15.1** (2688 g), v2 7d555a5 (cap split 12000/3000) untested; `cleanroom-se` 5670e46 (extends 17% vs main 7.3%; riskiest) STC nonreg dispatched 27 Nov ~18:00. Exposure note: two indexing lines of the flagged history bodies appeared in a compiler error (layout order only, already in the permitted type), plus the first line of TT `store` and a doc comment; old functions deleted unread before tests passed. Next: history v2 STC after SE; LTC nonreg for each that passes STC. **Release builds (27 Nov, agent):** `release.yml` on main (9860399): Windows/Linux x86-64-v2 + v3, linux-aarch64, macos-arm64, macos-x86-64; name/version from Cargo.toml; a `v*` tag makes a DRAFT release only (owner publishes); no v4 tier (+0.75% vs v3 with runtime AVX-512, not worth a binary that crashes without AVX-512); README "Download and run". `portability` (8 MB UCI thread stack: plain Windows builds crashed with STATUS_STACK_OVERFLOW; v2/default x86 builds ~7x slow from non-inlined AVX2 closures, fixed; EvalFile empty keeps the embedded net) queued `:speedup --front`; merge before the first tag. **H1536 NPS on Windows = Linux, ~0.85x** (no Windows-specific penalty); Windows large pages sized (~70 lines in src/hugemem.rs, opt-in, needs Lock-pages privilege), not built. **Owner 27 Nov: ship unsigned** (README covers SmartScreen/Gatekeeper first run). **Owner chose Rustduck (27 Nov)**: `id name Rustduck <version>` queued (`release-id-name`); AI disclosure text approved. Full rename (crate/binary `rustduck`, README, scripts, CI, bot; ~460 mentions in 78 files) **on hold (owner, 27 Nov)**; repo, Dokku app and dashboard domain renames are separate owner decisions.
 
-## Priorities (owner, 26 Nov: work highest expected Elo per time/compute first; re-rank when a result lands)
+## Priorities 26-27 Nov (history; superseded by "Priorities and work queue" at the top)
 
 **Evening 27 Nov checklist (owner: low usage, machines + queue only, no new agents):**
 - Watchers: H1536 SPRTs (abl4-h15 nodes + stc), SPSA final LTC (queue log), gen 12b LTC continuation ([0,5] wave 6+), clean-room TT + SE STCs, kb16 arm (ablate7; its output also shows ablate6/h15b), D2051 end (node-count test data), laptop stop at 19:00.
