@@ -81,7 +81,7 @@ tunables! {
     history_bonus_max, "HistoryBonusMax", 1536, 512, 4096;
     // LMR: table = round(ln d * ln m * 1000 / div + base / 1000), in plies.
     lmr_table_div, "LmrTableDiv", 2000, 1200, 3500;
-    lmr_table_base, "LmrTableBase", 500, 0, 1000;
+    lmr_table_base, "LmrTableBase", 600, 0, 1000;
     // LMR adjustments, 1/1024 ply each.
     lmr_extra_1024, "LmrExtra1024", 1024, 0, 2048;
     lmr_check_1024, "LmrCheck1024", 1024, 0, 2048;
