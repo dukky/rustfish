@@ -6,6 +6,18 @@ workstreams, their decision points and ideas not yet scheduled. Written
 3 Dec 2026 from the owner's direction that evening; update it when a
 decision point resolves.
 
+## Update 4 Dec (read first; the sections below are from 3 Dec)
+
+- **T80 arms:** own + T80 mix won (+28.7 at 200k nodes); T80 alone lost (scale and coverage mismatch with our search).
+  Labels-vs-positions test runs Sat 5 Dec; the owner decides T80 after it.
+- **Threat inputs: closed** (same small gain as gen 8, not worth the speed).
+- **Run A** (1 epoch, mixed data, 1.4 GPU h) beat gen 13 by +9.1: training length is cheap, so gen 14 became a
+  samples frontier (4 and 2 epochs overnight). Faster iteration is now the plan, not one big generation per week.
+- **More T80:** Jan-Jun 2024 packed (Mar = held-out val); 2023 (~100B positions) is available if T80 keeps paying.
+- **Search:** Clover gauge -115 per node (from -136); SPSA stage 2b long run; TT and SE constants now our own (LTC queue).
+- **Trainer:** 250 W +15%, maths flags +7%; keep training inputs on SSD.
+- The calendar below is superseded by `plan.md`'s ranked table.
+
 ## Where we are (3 Dec)
 
 - **Strength:** ~3634 CCRL Blitz (pooled TB ladders on gen 13); Clover 9.1

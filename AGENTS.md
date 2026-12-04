@@ -425,12 +425,11 @@ For refactors:
 ---
 
 ## Current strategic priorities
-See `plan.md` for the live version. In short (2026-11-20, ~3588 CCRL Blitz before the 19-20 Nov search merges):
-1. Next targets ~3700, then CCRL Blitz top 10 (3751). Top 100 (3506) is cleared.
-2. **Search parity is the biggest lever:** against Clover 9.1 (same net class) our eval is fine but we lose ~200 Elo per node.
-   Diagnose with our own instrumentation (`diag-search-stats`, docs/search-diagnosis-2026-11-19.md), fix, SPRT via the merge queue;
-   long SPSA of the search tunables. Other engines are benchmarks only: never port their code, formulas or constants.
-3. NNUE generations on ever larger self-play pools (more data beats newer data; weight the newest seeds 2x), 1024-wide kb8m,
-   trained with the CUDA trainer on the desktop's 1080 Ti. A cheap (pairwise, i8) head is the next architecture step.
-   GitHub Actions is for testing only (no bulk datagen or training).
+See `plan.md` for the live, ranked version (its top table is the source of truth). In short (2026-12-04, ~3640 CCRL Blitz):
+1. Target ~3700 (release Rustduck 1.0), then CCRL Blitz top 10 (3751).
+2. **Search per node is still the biggest gap:** -115 vs Clover 9.1 at 200k nodes (was -136 on 27 Nov). Fix via the
+   LTC merge queue and SPSA v2 stages at fixed nodes. Other engines are benchmarks only: never port their code, formulas or constants.
+3. **Nets:** a mix of our self-play data and Lc0 test80 data (T80, provisional until the owner decides: ODbL, "from scratch"
+   wording) beats own-data nets; one epoch (1.4 GPU hours) already beat gen 13. Find the shortest training that matches
+   longer runs (samples frontier), then scale T80 data. GitHub Actions is for testing only (no bulk datagen or training).
 4. Preserve no-dependency constraint.
