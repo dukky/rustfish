@@ -518,12 +518,12 @@ const CAPTURE_HISTORY_SEE_DIV: i32 = 64;
 
 /// Bound of every one-entry-per-move gravity table (continuation, capture):
 /// between one and two killer-bonus steps (10000) in the move picker.
-const GRAVITY_CAP: i32 = 15_000;
+const GRAVITY_CAP: i32 = 16_384;
 /// Bounds of the two quiet-history tables; their sum spans +-GRAVITY_CAP. The
 /// move-specific from-to table carries most of the weight, the coarse
 /// piece-to danger table is a small correction (v1 split them evenly and
 /// lost 15 Elo at STC).
-const FROM_TO_CAP: i32 = 15_000;
+const FROM_TO_CAP: i32 = 16_384;
 const DANGER_CAP: i32 = GRAVITY_CAP - FROM_TO_CAP;
 /// Largest single history bonus: 12% of the cap.
 const BONUS_LIMIT: i32 = 1_800;
