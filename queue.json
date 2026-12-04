@@ -1,10 +1,6 @@
 {
   "pending": [
     {
-      "branch": "history-bonus-224",
-      "mode": "ltc"
-    },
-    {
       "branch": "se-cheap-v1",
       "mode": "ltc"
     }
