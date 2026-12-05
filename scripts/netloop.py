@@ -101,9 +101,10 @@ KING_LAYOUTS = {"none": ("LAYOUT_NONE", 1), "m1": ("LAYOUT_M1", 1), "kb4": ("LAY
 KING_LAYOUT_RE = r"^(pub\(crate\) const KING_LAYOUT: KingLayout = )(LAYOUT_\w+);"
 
 
-def net_bytes(h, buckets, kb=1, head=False):
-    # head: per output bucket 2H -> 16 -> 32 -> 1 (nnue-trainer --head, src/nnue_head.rs)
-    extra = buckets * (16 * 2 * h + 16 + 32 * 16 + 32 + 32 + 1) if head else 0
+def net_bytes(h, buckets, kb=1, head=False, h1=16):
+    # head: per output bucket 2H -> h1 -> 32 -> 1 (nnue-trainer --head, src/nnue_head.rs). The pairwise head with
+    # H1 32 (merged Nov 2026) has the same first-layer size (32 x H = 16 x 2H) and h1 = 32 after it.
+    extra = buckets * (16 * 2 * h + h1 + 32 * h1 + 32 + 32 + 1) if head else 0
     return (kb * INPUTS * h + h + buckets * (2 * h + 1) + extra) * 2
 
 
@@ -340,6 +341,8 @@ def cmd_embed(args):
         die(f"missing net {net}")
     layout_const, kb = KING_LAYOUTS[args.king_buckets]
     want = net_bytes(args.hidden, args.buckets, kb, args.head)
+    if args.head and net.stat().st_size == net_bytes(args.hidden, args.buckets, kb, True, h1=32):
+        want = net.stat().st_size  # pairwise head, H1 32
     if net.stat().st_size != want:
         die(f"{net} is {net.stat().st_size} bytes; H={args.hidden} buckets={args.buckets} "
             f"king-buckets={args.king_buckets}{' head' if args.head else ''} needs {want}. Wrong shape?")
