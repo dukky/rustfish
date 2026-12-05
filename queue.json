@@ -1,10 +1,6 @@
 {
   "pending": [
     {
-      "branch": "history-bonus-224-r2",
-      "mode": "ltc"
-    },
-    {
       "branch": "spsa-dir-se",
       "mode": "ltc"
     },
@@ -21,7 +17,16 @@
       "mode": "ltc"
     }
   ],
-  "current": null,
+  "current": {
+    "branch": "history-bonus-224-r2",
+    "mode": "ltc",
+    "test_id": "q-history-bonus-224-r2-1205-0321",
+    "sha": "ff0e4b71eaeb22c76d519997fd34abd0c38f9944",
+    "base_sha": "feb1d0dff100a1c59726b99b5fdfe29b0df60a37",
+    "started": "2026-12-05T03:21:05Z",
+    "bench": 180068,
+    "evalhash": "248c85c4a1cc6558"
+  },
   "check_base": "169dcea743a01921d4792e76464759006fd85e8c",
   "merges_since_check": 0,
   "merges_since_ladder": 0,
