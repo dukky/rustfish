@@ -65,20 +65,20 @@ macro_rules! tunables {
 
 tunables! {
     // Singular extensions: minimum depth; margin below the TT score in 1/16 cp per ply.
-    se_min_depth, "SeMinDepth", 8, 4, 14;
+    se_min_depth, "SeMinDepth", 7, 4, 14;
     se_margin_per_depth_16, "SeMarginPerDepth16", 32, 8, 96;
     // ProbCut margin over beta.
-    probcut_margin, "ProbcutMargin", 190, 80, 400;
+    probcut_margin, "ProbcutMargin", 223, 80, 400;
     // SEE pruning: quiets below -margin * depth^2, captures below -margin * depth.
-    see_quiet_margin, "SeeQuietMargin", 20, 5, 60;
-    see_capture_margin, "SeeCaptureMargin", 100, 30, 250;
+    see_quiet_margin, "SeeQuietMargin", 19, 5, 60;
+    see_capture_margin, "SeeCaptureMargin", 96, 30, 250;
     // Reverse futility: growth per ply past depth 3.
-    rfp_deep_step, "RfpDeepStep", 100, 40, 200;
+    rfp_deep_step, "RfpDeepStep", 91, 40, 200;
     // Root aspiration half-window (widened by 2x this per fail).
-    aspiration_window, "AspirationWindow", 35, 10, 100;
+    aspiration_window, "AspirationWindow", 30, 10, 100;
     // History bonus = min(mul * depth, max).
     history_bonus_mul, "HistoryBonusMul", 160, 64, 400;
-    history_bonus_max, "HistoryBonusMax", 1536, 512, 4096;
+    history_bonus_max, "HistoryBonusMax", 1132, 512, 4096;
     // LMR: table = round(ln d * ln m * 1000 / div + base / 1000), in plies.
     lmr_table_div, "LmrTableDiv", 2000, 1200, 3500;
     lmr_table_base, "LmrTableBase", 500, 0, 1000;
