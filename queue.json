@@ -13,16 +13,7 @@
       "mode": "ltc"
     }
   ],
-  "current": {
-    "branch": "spsa-2b-long",
-    "mode": "ltc",
-    "test_id": "q-spsa-2b-long-1205-1126",
-    "sha": "b86ebf57d68fe9b0560278dd7b4a766afbc94352",
-    "base_sha": "4f1199abc2bc047a89632c6aaf44b7f01aa55967",
-    "started": "2026-12-05T11:26:53Z",
-    "bench": 241357,
-    "evalhash": "248c85c4a1cc6558"
-  },
+  "current": null,
   "check_base": "169dcea743a01921d4792e76464759006fd85e8c",
   "merges_since_check": 1,
   "merges_since_ladder": 1,
