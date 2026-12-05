@@ -770,3 +770,4 @@
 {"base_sha": "feb1d0dff100a1c59726b99b5fdfe29b0df60a37", "branch": "history-bonus-224-r2", "logged_at": "2026-12-05T03:21:05Z", "mode": "ltc", "outcome": "dispatched", "priority": {"considered": 5, "gain": 6.62, "gain_source": "base-rate", "p_accept": 0.288, "rule": "score", "runner_hours": 105.06, "samples": 10, "score": 0.0182}, "sha": "ff0e4b71eaeb22c76d519997fd34abd0c38f9944", "test_id": "q-history-bonus-224-r2-1205-0321"}
 {"branch": "spsa-dir-se", "logged_at": "2026-12-05T07:34:12Z", "mode": "ltc", "outcome": "removed", "reason": "queue.py remove"}
 {"branch": "spsa-dir-see-asp", "logged_at": "2026-12-05T07:34:12Z", "mode": "ltc", "outcome": "removed", "reason": "queue.py remove"}
+{"branch": "se-cheap-v1", "logged_at": "2026-12-05T07:56:58Z", "mode": "ltc", "outcome": "removed", "reason": "queue.py remove"}
