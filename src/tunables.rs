@@ -80,14 +80,14 @@ tunables! {
     history_bonus_mul, "HistoryBonusMul", 160, 64, 400;
     history_bonus_max, "HistoryBonusMax", 1132, 512, 4096;
     // LMR: table = round(ln d * ln m * 1000 / div + base / 1000), in plies.
-    lmr_table_div, "LmrTableDiv", 2000, 1200, 3500;
+    lmr_table_div, "LmrTableDiv", 1882, 1200, 3500;
     lmr_table_base, "LmrTableBase", 500, 0, 1000;
     // LMR adjustments, 1/1024 ply each.
-    lmr_extra_1024, "LmrExtra1024", 1024, 0, 2048;
-    lmr_check_1024, "LmrCheck1024", 1024, 0, 2048;
-    lmr_priority_1024, "LmrPriority1024", 1024, 0, 2048;
-    lmr_child_eval_1024, "LmrChildEval1024", 1024, 0, 2048;
-    lmr_child_eval_margin, "LmrChildEvalMargin", 25, 0, 100;
+    lmr_extra_1024, "LmrExtra1024", 1143, 0, 2048;
+    lmr_check_1024, "LmrCheck1024", 963, 0, 2048;
+    lmr_priority_1024, "LmrPriority1024", 1205, 0, 2048;
+    lmr_child_eval_1024, "LmrChildEval1024", 1056, 0, 2048;
+    lmr_child_eval_margin, "LmrChildEvalMargin", 13, 0, 100;
     // Rounding of the summed fractional reduction (512 = to nearest).
     lmr_round_1024, "LmrRound1024", 512, 0, 1023;
     // Razoring margins (depth 1 / 2), split from the move-futility margin they used to share:
