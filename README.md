@@ -34,7 +34,7 @@ Actions, so it never needs updating by hand; redeploy only when
 | Roadmap | [`plan.md`](plan.md) |
 | How changes are tested and merged | [`docs/development.md`](docs/development.md) |
 | Working on the code | [`AGENTS.md`](AGENTS.md), and [`docs/handoff.md`](docs/handoff.md) for a new agent |
-| Engine | NNUE: (768 inputs x 8 mirrored king buckets -> 1024) x 2 -> pairwise head -> 8 output buckets; PVS alpha-beta search with capture/continuation history, singular extensions, NMP, LMR, ProbCut |
+| Engine | NNUE: (768 inputs x 16 mirrored king buckets -> 1024) x 2 -> pairwise head -> 8 output buckets; PVS alpha-beta search with capture/continuation history, singular extensions, NMP, LMR, ProbCut |
 | Training data | rustfish's own self-play (~9B positions) plus Leela Chess Zero test80 data (from gen 14, ODbL; see CREDITS.md) |
 | NNUE | [`docs/nnue.md`](docs/nnue.md), experiments in [`docs/nnue-experiments.md`](docs/nnue-experiments.md) |
 
