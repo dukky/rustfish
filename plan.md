@@ -10,6 +10,8 @@ results, strength chart) is on the dashboard, **https://rustfish-dash.dev.duk.im
 
 ## Priorities and work queue (4 Dec 2026; read this first, re-rank when a result lands)
 
+**Ladder 5 Dec (main 4f1199a, gen 14c merged 11:26 via net-gate +25.0 [+12.5, +37.6], 864 g at 5+0.05): 3671 CCRL Blitz [3656, 3686]**, +23 over 3648 (gen 13). `history-bonus-224-r2` rejected +0.22 at the cap.
+
 **Decision 5 Dec (owner): Lc0 T80 data is accepted** for training ("makes lots of progress and means we're not beholden to datagen"). CREDITS.md carries the ODbL notice; nets from gen 14 on are Produced Works of the Lc0 training data. Datagen is no longer the main data source; restart it only if a test shows own data still adds Elo on top of T80. gen14c (run C) embedded on `nnue-gen14c` (bench 186057) and queued `net-gate --front`; LTC after.
 
 **Rule (owner):** work the highest expected Elo per agent hour, desktop hour and CI hour first. **Owner 4 Dec: search is the
