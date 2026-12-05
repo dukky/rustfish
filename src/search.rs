@@ -1724,9 +1724,9 @@ fn negamax_body(
     if let Some(se) = static_eval {
         if beta - alpha <= 1 && depth <= 2 {
             let margin = if depth == 1 {
-                params.futility_margin_d1
+                crate::tunables::razor_margin_d1()
             } else {
-                params.futility_margin_d2
+                crate::tunables::razor_margin_d2()
             };
             if se + margin <= alpha {
                 return quiescence(board, alpha, beta, search, engine, rep_stack, key, ply, Some(in_check), prev_move);
@@ -1765,7 +1765,7 @@ fn negamax_body(
         let side_c = color_index(board.side_to_move);
         let side_pcs = &board.bb.pieces[side_c];
         let has_non_pawn = (side_pcs[1] | side_pcs[2] | side_pcs[3] | side_pcs[4]) != 0;
-        if has_non_pawn && static_eval.is_some_and(|se| se >= beta) {
+        if has_non_pawn && static_eval.is_some_and(|se| se >= beta + crate::tunables::nmp_eval_margin()) {
             let old_ep = board.en_passant;
             let old_halfmove = board.halfmove_clock;
             let old_fullmove = board.fullmove_number;
@@ -2165,7 +2165,7 @@ fn negamax_body(
                 }
                 // Reduce more when our static eval is not improving.
                 if !improving {
-                    r += params.lmr_not_improving * crate::tunables::LMR_ONE;
+                    r += params.lmr_not_improving * crate::tunables::LMR_ONE + crate::tunables::lmr_not_improving_1024();
                 }
                 // A move whose static result already reaches (nearly) alpha is
                 // where a reduction hides a fail high: reduce it one ply less.
