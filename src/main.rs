@@ -998,7 +998,7 @@ struct SearchParams {
 impl Default for SearchParams {
     fn default() -> Self {
         Self {
-            futility_margin_d1: 114,
+            futility_margin_d1: 78,
             futility_margin_d2: 220,
             reverse_futility_margin_d1: 43,
             reverse_futility_margin_d2: 82,
@@ -1295,7 +1295,7 @@ fn uci_main() {
             // (`--features tune`) so GUI users do not change them; `setoption`
             // still accepts them in every build (scripts, tests).
             if cfg!(feature = "tune") {
-                println!("option name FutilityMarginD1 type spin default 114 min 0 max 500");
+                println!("option name FutilityMarginD1 type spin default 78 min 0 max 500");
                 println!("option name FutilityMarginD2 type spin default 220 min 0 max 700");
                 println!("option name ReverseFutilityMarginD1 type spin default 43 min 0 max 500");
                 println!("option name ReverseFutilityMarginD2 type spin default 82 min 0 max 700");
