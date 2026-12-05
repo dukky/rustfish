@@ -363,3 +363,11 @@ lanes above (`lanes` in `scripts/queue-settings.json`). Hand SPRTs and ladders
 compete with its foreground: run them one at a time.
 SPRT binaries are built once per wave with `-C target-cpu=x86-64-v3` and shared
 with the shards.
+
+
+## Cap rule (owner, 5 Dec 2026)
+
+An SPRT that ends **inconclusive at the game cap** still merges when the gain is clear: mean >= +2 Elo and the 95%
+confidence interval's lower bound above 0 (`cap_rule` in `scripts/queue-settings.json`, modes `ltc` and `stc`; the queue
+applies it in `finish()`). Results at the cap that are positive but borderline (lower bound <= 0) are not retested
+alone: they go into the next stack of small positives. Net gates and checks are unaffected.

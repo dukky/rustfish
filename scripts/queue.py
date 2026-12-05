@@ -113,6 +113,9 @@ def validate_settings(cfg):
 
 validate_settings(_CFG)
 SETTINGS = _CFG["modes"]
+# Owner 5 Dec 2026: an SPRT that ends inconclusive at the game cap still merges when the gain is clear:
+# mean >= min_elo and the 95% lower bound > min_ci_low (modes listed). Borderline results go into stacks.
+CAP_RULE = _CFG.get("cap_rule", {})
 BURST = _CFG.get("burst", {})
 CHECK_EVERY = _CFG["check_every"]
 # A CCRL ladder on main every LADDER_EVERY merges (ccrl-ladder.yml logs it).
@@ -912,6 +915,16 @@ def requeue_item(cur):
     return {k: cur[k] for k in ("branch", "mode", "base", "expect") if k in cur}
 
 
+def cap_rule_merges(mode, verdict, res):
+    """True when an inconclusive result at the cap is a clear gain (see CAP_RULE)."""
+    if verdict != "inconclusive" or mode not in CAP_RULE.get("modes", []):
+        return False
+    elo, ci = res.get("elo"), res.get("elo_ci95")
+    if elo is None or not ci or len(ci) != 2:
+        return False
+    return elo >= CAP_RULE.get("min_elo", 2.0) and ci[0] > CAP_RULE.get("min_ci_low", 0.0)
+
+
 def finish(state, cur, res):
     """Act on the final result for the current item and log it."""
     verdict = res.get("status")
@@ -933,7 +946,10 @@ def finish(state, cur, res):
             log(dict(record, outcome="regression-alert", reason=state["paused"]))
         else:
             log(dict(record, outcome="check-passed" if verdict == "H1" else "check-inconclusive"))
-    elif verdict == "H1":
+    elif verdict == "H1" or cap_rule_merges(cur["mode"], verdict, res):
+        if verdict != "H1":
+            record["reason"] = (f"cap rule: inconclusive at the cap, {res.get('elo'):+.2f} "
+                                f"[{res['elo_ci95'][0]:+.2f}, {res['elo_ci95'][1]:+.2f}]")
         refused = fast_forward_main(cur["sha"], cur.get("base_sha"), cur["branch"], cur.get("bench"),
                                     state.get("identical_merges", []), test_id=cur.get("test_id"),
                                     evalhash=cur.get("evalhash"))

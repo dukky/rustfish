@@ -95,5 +95,14 @@
     "background_parallel": 1,
     "background_shards": 1,
     "note": "2026-11-27: SPSA (f6beb3e, 40 rounds) finished; back to 18 test shards = 20 - 1 queue job - 1 idle background slot, per-shard caps /1.5 (total game caps unchanged). Next SPSA: drop to 12 again."
+  },
+  "cap_rule": {
+    "modes": [
+      "ltc",
+      "stc"
+    ],
+    "min_elo": 2.0,
+    "min_ci_low": 0.0,
+    "note": "Owner 5 Dec 2026: inconclusive at the cap but clearly positive (mean >= +2, 95% CI lower bound > 0) merges; borderline results go into stacks."
   }
 }
