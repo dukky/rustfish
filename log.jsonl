@@ -771,3 +771,4 @@
 {"branch": "spsa-dir-se", "logged_at": "2026-12-05T07:34:12Z", "mode": "ltc", "outcome": "removed", "reason": "queue.py remove"}
 {"branch": "spsa-dir-see-asp", "logged_at": "2026-12-05T07:34:12Z", "mode": "ltc", "outcome": "removed", "reason": "queue.py remove"}
 {"branch": "se-cheap-v1", "logged_at": "2026-12-05T07:56:58Z", "mode": "ltc", "outcome": "removed", "reason": "queue.py remove"}
+{"branch": "tt-own-constants", "logged_at": "2026-12-05T08:01:20Z", "mode": "ltc", "outcome": "removed", "reason": "queue.py remove"}
