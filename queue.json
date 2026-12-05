@@ -1,10 +1,6 @@
 {
   "pending": [
     {
-      "branch": "stack-se-cheap-lmrbase",
-      "mode": "ltc"
-    },
-    {
       "branch": "tt-own-constants",
       "mode": "ltc"
     },
@@ -13,7 +9,16 @@
       "mode": "ltc"
     }
   ],
-  "current": null,
+  "current": {
+    "branch": "stack-se-cheap-lmrbase",
+    "mode": "ltc",
+    "test_id": "q-stack-se-cheap-lmrbase-1205-1952",
+    "sha": "6580b18febdfbb2c365f5adc3c07690e68e68367",
+    "base_sha": "4682122dfcad6bb829cefe243ff2395dd3a0bf6a",
+    "started": "2026-12-05T19:52:49Z",
+    "bench": 211698,
+    "evalhash": "248c85c4a1cc6558"
+  },
   "check_base": "169dcea743a01921d4792e76464759006fd85e8c",
   "merges_since_check": 1,
   "merges_since_ladder": 1,
