@@ -10,6 +10,8 @@ results, strength chart) is on the dashboard, **https://rustfish-dash.dev.duk.im
 
 ## Priorities and work queue (4 Dec 2026; read this first, re-rank when a result lands)
 
+**Decision 5 Dec (owner): Lc0 T80 data is accepted** for training ("makes lots of progress and means we're not beholden to datagen"). CREDITS.md carries the ODbL notice; nets from gen 14 on are Produced Works of the Lc0 training data. Datagen is no longer the main data source; restart it only if a test shows own data still adds Elo on top of T80. gen14c (run C) embedded on `nnue-gen14c` (bench 186057) and queued `net-gate --front`; LTC after.
+
 **Rule (owner):** work the highest expected Elo per agent hour, desktop hour and CI hour first. **Owner 4 Dec: search is the
 main lever now; data and net follow the T80 decision.** Strength: **~3638** CCRL Blitz (pooled; ladder 3648 on 4 Dec).
 Release (Rustduck 1.0) at ~3700. Longer view: `docs/long-term-plan.md`.
