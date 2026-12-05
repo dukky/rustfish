@@ -1,11 +1,11 @@
 {
   "pending": [
     {
-      "branch": "tt-own-constants",
+      "branch": "spsa-2b3-stack",
       "mode": "ltc"
     },
     {
-      "branch": "spsa3-long",
+      "branch": "tt-own-constants",
       "mode": "ltc"
     }
   ],
@@ -22,7 +22,7 @@
   "check_base": "169dcea743a01921d4792e76464759006fd85e8c",
   "merges_since_check": 1,
   "merges_since_ladder": 1,
-  "next_seed": 388,
+  "next_seed": 389,
   "consecutive_bursts": 0,
   "identical_merges": [
     "b7828e730c21cacd8e24c767b6598c1a3e0bfed3",
