@@ -90,6 +90,14 @@ tunables! {
     lmr_child_eval_margin, "LmrChildEvalMargin", 25, 0, 100;
     // Rounding of the summed fractional reduction (512 = to nearest).
     lmr_round_1024, "LmrRound1024", 512, 0, 1023;
+    // Razoring margins (depth 1 / 2), split from the move-futility margin they used to share:
+    // razoring errs 1.6-2.2% of the time, move futility < 0.2% (search agent, 4 Dec).
+    razor_margin_d1, "RazorMarginD1", 114, 0, 500;
+    razor_margin_d2, "RazorMarginD2", 220, 0, 700;
+    // Null move needs static eval >= beta + this.
+    nmp_eval_margin, "NmpEvalMargin", 0, 0, 150;
+    // Extra LMR when the static eval is not improving, 1/1024 ply (adds to LmrNotImproving).
+    lmr_not_improving_1024, "LmrNotImproving1024", 0, 0, 2048;
 }
 
 #[cfg(test)]
