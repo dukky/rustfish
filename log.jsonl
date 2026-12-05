@@ -780,3 +780,5 @@
 {"base_sha": "4682122dfcad6bb829cefe243ff2395dd3a0bf6a", "branch": "stack-se-cheap-lmrbase", "logged_at": "2026-12-05T19:52:49Z", "mode": "ltc", "outcome": "dispatched", "priority": {"considered": 3, "gain": 6.62, "gain_source": "base-rate", "p_accept": 0.25, "rule": "score", "runner_hours": 110.36, "samples": 12, "score": 0.015}, "sha": "6580b18febdfbb2c365f5adc3c07690e68e68367", "test_id": "q-stack-se-cheap-lmrbase-1205-1952"}
 {"branch": "spsa3-long", "logged_at": "2026-12-05T21:32:22Z", "mode": "ltc", "outcome": "removed", "reason": "queue.py remove"}
 {"branch": "tt-own-constants", "logged_at": "2026-12-05T21:32:22Z", "mode": "ltc", "outcome": "removed", "reason": "queue.py remove"}
+{"branch": "spsa2a-long", "logged_at": "2026-12-05T22:50:00Z", "mode": "ltc", "outcome": "removed", "reason": "queue.py remove"}
+{"branch": "tt-own-constants", "logged_at": "2026-12-05T22:50:00Z", "mode": "ltc", "outcome": "removed", "reason": "queue.py remove"}
