@@ -2390,11 +2390,13 @@ fn quiescence(
     if let Some(entry) = tt_entry {
         tt_move = entry.best;
         if entry.depth >= 0 {
+            // `.max(floor)`: an available repetition draw bounds the node
+            // from below whatever the TT says (as the fall-through does).
             let tt_score = score_from_tt(entry.score, ply);
             match entry.bound {
-                Bound::Exact => return tt_score,
-                Bound::Lower if tt_score >= beta => return tt_score,
-                Bound::Upper if tt_score <= alpha => return tt_score,
+                Bound::Exact => return tt_score.max(floor),
+                Bound::Lower if tt_score >= beta => return tt_score.max(floor),
+                Bound::Upper if tt_score <= alpha => return tt_score.max(floor),
                 _ => {}
             }
         }
@@ -3685,6 +3687,37 @@ mod tests {
                     (score, search.nodes)
                 };
                 assert_eq!(run(true), run(false));
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    /// A TT upper bound below zero must not override the draw floor that an
+    /// upcoming repetition gives the node (it would tell the parent the side
+    /// to move cannot draw, and let the parent cut wrongly).
+    #[test]
+    fn quiescence_tt_cutoff_respects_repetition_floor() {
+        thread::Builder::new()
+            .stack_size(8 * 1024 * 1024)
+            .spawn(|| {
+                let mut engine = EngineState::new();
+                let mut board = Board::new();
+                board.set_startpos();
+                let mut rep_stack = vec![board_hash(&board, &engine.zobrist)];
+                // Black to move can play Nb8 back into the start position.
+                for m in ["g1f3", "b8c6", "f3g1"] {
+                    let mv = parse_uci_move(&mut board, m).unwrap();
+                    board.make_move(mv);
+                    rep_stack.push(board_hash(&board, &engine.zobrist));
+                }
+                let key = *rep_stack.last().unwrap();
+                engine.tt.store(key, 0, score_to_tt(-500, 3), None, Bound::Upper, None);
+                let mut search = Search::new(None);
+                let score = quiescence(
+                    &mut board, -1000, 1000, &mut search, &mut engine, &mut rep_stack, key, 3, None, None,
+                );
+                assert!(score >= 0, "draw floor ignored: {score}");
             })
             .unwrap()
             .join()
