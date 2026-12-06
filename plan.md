@@ -14,6 +14,8 @@ results, strength chart) is on the dashboard, **https://rustfish-dash.dev.duk.im
 
 **Decision 5 Dec (owner): Lc0 T80 data is accepted** for training ("makes lots of progress and means we're not beholden to datagen"). CREDITS.md carries the ODbL notice; nets from gen 14 on are Produced Works of the Lc0 training data. Datagen is no longer the main data source; restart it only if a test shows own data still adds Elo on top of T80. gen14c (run C) embedded on `nnue-gen14c` (bench 186057) and queued `net-gate --front`; LTC after.
 
+**Strategy since T80 (owner, 6 Dec):** the old loop (better net -> stronger self-play -> more datagen -> better net) is over: data volume is no longer the limit (~9B own + ~12B T80 2024 + ~16B T80 2023). Progress now = (1) GPU: find the best net recipe and shape by controlled screens, then train as long as the GPU allows (rent if worth it); (2) CI + local CPU: search, in parallel. Data still matters by selection, not volume (own+T80 mix beat T80 alone by 14-25; more unique T80 +5): mix ratio and months are a later screen. Fresh own datagen only if a test shows it adds Elo on top of T80. Re-run SPSA after a net-shape change.
+
 **Resources now** (update with every change; idle > 15 min needs a reason, `docs/standing-rules.md` Prioritisation):
 
 | Resource | Now | ETA | Next (chained) |
