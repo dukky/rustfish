@@ -813,6 +813,9 @@ extern "C" __global__ void reduce_rest(const float *pr, float *grest, int H, int
 // ph[chunk][bucket][head_len]. W1: thread = lane cc of 2H, grid.y = chunk *
 // buckets + bucket; bidx[bucket, chunk] lists that chunk's samples of the
 // bucket in sample order, so the sum matches the old bucket-filtered scan.
+#ifndef WS
+#define WS 64
+#endif
 extern "C" __global__ void __launch_bounds__(256) backward_head_w1(const float *hin, const uint8_t *hin8, const float *hs, float *ph,
                                                                     const uint32_t *bidx, const uint32_t *bcnt, int H,
                                                                     int buckets, int chunks, int hd) {
@@ -822,36 +825,42 @@ extern "C" __global__ void __launch_bounds__(256) backward_head_w1(const float *
     int bi = b * chunks + chunk;
     const uint32_t *js = bidx + (size_t)bi * CH;
     int nj = bcnt[bi];
-    // The list's dz1 rows and sample indices staged once for the block.
-    __shared__ __align__(16) float dzs[CH][H1];
-    __shared__ uint32_t jss[CH];
+    // The list's dz1 rows and sample indices staged WS at a time (a
+    // smaller shared footprint, more blocks per SM; same sums in order).
+    __shared__ __align__(16) float dzs[WS][H1];
+    __shared__ uint32_t jss[WS];
     // hin8 bytes -> pw_in values (n / PW_QX, the same division).
     __shared__ float pwv[128];
     if (threadIdx.x < 128) pwv[threadIdx.x] = (float)threadIdx.x / PW_QX;
-    for (int k = threadIdx.x; k < nj * H1; k += blockDim.x) {
-        int z = k / H1, q = k % H1;
-        dzs[z][q] = hs[(size_t)js[z] * HS + H1 + H2 + q];
-    }
-    for (int z = threadIdx.x; z < nj; z += blockDim.x) jss[z] = js[z];
-    __syncthreads();
-    if (cc >= nin) return;
     float g[H1];
 #pragma unroll
     for (int q = 0; q < H1; q++) g[q] = 0.0f;
-    for (int z = 0; z < nj; z++) {
-        // The head input (pw_in / sq01) as the forward formed it.
-        float a2 = hin8 ? pwv[hin8[(size_t)jss[z] * nin + cc]] : hin[(size_t)jss[z] * nin + cc];
-        // dz1 as 16-byte broadcast loads (same products and sums).
-        const float4 *d4 = (const float4 *)dzs[z];
+    for (int z0 = 0; z0 < nj; z0 += WS) {
+        int nz = min(WS, nj - z0);
+        __syncthreads();
+        for (int k = threadIdx.x; k < nz * H1; k += blockDim.x) {
+            int z = k / H1, q = k % H1;
+            dzs[z][q] = hs[(size_t)js[z0 + z] * HS + H1 + H2 + q];
+        }
+        for (int z = threadIdx.x; z < nz; z += blockDim.x) jss[z] = js[z0 + z];
+        __syncthreads();
+        if (cc >= nin) continue;
+        for (int z = 0; z < nz; z++) {
+            // The head input (pw_in / sq01) as the forward formed it.
+            float a2 = hin8 ? pwv[hin8[(size_t)jss[z] * nin + cc]] : hin[(size_t)jss[z] * nin + cc];
+            // dz1 as 16-byte broadcast loads (same products and sums).
+            const float4 *d4 = (const float4 *)dzs[z];
 #pragma unroll
-        for (int q4 = 0; q4 < H1 / 4; q4++) {
-            float4 d = d4[q4];
-            g[4 * q4] += d.x * a2;
-            g[4 * q4 + 1] += d.y * a2;
-            g[4 * q4 + 2] += d.z * a2;
-            g[4 * q4 + 3] += d.w * a2;
+            for (int q4 = 0; q4 < H1 / 4; q4++) {
+                float4 d = d4[q4];
+                g[4 * q4] += d.x * a2;
+                g[4 * q4 + 1] += d.y * a2;
+                g[4 * q4 + 2] += d.z * a2;
+                g[4 * q4 + 3] += d.w * a2;
+            }
         }
     }
+    if (cc >= nin) return;
     float *out = ph + ((size_t)chunk * buckets + b) * head_len(H, hd);
 #pragma unroll
     for (int q = 0; q < H1; q++) out[(size_t)q * nin + cc] = g[q];
