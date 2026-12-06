@@ -1,11 +1,15 @@
 {
-  "pending": [
-    {
-      "branch": "se-verify-offset2",
-      "mode": "stcm"
-    }
-  ],
-  "current": null,
+  "pending": [],
+  "current": {
+    "branch": "se-verify-offset2",
+    "mode": "stcm",
+    "test_id": "q-se-verify-offset2-1206-2308",
+    "sha": "ede1e634c236c34be32b0290b6fac8a564db2bda",
+    "base_sha": "a8c8930d87b412c756816f1e3e37e5a5962772b1",
+    "started": "2026-12-06T23:08:36Z",
+    "bench": 236971,
+    "evalhash": "248c85c4a1cc6558"
+  },
   "check_base": "169dcea743a01921d4792e76464759006fd85e8c",
   "merges_since_check": 3,
   "merges_since_ladder": 3,
