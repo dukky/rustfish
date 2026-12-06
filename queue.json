@@ -1,10 +1,6 @@
 {
   "pending": [
     {
-      "branch": "tt-own-constants",
-      "mode": "nonreg"
-    },
-    {
       "branch": "spsa1-long",
       "mode": "ltc"
     }
