@@ -805,3 +805,4 @@
 {"branch": "se-own-values", "logged_at": "2026-12-06T16:22:11Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "d857cefec06a29242ff39ebcbc5f9adae2430434"}
 {"branch": "fix-helper-aspiration-no-score", "logged_at": "2026-12-06T16:23:08Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "bfbe9fdb7a8ed772220270a22f5f52154592fbac"}
 {"branch": "fix-qsearch-tt-draw-floor", "logged_at": "2026-12-06T16:23:58Z", "mode": "speedup", "outcome": "needs-human", "reason": "rebase conflict"}
+{"branch": "fix-qsearch-tt-draw-floor", "logged_at": "2026-12-06T16:32:48Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "40dc25a56fa3cf737ea9ad458781e2e1aa989846"}
