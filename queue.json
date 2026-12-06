@@ -14,17 +14,7 @@
       "mode": "ltc"
     }
   ],
-  "current": {
-    "branch": "nnue-g15h1024kb16mh32pw-t80",
-    "mode": "net-gate",
-    "front": true,
-    "test_id": "q-nnue-g15h1024kb16mh32pw-t80-1206-0948",
-    "sha": "4a6f2b1e81697cb65b228259652b7242f5e0f7e2",
-    "base_sha": "56e7ca8dfc054069ed834a05a6cd7a928cb21552",
-    "started": "2026-12-06T09:48:04Z",
-    "bench": 220484,
-    "evalhash": "248c85c4a1cc6558"
-  },
+  "current": null,
   "check_base": "169dcea743a01921d4792e76464759006fd85e8c",
   "merges_since_check": 2,
   "merges_since_ladder": 2,
