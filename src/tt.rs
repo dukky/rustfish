@@ -298,6 +298,10 @@ impl TransTable {
         // Same position: overwrite unless the stored entry is from this search
         // and clearly deeper (by more than `tt_same_key_margin` plies), so fresh
         // bounds and moves from later iterations are kept. Exact always wins.
+        // History: until Dec 2026 this rule and the victim choice used an age
+        // weight of 8 and a same-key slack of 4, the values of Stockfish's
+        // replacement rule; both were replaced by our own measured values
+        // (tunables `TtAgeWeight`, `TtSameKeyMargin`; docs/provenance-review.md).
         let replace = !same_key
             || bound == Bound::Exact
             || data_age(victim_data) != current_age
