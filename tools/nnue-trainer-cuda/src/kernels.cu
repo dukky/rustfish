@@ -854,12 +854,12 @@ extern "C" __global__ void reduce_rest(const float *pr, float *grest, int H, int
 #endif
 extern "C" __global__ void __launch_bounds__(256) backward_head_w1(const float *hin, const uint8_t *hin8, const float *hs, float *ph,
                                                                     const uint32_t *bidx, const uint32_t *bcnt, int H,
-                                                                    int buckets, int chunks, int hd) {
+                                                                    int buckets, int chunks, int hd, int hch) {
     int cc = blockIdx.x * blockDim.x + threadIdx.x;
     int b = blockIdx.y % buckets, chunk = blockIdx.y / buckets;
     int nin = head_in(H, hd);
     int bi = b * chunks + chunk;
-    const uint32_t *js = bidx + (size_t)bi * CH;
+    const uint32_t *js = bidx + (size_t)bi * hch;
     int nj = bcnt[bi];
     // The list's dz1 rows and sample indices staged WS at a time (a
     // smaller shared footprint, more blocks per SM; same sums in order).
@@ -907,10 +907,10 @@ extern "C" __global__ void __launch_bounds__(256) backward_head_w1(const float *
 // per-bucket sample list as backward_head_w1.
 #define HST 32
 extern "C" __global__ void backward_head_small(const float *gout, const float *hs, float *ph, const uint32_t *bidx,
-                                                const uint32_t *bcnt, int H, int buckets, int chunks, int hd) {
+                                                const uint32_t *bcnt, int H, int buckets, int chunks, int hd, int hch) {
     int b = blockIdx.x, chunk = blockIdx.y, t = threadIdx.x;
     int bi = b * chunks + chunk;
-    const uint32_t *js = bidx + (size_t)bi * CH;
+    const uint32_t *js = bidx + (size_t)bi * hch;
     int nj = bcnt[bi];
     // The list's hs rows and gout staged HST samples at a time (each thread
     // still sums its parameter's terms in list order).

@@ -236,7 +236,7 @@ struct Slot {
 }
 
 impl Slot {
-    fn new(b: usize, max_items: usize, max_ranges: usize, kb: usize, buckets: usize, rows: usize) -> Self {
+    fn new(b: usize, max_items: usize, max_ranges: usize, kb: usize, buckets: usize, rows: usize, hch: usize) -> Self {
         let chunks = b.div_ceil(CH);
         let (mut done, mut copied) = (std::ptr::null_mut(), std::ptr::null_mut());
         // CU_EVENT_DISABLE_TIMING (2): cheaper events.
@@ -250,7 +250,7 @@ impl Slot {
             hilo: HBuf::new(kb + 1),
             hrs: HBuf::new(max_ranges + 1),
             hrb: HBuf::new(max_ranges),
-            hbidx: HBuf::new(buckets * chunks * CH),
+            hbidx: HBuf::new(buckets * b.div_ceil(hch) * hch),
             hbcnt: HBuf::new(buckets * chunks),
             hhord: HBuf::new(b),
             hgrp: HBuf::new(b / HG + buckets + 1),
@@ -264,7 +264,7 @@ impl Slot {
             ilo: DBuf::new(kb + 1),
             rs: DBuf::new(max_ranges + 1),
             rb: DBuf::new(max_ranges),
-            bidx: DBuf::new(buckets * chunks * CH),
+            bidx: DBuf::new(buckets * b.div_ceil(hch) * hch),
             bcnt: DBuf::new(buckets * chunks),
             hord: DBuf::new(b),
             grp: DBuf::new(b / HG + buckets + 1),
@@ -409,6 +409,10 @@ struct GpuTrainer {
     /// Pairwise heads with H % 512 == 0: head_forward_g (groups of HG
     /// samples of one output bucket); `NNUE_CUDA_NO_HG=1` keeps head_forward.
     grouped: bool,
+    /// Samples per head-gradient chunk: NNUE_CUDA_HEAD_CH (a multiple of
+    /// CH; default CH). Larger = fewer W1 partials to write and sum, but a
+    /// different fp32 summation order (not byte-identical to the default).
+    hch: usize,
     /// Grouped heads: head_forward_g in run mode (a block per output bucket
     /// and chunk, which also sums the output-weight gradient terms);
     /// `NNUE_CUDA_NO_HR=1` keeps groups of HG across chunks.
@@ -509,6 +513,11 @@ impl GpuTrainer {
         let prest_stride = sh.buckets * 2 * h + 2 * h + sh.buckets;
         let nf = INPUTS * h;
         let grouped = sh.hd >= 2 && h % 512 == 0 && std::env::var_os("NNUE_CUDA_NO_HG").is_none();
+        let hch = std::env::var("NNUE_CUDA_HEAD_CH").ok().and_then(|v| v.parse().ok()).unwrap_or(CH);
+        assert!(hch >= CH && hch % CH == 0, "NNUE_CUDA_HEAD_CH must be a multiple of {CH}");
+        if hch != CH && sh.hd > 0 {
+            eprintln!("nnue-trainer-cuda: head gradient chunks of {hch} samples (NNUE_CUDA_HEAD_CH; not byte-identical to {CH})");
+        }
         let lazy = cfg.wd_active && std::env::var_os("NNUE_CUDA_NO_LAZY").is_none();
         let (mut stream, mut copy) = (std::ptr::null_mut(), std::ptr::null_mut());
         // CU_STREAM_NON_BLOCKING (1): no implicit sync with the null stream.
@@ -552,11 +561,12 @@ impl GpuTrainer {
             hin: DBuf::new(if sh.hd > 0 && !grouped { b * sh.head_in() } else { 0 }),
             hin8: DBuf::new(if grouped { b * sh.head_in() } else { 0 }),
             grouped,
+            hch,
             runs: grouped && b < 1 << 16 && std::env::var_os("NNUE_CUDA_NO_HR").is_none(),
             qw: DBuf::new(if sh.hd >= 2 { 2 * sh.buckets * H1 * sh.head_in() } else { 0 }),
             wf: DBuf::new(if sh.hd == 1 { 2 * sh.buckets * H1 * sh.head_in() } else { 0 }),
             phead: DBuf::new(if sh.hd > 0 { chunks * sh.buckets * sh.head_len() } else { 0 }),
-            slots: [Slot::new(b, max_items, max_ranges, sh.kb, sh.buckets, rows), Slot::new(b, max_items, max_ranges, sh.kb, sh.buckets, rows)],
+            slots: [Slot::new(b, max_items, max_ranges, sh.kb, sh.buckets, rows, hch), Slot::new(b, max_items, max_ranges, sh.kb, sh.buckets, rows, hch)],
             csr: DBuf::new(max_ranges * CSRW),
             slot: 0,
             pending: None,
@@ -698,12 +708,14 @@ impl Backend for GpuTrainer {
         }
         let hs = &sl.hs.slice()[..n];
         let chunks = n.div_ceil(CH);
+        // Head gradient chunks (NNUE_CUDA_HEAD_CH samples).
+        let (hch, hchunks) = (self.hch, n.div_ceil(self.hch));
         if sh.hd > 0 {
             let (bidx_h, bcnt_h) = (sl.hbidx.slice(), sl.hbcnt.slice());
-            bcnt_h[..sh.buckets * chunks].fill(0);
+            bcnt_h[..sh.buckets * hchunks].fill(0);
             for (j, s) in hs.iter().enumerate() {
-                let bi = s.bucket as usize * chunks + j / CH;
-                let at = bi * CH + bcnt_h[bi] as usize;
+                let bi = s.bucket as usize * hchunks + j / hch;
+                let at = bi * hch + bcnt_h[bi] as usize;
                 bidx_h[at] = j as u32;
                 bcnt_h[bi] += 1;
             }
@@ -843,8 +855,8 @@ impl Backend for GpuTrainer {
         sl.rs.up_async(&sl.hrs, nr + 1, cs);
         sl.rb.up_async(&sl.hrb, nr, cs);
         if sh.hd > 0 {
-            sl.bidx.up_async(&sl.hbidx, sh.buckets * chunks * CH, cs);
-            sl.bcnt.up_async(&sl.hbcnt, sh.buckets * chunks, cs);
+            sl.bidx.up_async(&sl.hbidx, sh.buckets * hchunks * hch, cs);
+            sl.bcnt.up_async(&sl.hbcnt, sh.buckets * hchunks, cs);
         }
         if grouped {
             sl.hord.up_async(&sl.hhord, n, cs);
@@ -956,14 +968,14 @@ impl Backend for GpuTrainer {
         if sh.hd > 0 {
             // Head gradients: W1 per (lane, bucket, chunk), the small layers
             // per (bucket, chunk), then summed in chunk order into gr.
-            let (bu, ch) = (sh.buckets as u32, chunks as u32);
-            launch(k.backward_head_w1, (sh.head_in().div_ceil(256) as u32, ch * bu), 256, s2, &[P(self.hin.ptr), P(if grouped { self.hin8.ptr } else { 0 }), P(self.hsc.ptr), P(self.phead.ptr), P(sl.bidx.ptr), P(sl.bcnt.ptr), I(hi), I(bi), I(ch as i32), I(hd)]);
+            let (bu, ch) = (sh.buckets as u32, hchunks as u32);
+            launch(k.backward_head_w1, (sh.head_in().div_ceil(256) as u32, ch * bu), 256, s2, &[P(self.hin.ptr), P(if grouped { self.hin8.ptr } else { 0 }), P(self.hsc.ptr), P(self.phead.ptr), P(sl.bidx.ptr), P(sl.bcnt.ptr), I(hi), I(bi), I(ch as i32), I(hd), I(hch as i32)]);
             mark(8);
             let small = sh.head_len() - H1 * sh.head_in();
-            launch(k.backward_head_small, (bu, ch), (small.div_ceil(32) * 32).min(1024) as u32, s2, &[P(self.gout.ptr), P(self.hsc.ptr), P(self.phead.ptr), P(sl.bidx.ptr), P(sl.bcnt.ptr), I(hi), I(bi), I(ch as i32), I(hd)]);
+            launch(k.backward_head_small, (bu, ch), (small.div_ceil(32) * 32).min(1024) as u32, s2, &[P(self.gout.ptr), P(self.hsc.ptr), P(self.phead.ptr), P(sl.bidx.ptr), P(sl.bcnt.ptr), I(hi), I(bi), I(ch as i32), I(hd), I(hch as i32)]);
             mark(9);
             let nh = sh.buckets * sh.head_len();
-            launch(k.reduce_head, (nh.div_ceil(256) as u32, 1), 256, s2, &[P(self.phead.ptr), P(self.gr.ptr), I(hi), I(bi), I(chunks as i32), I(hd)]);
+            launch(k.reduce_head, (nh.div_ceil(256) as u32, 1), 256, s2, &[P(self.phead.ptr), P(self.gr.ptr), I(hi), I(bi), I(hchunks as i32), I(hd)]);
         }
         if sh.hd == 0 {
             mark(8);
