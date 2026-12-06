@@ -38,6 +38,8 @@ results, strength chart) is on the dashboard, **https://rustfish-dash.dev.duk.im
 **SE measurement armed (laptop, `$CLAUDE_JOB_DIR/tmp/segrid/run.sh`):** after the laptop recipe games and the NMP test end: SeTtDepthSlack 2/4, SeVerifyDepthOffset 0/2, SeMultiCutBlend16 8/16, SeNegativeExtension 0/2, each vs main at 50k nodes, 1200 games (~4.5 h). Picks our own values for provenance item 3d (default kept if nothing beats it; then it is measured, not inherited).
 **Rename to Rustduck:** not started; needs a quiet window (no live CI run, no pending branches) and a careful split between product names (crate, binary, UCI, README, CI artifact names) and machine paths (`~/rustfish-data`, desktop `~/dev/rustfish`), which stay. Own session, after spsa1-long.
 
+**Overnight 6-7 Dec (armed ~15:30, all chained):** GPU: recipe screen -> gen 16 (~17:30-05:00) -> **recipe round 2 `block5`** (tmux `block5`, trainer `nnue-trainer-cuda-r2opts` = main + trainer-recipe-opts: arms W2/W4 wdl-skip, LS/LR lambda ramps to 0.2 / 0.8, final stage from block1/Am1 vs A, games on the desktop CPU). Desktop CPU: recipe games -> **SPSA stage 4** (tmux `spsa4`, 10 LMR/pruning params at **200k nodes** from main values, 5 shards x 2, stops 05:00) -> gen 16 + block5 games. Laptop: recipe games R1/R3/R5 -> SE measurement (`segrid`, ~4.5 h). **NMP DepthDiv 6 vs 4 stopped at +0.4 +/- 12.3 (900 g, LLR -1.17): no big win, closed.** CI: spsa1-long LTC -> se-own-values speedup -> tt-own-constants nonreg; then search-agent candidates if any.
+
 **Resources now** (update with every change; idle > 15 min needs a reason, `docs/standing-rules.md` Prioritisation):
 
 | Resource | Now | ETA | Next (chained) |
