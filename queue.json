@@ -1,10 +1,5 @@
 {
-  "pending": [
-    {
-      "branch": "search-depth-histprune",
-      "mode": "stcm"
-    }
-  ],
+  "pending": [],
   "current": null,
   "check_base": "169dcea743a01921d4792e76464759006fd85e8c",
   "merges_since_check": 3,
