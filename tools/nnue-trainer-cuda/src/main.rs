@@ -352,6 +352,8 @@ const CH: usize = 256;
 struct Kernels {
     forward: Handle,
     forward_half: Handle,
+    forward2: Handle,
+    forward2_half: Handle,
     to_half: Handle,
     quant_w1: Handle,
     head_forward: Handle,
@@ -491,6 +493,8 @@ impl GpuTrainer {
         let k = Kernels {
             forward: get("forward"),
             forward_half: get("forward_half"),
+            forward2: get("forward2"),
+            forward2_half: get("forward2_half"),
             to_half: get("to_half"),
             quant_w1: get("quant_w1"),
             head_forward: get("head_forward"),
@@ -894,7 +898,16 @@ impl Backend for GpuTrainer {
         let nrest = sh.len() - sh.ft_b();
         use Arg::*;
         let k = &self.k;
-        let (fwd, wt) = if self.half { (k.forward_half, self.wth.ptr) } else { (k.forward, self.wt.ptr) };
+        // forward2 (both sides per thread, H/4-thread blocks) unless NNUE_CUDA_NO_F2.
+        // Needs whole warps per side (H/4 a multiple of 32) for forward's sums.
+        let f2 = (h / 4) % 32 == 0 && std::env::var_os("NNUE_CUDA_NO_F2").is_none();
+        let (fwd, wt) = match (self.half, f2) {
+            (true, true) => (k.forward2_half, self.wth.ptr),
+            (true, false) => (k.forward_half, self.wth.ptr),
+            (false, true) => (k.forward2, self.wt.ptr),
+            (false, false) => (k.forward, self.wt.ptr),
+        };
+        let fthreads = if f2 { h / 4 } else { h / 2 };
         if let Some(p) = self.prof.as_mut() {
             p.host_ms += t_host.elapsed().as_secs_f64() * 1e3;
         }
@@ -913,7 +926,7 @@ impl Backend for GpuTrainer {
         mark(1);
         // Grouped pairwise head: forward also writes the head input bytes.
         let fh8 = if grouped { self.hin8.ptr } else { 0 };
-        launch(fwd, (n as u32, 1), (h / 2) as u32, st, &[P(sl.ss.ptr), P(sl.order.ptr), P(wt), P(self.pr.ptr), P(self.acc.ptr), P(self.gout.ptr), P(sl.loss.ptr), I(hi), I(bi), I(hd), P(self.dacc.ptr), P(fh8)]);
+        launch(fwd, (n as u32, 1), fthreads as u32, st, &[P(sl.ss.ptr), P(sl.order.ptr), P(wt), P(self.pr.ptr), P(self.acc.ptr), P(self.gout.ptr), P(sl.loss.ptr), I(hi), I(bi), I(hd), P(self.dacc.ptr), P(fh8)]);
         mark(2);
         if grouped {
             // Head forward + backward + dacc, a block per group of HG samples

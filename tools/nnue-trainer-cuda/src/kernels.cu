@@ -184,6 +184,122 @@ extern "C" __global__ void forward_half(const GSample *ss, const uint32_t *order
     forward_impl(ss, order, wt, rest, acc, gout, loss, H, buckets, hd, dacc, hin8);
 }
 
+// forward2 (NNUE_CUDA_NO_F2 unset): the same with H/4 threads per block,
+// thread t owning columns 4t .. 4t + 3 of both sides (so H 1536 runs 384-
+// thread blocks, 5 per SM, instead of 768-thread blocks, 2 per SM). Every
+// value and sum is forward's: each side's rows are added in feature order,
+// and the output sum reduces each side's lane partials over the same
+// 32-lane groups (warp w of side s is forward's warp s * H/128 + w), then
+// over forward's warps in order.
+template <typename W>
+__device__ __forceinline__ void forward2_impl(const GSample *ss, const uint32_t *order, const W *wt, const float *rest,
+                                              float *acc, float *gout, float *loss, int H, int buckets, int hd,
+                                              float *dacc, uint8_t *hin8) {
+    int sample = order[blockIdx.x];
+    const GSample &s = ss[sample];
+    int q = H / 4, t = threadIdx.x, c = t * 4;
+    const float *ftb = rest, *ow = rest + H, *ob = rest + H + buckets * 2 * H;
+    __shared__ uint32_t fs[32];
+    __shared__ int ns;
+    if (t < 32) fs[t] = ((const uint32_t *)s.f)[t];
+    if (t == 0) ns = s.n;
+    __syncthreads();
+    const uint16_t *f0 = (const uint16_t *)fs, *f1 = f0 + 32;
+    int n = ns;
+    float4 a = *(const float4 *)(ftb + c), b = a;
+    int i = 0;
+    for (; i + 2 <= n; i += 2) {
+        float4 w0 = row4(wt, (size_t)f0[i] * H + c);
+        float4 v0 = row4(wt, (size_t)f1[i] * H + c);
+        float4 w1 = row4(wt, (size_t)f0[i + 1] * H + c);
+        float4 v1 = row4(wt, (size_t)f1[i + 1] * H + c);
+        a.x += w0.x; a.y += w0.y; a.z += w0.z; a.w += w0.w;
+        b.x += v0.x; b.y += v0.y; b.z += v0.z; b.w += v0.w;
+        a.x += w1.x; a.y += w1.y; a.z += w1.z; a.w += w1.w;
+        b.x += v1.x; b.y += v1.y; b.z += v1.z; b.w += v1.w;
+    }
+    if (i < n) {
+        float4 w0 = row4(wt, (size_t)f0[i] * H + c);
+        float4 v0 = row4(wt, (size_t)f1[i] * H + c);
+        a.x += w0.x; a.y += w0.y; a.z += w0.z; a.w += w0.w;
+        b.x += v0.x; b.y += v0.y; b.z += v0.z; b.w += v0.w;
+    }
+    float *as = acc + (size_t)sample * 2 * H;
+    *(float4 *)(as + c) = a;
+    *(float4 *)(as + H + c) = b;
+    if (hin8) {
+        __shared__ float4 ex[2][512];
+        ex[0][t] = a;
+        ex[1][t] = b;
+        __syncthreads();
+        int half = H / 2;
+        if (c < half) {
+            float4 p = ex[0][t + q / 2], r = ex[1][t + q / 2];
+            *(uchar4 *)(hin8 + (size_t)sample * H + c) = make_uchar4(
+                (uint8_t)pw_n(a.x, p.x), (uint8_t)pw_n(a.y, p.y), (uint8_t)pw_n(a.z, p.z), (uint8_t)pw_n(a.w, p.w));
+            *(uchar4 *)(hin8 + (size_t)sample * H + half + c) = make_uchar4(
+                (uint8_t)pw_n(b.x, r.x), (uint8_t)pw_n(b.y, r.y), (uint8_t)pw_n(b.z, r.z), (uint8_t)pw_n(b.w, r.w));
+        }
+    }
+    const float *w = ow + s.bucket * 2 * H + c;
+    float wv[2][4] = {{w[0], w[1], w[2], w[3]}, {w[H], w[H + 1], w[H + 2], w[H + 3]}};
+    float4 ab[2] = {a, b};
+    __shared__ float red[64], gsh;
+#pragma unroll
+    for (int sd = 0; sd < 2; sd++) {
+        float4 v = ab[sd];
+        float x0 = fminf(fmaxf(v.x, 0.f), 1.f), x1 = fminf(fmaxf(v.y, 0.f), 1.f), x2 = fminf(fmaxf(v.z, 0.f), 1.f),
+              x3 = fminf(fmaxf(v.w, 0.f), 1.f);
+        float part = x0 * x0 * wv[sd][0] + x1 * x1 * wv[sd][1] + x2 * x2 * wv[sd][2] + x3 * x3 * wv[sd][3];
+        for (int o = 16; o; o >>= 1) part += __shfl_down_sync(0xffffffff, part, o);
+        if ((t & 31) == 0) red[sd * (q >> 5) + (t >> 5)] = part;
+    }
+    __syncthreads();
+    if (t == 0) {
+        float sum = 0;
+        for (int i = 0; i < 2 * (q >> 5); i++) sum += red[i];
+        if (hd) {
+            gout[sample] = sum;
+            return;
+        }
+        float out = ob[s.bucket] + sum;
+        float pred = 1.0f / (1.0f + expf(-out));
+        float err = pred - s.target;
+        float g = 2.0f * err * pred * (1.0f - pred);
+        gout[sample] = g;
+        loss[sample] = err * err;
+        gsh = g;
+    }
+    if (hd) return;
+    __syncthreads();
+    float g = gsh;
+#pragma unroll
+    for (int sd = 0; sd < 2; sd++) {
+        float4 v = ab[sd];
+        float xs[4] = {v.x, v.y, v.z, v.w}, d[4];
+#pragma unroll
+        for (int u = 0; u < 4; u++) {
+            float x = xs[u], cl = fminf(fmaxf(x, 0.f), 1.f);
+            float gw = __fmul_rn(g, wv[sd][u]);
+            d[u] = (x > 0.f && x < 1.f) ? __fmul_rn(cl, __fmaf_rn(g, wv[sd][u], gw)) : 0.0f;
+        }
+        *(float4 *)(dacc + ((size_t)sample * 2 + sd) * H + c) = make_float4(d[0], d[1], d[2], d[3]);
+    }
+}
+
+extern "C" __global__ void __launch_bounds__(512) forward2(const GSample *ss, const uint32_t *order, const float *wt,
+                                                           const float *rest, float *acc, float *gout, float *loss,
+                                                           int H, int buckets, int hd, float *dacc, uint8_t *hin8) {
+    forward2_impl(ss, order, wt, rest, acc, gout, loss, H, buckets, hd, dacc, hin8);
+}
+
+extern "C" __global__ void __launch_bounds__(512) forward2_half(const GSample *ss, const uint32_t *order,
+                                                                const __half *wt, const float *rest, float *acc,
+                                                                float *gout, float *loss, int H, int buckets, int hd,
+                                                                float *dacc, uint8_t *hin8) {
+    forward2_impl(ss, order, wt, rest, acc, gout, loss, H, buckets, hd, dacc, hin8);
+}
+
 // ---------------------------------------------------------------- head forward (--head)
 
 // After `forward` (accumulators in acc, the linear output's sum in gout):
