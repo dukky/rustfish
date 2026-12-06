@@ -9,17 +9,7 @@
       "mode": "stcm"
     }
   ],
-  "current": {
-    "branch": "tt-own-constants",
-    "mode": "nonreg",
-    "front": true,
-    "test_id": "q-tt-own-constants-1206-1730",
-    "sha": "4ec313eacf85ec1c5ee57f9d2af2bc3f81234a25",
-    "base_sha": "581bb4fec92feaf231f295fa4fe95499df9610ca",
-    "started": "2026-12-06T17:30:38Z",
-    "bench": 220175,
-    "evalhash": "248c85c4a1cc6558"
-  },
+  "current": null,
   "check_base": "169dcea743a01921d4792e76464759006fd85e8c",
   "merges_since_check": 3,
   "merges_since_ladder": 3,
