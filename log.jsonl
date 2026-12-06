@@ -813,3 +813,4 @@
 {"branch": "search-depth-caplmr", "logged_at": "2026-12-06T19:38:09Z", "mode": "stcm", "outcome": "needs-human", "reason": "rebase conflict"}
 {"branch": "search-depth-histprune", "logged_at": "2026-12-06T19:38:11Z", "mode": "stcm", "outcome": "needs-human", "reason": "rebase conflict"}
 {"base_sha": "f3844951deea6129846b1ee8accbcd519497e74d", "branch": "search-depth-histprune", "logged_at": "2026-12-06T19:45:06Z", "mode": "stcm", "outcome": "dispatched", "priority": {"considered": 2, "gain": 5.0, "gain_source": "base-rate", "p_accept": 0.25, "rule": "score", "runner_hours": 18.0, "samples": 0, "score": 0.0694}, "sha": "ab480a14a5bd36d8bb4bb5b89b293308b56a194b", "test_id": "q-search-depth-histprune-1206-1945"}
+{"branch": "tt-comment-provenance", "logged_at": "2026-12-06T19:47:23Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "2a17e0106e0a0fa6d2e06ccb230acf4968dbbf50"}
