@@ -4,10 +4,6 @@
       "branch": "tt-own-constants",
       "mode": "nonreg",
       "front": true
-    },
-    {
-      "branch": "fix-qsearch-tt-draw-floor",
-      "mode": "speedup"
     }
   ],
   "current": {
