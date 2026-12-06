@@ -289,6 +289,30 @@ exact) is another 0.2 ms/batch but changes the head gradient's summation
 order. Per-change numbers and the approaches that lost (kept as reverted
 commits): the branch's commit messages.
 
+## H 1536 speed (branch `trainer-speed-3`, 6 Dec 2026)
+
+H 1536 kb16m `--factorise --half --head pairwise` (H1 32), batch 16384,
+idle 1080 Ti at 150 W, 300 batches, 3 interleaved rounds, wall ms/batch:
+13.42 / 13.50 / 13.53 (main) -> 12.65 / 12.71 / 12.75 (-5.8%); H 1024
+final stage 8.75 / 8.76 -> 8.61 / 8.61 (-1.6%). Byte-identical: nets,
+epoch nets, checkpoints and loss lines equal to main's (H 1536 `--half`
+2 epochs and f32, H 1024 `--init` `--half` 2 epochs and f32, one
+stream).
+
+- `head_forward_g` stores W2 once (in the padded copy): 34.9 -> 30.8 KB
+  of shared memory per block, so 3 blocks per SM fit at H 1536 (2
+  before). head_forward 3.46 -> 2.81 ms.
+- `forward2`: H/4-thread blocks, each thread both sides
+  (`NNUE_CUDA_NO_F2=1` for the old kernel). forward 3.24 -> 3.03 ms.
+
+Profile after (H 1536, one stream, ms/batch): forward 3.03,
+head_forward 2.81, backward_ft 3.23, adam_ft 1.61, backward_rest 0.59,
+head_w1 0.59, reduce_head 0.34, rest < 0.15 each. Lost (exact, slower;
+reverted commits on the branch): word-aligned incidence lists in
+backward_ft, count-balanced feature->warp order in backward_ft, column
+slices in forward (L2 reuse), 2-column / split-sample dacc passes in
+head_forward_g.
+
 ## Plain-path speed (branch `perf-cuda-plain`)
 
 Profile, H 1024 kb8m `--factorise --half`, idle 1080 Ti at 125 W (ms/batch
