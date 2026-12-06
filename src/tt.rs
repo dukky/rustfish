@@ -544,14 +544,15 @@ mod tests {
         let m = Some(mv(12, 28, None, false, false));
         tt.store(key, 5, 40, None, Bound::Lower, m);
         // A deeper (next-iteration) result for the same position must win.
-        tt.store(key, 6, -20, None, Bound::Upper, None);
+        tt.store(key, 12, -20, None, Bound::Upper, None);
         let e = tt.probe(key).unwrap();
-        assert_eq!(e.depth, 6);
+        assert_eq!(e.depth, 12);
         assert_eq!(e.score, -20);
         assert!(e.best == m, "old move kept when new store has none");
-        // A much shallower non-exact store from the same search is ignored.
+        // A much shallower non-exact store from the same search is ignored
+        // (more than `tt_same_key_margin` plies shallower).
         tt.store(key, 1, 999, None, Bound::Lower, None);
-        assert_eq!(tt.probe(key).unwrap().depth, 6);
+        assert_eq!(tt.probe(key).unwrap().depth, 12);
     }
 
     #[test]
@@ -572,9 +573,11 @@ mod tests {
         for k in &keys[1..] {
             assert!(tt.probe(*k).is_some());
         }
-        // After new searches, an old deep entry loses to a fresh shallow one.
-        tt.new_search();
-        tt.new_search();
+        // After enough new searches (each costs `tt_age_weight` plies of
+        // value), an old deep entry loses to a fresh shallow one.
+        for _ in 0..4 {
+            tt.new_search();
+        }
         tt.store(keys[0], 1, 0, None, Bound::Exact, None); // evicts keys[4]
         let sixth = 7 + 6 * buckets;
         tt.store(sixth, 1, 0, None, Bound::Exact, None);
