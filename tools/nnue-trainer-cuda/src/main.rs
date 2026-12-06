@@ -862,7 +862,9 @@ impl Backend for GpuTrainer {
             launch(k.quant_w1, (nq.div_ceil(256) as u32, 1), 256, st, &[P(self.pr.ptr), P(self.qw.ptr), P(self.wf.ptr), I(hi), I(bi), I(hd)]);
         }
         mark(1);
-        launch(fwd, (n as u32, 1), (h / 2) as u32, st, &[P(sl.ss.ptr), P(sl.order.ptr), P(wt), P(self.pr.ptr), P(self.acc.ptr), P(self.gout.ptr), P(sl.loss.ptr), I(hi), I(bi), I(hd), P(self.dacc.ptr)]);
+        // Grouped pairwise head: forward also writes the head input bytes.
+        let fh8 = if grouped { self.hin8.ptr } else { 0 };
+        launch(fwd, (n as u32, 1), (h / 2) as u32, st, &[P(sl.ss.ptr), P(sl.order.ptr), P(wt), P(self.pr.ptr), P(self.acc.ptr), P(self.gout.ptr), P(sl.loss.ptr), I(hi), I(bi), I(hd), P(self.dacc.ptr), P(fh8)]);
         mark(2);
         if grouped {
             // Head forward + backward + dacc, a block per group of HG samples

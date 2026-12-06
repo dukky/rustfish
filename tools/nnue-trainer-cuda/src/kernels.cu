@@ -81,7 +81,7 @@ __device__ __forceinline__ float4 row4(const __half *wt, size_t at) {
 template <typename W>
 __device__ __forceinline__ void forward_impl(const GSample *ss, const uint32_t *order, const W *wt, const float *rest,
                                              float *acc, float *gout, float *loss, int H, int buckets, int hd,
-                                             float *dacc) {
+                                             float *dacc, uint8_t *hin8) {
     int sample = order[blockIdx.x];
     const GSample &s = ss[sample];
     int q = H / 4, t = threadIdx.x, side = t / q, c = (t % q) * 4;
@@ -113,6 +113,22 @@ __device__ __forceinline__ void forward_impl(const GSample *ss, const uint32_t *
         a.x += w.x; a.y += w.y; a.z += w.z; a.w += w.w;
     }
     *(float4 *)(acc + ((size_t)sample * 2 + side) * H + c) = a;
+    if (hin8) {
+        // Pairwise heads (head_forward_g): the head input bytes pw_n(a_i,
+        // a_{i + H/2}) per side, input l = side * H/2 + i, from the
+        // accumulators while they are in registers (head_forward_g used to
+        // re-read acc for them). Partner columns via shared memory.
+        __shared__ float4 ex[1024];
+        ex[t] = a;
+        __syncthreads();
+        int half = H / 2;
+        if (c < half) {
+            float4 p = ex[t + q / 2];
+            uchar4 o = make_uchar4((uint8_t)pw_n(a.x, p.x), (uint8_t)pw_n(a.y, p.y), (uint8_t)pw_n(a.z, p.z),
+                                   (uint8_t)pw_n(a.w, p.w));
+            *(uchar4 *)(hin8 + (size_t)sample * H + side * half + c) = o;
+        }
+    }
     const float *w = ow + s.bucket * 2 * H + side * H + c;
     float x0 = fminf(fmaxf(a.x, 0.f), 1.f), x1 = fminf(fmaxf(a.y, 0.f), 1.f), x2 = fminf(fmaxf(a.z, 0.f), 1.f),
           x3 = fminf(fmaxf(a.w, 0.f), 1.f);
@@ -156,14 +172,16 @@ __device__ __forceinline__ void forward_impl(const GSample *ss, const uint32_t *
 }
 
 extern "C" __global__ void forward(const GSample *ss, const uint32_t *order, const float *wt, const float *rest,
-                                   float *acc, float *gout, float *loss, int H, int buckets, int hd, float *dacc) {
-    forward_impl(ss, order, wt, rest, acc, gout, loss, H, buckets, hd, dacc);
+                                   float *acc, float *gout, float *loss, int H, int buckets, int hd, float *dacc,
+                                   uint8_t *hin8) {
+    forward_impl(ss, order, wt, rest, acc, gout, loss, H, buckets, hd, dacc, hin8);
 }
 
 // `--half`: the same with the fp16 copy of the merged FT rows.
 extern "C" __global__ void forward_half(const GSample *ss, const uint32_t *order, const __half *wt, const float *rest,
-                                        float *acc, float *gout, float *loss, int H, int buckets, int hd, float *dacc) {
-    forward_impl(ss, order, wt, rest, acc, gout, loss, H, buckets, hd, dacc);
+                                        float *acc, float *gout, float *loss, int H, int buckets, int hd, float *dacc,
+                                   uint8_t *hin8) {
+    forward_impl(ss, order, wt, rest, acc, gout, loss, H, buckets, hd, dacc, hin8);
 }
 
 // ---------------------------------------------------------------- head forward (--head)
@@ -427,14 +445,17 @@ extern "C" __global__ void __launch_bounds__(HT, HGB) head_forward_g(const GSamp
         }
     }
     __syncthreads();
+    // The head inputs: forward wrote them as bytes (pw_n, an integer
+    // 0..127, so the float is the same as pw_n's).
     for (int s = 0; s < cnt; s++) {
-        const float *as = acc + (size_t)js[s] * 2 * H;
-        uint8_t *hrow = hin8 + (size_t)js[s] * nin;
-        for (int l = t; l < nin; l += HT) {
-            int sd = l >= half, i = l - sd * half;
-            float pn = pw_n(as[sd * H + i], as[sd * H + i + half]);
-            in_s[s * nin + l] = pn / PW_QX;
-            hrow[l] = (uint8_t)pn;
+        const uchar4 *hrow = (const uchar4 *)(hin8 + (size_t)js[s] * nin);
+        for (int l4 = t; l4 < nin / 4; l4 += HT) {
+            uchar4 v = hrow[l4];
+            float *o = in_s + s * nin + 4 * l4;
+            o[0] = (float)v.x / PW_QX;
+            o[1] = (float)v.y / PW_QX;
+            o[2] = (float)v.z / PW_QX;
+            o[3] = (float)v.w / PW_QX;
         }
     }
     __syncthreads();
