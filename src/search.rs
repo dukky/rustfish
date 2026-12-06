@@ -283,6 +283,10 @@ const ROOT_LMR_MIN_DEPTH: i32 = 5;
 const ROOT_LMR_MIN_INDEX: usize = 4;
 const ROOT_LMR_REDUCTION: i32 = 1;
 
+// History pruning of late quiets (see the move loop): depth limit and threshold per ply.
+const HIST_PRUNE_MAX_DEPTH: i32 = 4;
+const HIST_PRUNE_PER_DEPTH: i32 = 3000;
+
 pub(crate) fn build_lmr_table() -> [[i32; LMR_MAX_MOVES]; LMR_MAX_DEPTH] {
     let mut table = [[0i32; LMR_MAX_MOVES]; LMR_MAX_DEPTH];
     for d in 1..LMR_MAX_DEPTH {
@@ -2062,6 +2066,21 @@ fn negamax_body(
             if idx >= limit.max(1) {
                 continue;
             }
+        }
+
+        // History pruning: at shallow depth, skip a late quiet whose butterfly
+        // plus continuation history is strongly negative (it has failed low
+        // here, in this and similar positions, many times).
+        if quiet
+            && !prune_exempt
+            && !in_check
+            && beta - alpha <= 1
+            && depth <= HIST_PRUNE_MAX_DEPTH
+            && idx > 0
+            && best > -(MATE_SCORE - 1000)
+            && quiet_history + quiet_continuation < -HIST_PRUNE_PER_DEPTH * depth
+        {
+            continue;
         }
 
         // Per-move futility: a late quiet that cannot raise static eval to
