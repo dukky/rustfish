@@ -32,6 +32,13 @@ kept here: each machine has a gitignored `CLAUDE.local.md` for those.
   `nvidia-smi`, `df -h`): a machine above ~1.2x its cores, or a disk under
   20 GB free, is fixed or justified like idle time (6 Dec: the laptop ran three
   game jobs at 2.6x load, and an agent filled the desktop disk).
+- **Audit the pipeline, not just the jobs (weekly, and whenever a result
+  feels slow):** for each loop (search change -> merge, net idea -> trained
+  net, change -> measured strength) write down its latency and precision, the
+  floor statistics and hardware allow, and the biggest gap between them. The
+  queue, ladder and training recipe are inherited designs; the Elo-per-hour
+  rule applies to them too. (6 Dec: STC-merge + LTC-verify and paired delta
+  ladders were knowable weeks earlier and only came up when the owner asked.)
 - **Agent briefs carry resource caps:** threads per machine, a disk budget
   (and "delete your scratch outputs by exact name after each run"), and a
   token cap; agents check `df` and load before starting anything long.
