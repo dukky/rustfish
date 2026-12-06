@@ -819,6 +819,9 @@ function markdown(src) {
     if (!l.trim()) { i++; continue; }
     const para = [];
     while (i < lines.length && lines[i].trim() && !/^(#{1,4}\s|```|\s*\||\s*([-*+]|\d+[.)])\s+)/.test(lines[i])) para.push(lines[i++]);
+    // A line no branch consumed (e.g. a "|" row with no separator under it) is
+    // shown as text; without this the loop never advances and the page hangs.
+    if (!para.length) para.push(lines[i++]);
     out += `<p>${inline(para.join(" "))}</p>`;
   }
   return out;
