@@ -6,10 +6,6 @@
       "front": true
     },
     {
-      "branch": "fix-helper-aspiration-no-score",
-      "mode": "speedup"
-    },
-    {
       "branch": "fix-qsearch-tt-draw-floor",
       "mode": "speedup"
     }
@@ -109,7 +105,8 @@
     "e678f6b2252d7add5003a7987b13243734bd9da3",
     "06e53e5633c70ddd8d4587d0286216f2c7697e79",
     "fa17b5f5959f30e46f8cfbbb29330bacf6887771",
-    "d857cefec06a29242ff39ebcbc5f9adae2430434"
+    "d857cefec06a29242ff39ebcbc5f9adae2430434",
+    "bfbe9fdb7a8ed772220270a22f5f52154592fbac"
   ],
   "cancel_sweep": [
     {
