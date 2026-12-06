@@ -1,6 +1,11 @@
 {
   "pending": [
     {
+      "branch": "se-own-values",
+      "mode": "speedup",
+      "front": true
+    },
+    {
       "branch": "tt-own-constants",
       "mode": "nonreg",
       "front": true
