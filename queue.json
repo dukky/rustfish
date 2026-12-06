@@ -1,8 +1,8 @@
 {
   "pending": [
     {
-      "branch": "nnue-g15h1024kb16mh32pw-t80",
-      "mode": "net-gate",
+      "branch": "search-behind-partial-r",
+      "mode": "ltc",
       "front": true
     },
     {
@@ -15,14 +15,14 @@
     }
   ],
   "current": {
-    "branch": "search-behind-partial-r",
-    "mode": "ltc",
+    "branch": "nnue-g15h1024kb16mh32pw-t80",
+    "mode": "net-gate",
     "front": true,
-    "test_id": "q-search-behind-partial-r-1206-1002",
-    "sha": "a71d3d82150dc223dad1f2f5f5ee6ed04836c0bf",
+    "test_id": "q-nnue-g15h1024kb16mh32pw-t80-1206-1004",
+    "sha": "0a26c1fa60ab47d16ea6a46ec201adf7400a7c10",
     "base_sha": "0e2def59f9a4e00ae85ac5658599950333d77795",
-    "started": "2026-12-06T10:02:55Z",
-    "bench": 227937,
+    "started": "2026-12-06T10:04:56Z",
+    "bench": 220484,
     "evalhash": "248c85c4a1cc6558"
   },
   "check_base": "169dcea743a01921d4792e76464759006fd85e8c",
@@ -98,5 +98,11 @@
     "09023297cfb8d95d56e2a1a0600bd5c4410823c6",
     "0ebe2ecd81544066195931805f0dc60957b26491",
     "f44364694f7c465775dd4f065d7729c3daef0bfb"
+  ],
+  "cancel_sweep": [
+    {
+      "prefix": "SPRT q-search-behind-partial-r-1206-1002 ",
+      "until": "2026-12-06T22:04:13Z"
+    }
   ]
 }
