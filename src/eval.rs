@@ -1109,7 +1109,10 @@ pub(crate) const NNUE_EVAL_DIV: i32 = 2;
 
 pub(crate) fn evaluate(board: &Board) -> i32 {
     if let Some(st) = board.nnue.as_ref() {
-        let s = st.evaluate(board.side_to_move, board.bb.occ_all().count_ones()) / NNUE_EVAL_DIV;
+        // Divide by NNUE_EVAL_DIV, expressed in sixteenths so the scale can be screened
+        // (`NnueEvalDiv16`; 32 = 2, the default; truncation matches the plain division).
+        let s = st.evaluate(board.side_to_move, board.bb.occ_all().count_ones()) * 16
+            / crate::tunables::nnue_eval_div_16();
         return if board.side_to_move == Color::White { s } else { -s };
     }
     evaluate_impl(board, &mut NoTrace, None)
