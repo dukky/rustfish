@@ -1,7 +1,11 @@
 # nnue-trainer (v2)
 
 Std-only trainer for the `(768 -> H) x 2 -> B` SCReLU nets in `src/nnue.rs`
-(`B` = output buckets by piece count; the engine currently runs H = 256, B = 1).
+(`B` = output buckets by piece count). The engine's current shape (H, B,
+king layout, head widths) is set by the constants in `src/nnue.rs` and
+`src/nnue_head.rs` and recorded per net in `net/experiments.jsonl`;
+`scripts/head_check.py` checks a net against them. Nets for the current
+engine are trained with `--head pairwise --h1 32` and kb16m king buckets.
 See the module docs in `src/main.rs` for the maths and quantisation.
 
 ```bash

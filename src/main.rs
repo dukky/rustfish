@@ -1059,9 +1059,10 @@ struct EngineState {
     helpers: Vec<EngineState>,
 }
 
-/// Fourth net trained on 77M positions of net3 self-play (seed 5 at 8000
-/// nodes, 2 epochs) with `tools/nnue-trainer`; embedded so the engine is
-/// NNUE by default.
+/// The current net (`net/nnue.bin`), embedded so the engine is NNUE by
+/// default. Its shape, training data and recipe are recorded in
+/// `net/experiments.jsonl` (the row whose branch matches the last net merge);
+/// don't restate them here, they change with every generation.
 pub(crate) const EMBEDDED_NET: &[u8] = include_bytes!("../net/nnue.bin");
 
 impl EngineState {

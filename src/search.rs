@@ -8,6 +8,8 @@ use std::sync::Arc;
 const MAX_SEARCH_DEPTH: i32 = 64;
 // Sudden-death clocks are budgeted as if this many moves remain.
 const DEFAULT_MOVES_TO_GO: u64 = 20;
+/// Upper bound on a GUI-sent `movestogo` (repeating controls such as 40/15).
+const MAX_MOVES_TO_GO: u64 = 80;
 // The hard limit (checked mid-iteration) is this multiple of the soft target.
 const HARD_LIMIT_FACTOR: u64 = 3;
 // Soft-target scale in percent by how many iterations the best move has held.
@@ -1333,7 +1335,9 @@ fn root_node_index(mv: Move) -> usize {
 /// times that but never more than 4/5 of the usable clock.
 fn clock_limits(time_left: u64, inc: u64, movestogo: Option<u64>, overhead: u64) -> (u64, u64) {
     let usable = time_left.saturating_sub(overhead).max(1);
-    let mtg = movestogo.unwrap_or(DEFAULT_MOVES_TO_GO).clamp(1, DEFAULT_MOVES_TO_GO);
+    // A GUI-sent movestogo is used as given (capped so a silly value can't
+    // starve a move); only sudden death falls back to the default estimate.
+    let mtg = movestogo.map_or(DEFAULT_MOVES_TO_GO, |m| m.clamp(1, MAX_MOVES_TO_GO));
     let cap = if mtg == 1 { usable * 4 / 5 } else { usable / 2 };
     let soft = (usable / mtg + inc).min(cap).max(1);
     let hard = (soft * HARD_LIMIT_FACTOR).min(usable * 4 / 5).max(soft);
@@ -3154,6 +3158,26 @@ pub(crate) fn piece_value(kind: PieceType) -> i32 {
 mod tests {
     use super::*;
     use std::thread;
+
+    #[test]
+    fn clock_limits_honour_movestogo() {
+        // 40/15 at the start: a fortieth of the clock, not a twentieth.
+        let (soft, hard) = clock_limits(900_000, 0, Some(40), 10);
+        assert_eq!(soft, 899_990 / 40);
+        assert!(hard >= soft && hard <= 899_990 * 4 / 5);
+        // 40/2 near the end of a period: 3 moves left.
+        let (soft, _) = clock_limits(12_000, 0, Some(3), 10);
+        assert_eq!(soft, 11_990 / 3);
+        // Last move before the time control may use most of the clock.
+        let (soft, hard) = clock_limits(5_000, 0, Some(1), 10);
+        assert_eq!(hard, 4_990 * 4 / 5);
+        assert!(soft <= hard);
+        // A silly movestogo is capped.
+        assert_eq!(clock_limits(800_000, 0, Some(1000), 0).0, 800_000 / MAX_MOVES_TO_GO);
+        // Sudden death and increment: unchanged default estimate.
+        assert_eq!(clock_limits(60_000, 0, None, 10).0, 59_990 / DEFAULT_MOVES_TO_GO);
+        assert_eq!(clock_limits(60_000, 1_000, None, 10).0, 59_990 / DEFAULT_MOVES_TO_GO + 1_000);
+    }
 
     /// The board with only the given [colour][kind] bitboards kept.
     fn bb_subset(bb: &crate::bitboard::BoardBB, keep: impl Fn(usize, usize) -> bool) -> crate::bitboard::BoardBB {

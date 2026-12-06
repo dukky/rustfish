@@ -41,10 +41,11 @@ pub(crate) const SCALE: i32 = 400;
 /// Output buckets, selected by piece count: `(pieces - 2) * BUCKETS / 32`.
 pub(crate) const BUCKETS: usize = 8;
 /// Pairwise head (`src/nnue_head.rs`, docs/nnue-deeper-head.md): `true`
-/// expects nets from `nnue-trainer --head pairwise` (H pairwise products
-/// -> 16 -> 32 -> 1 per output bucket, added to the linear output; with
-/// `head::SKIP`, `--head pairwise-skip` nets without a linear output).
-/// Default off: format and eval as before.
+/// (the shipped setting) expects nets from `nnue-trainer --head pairwise`
+/// (H pairwise products -> H1 -> H2 -> 1 per output bucket, sizes in
+/// `nnue_head.rs`, added to the linear output; with `head::SKIP`,
+/// `--head pairwise-skip` nets without a linear output). `false` reads the
+/// older single-layer format.
 pub(crate) const HEAD: bool = true;
 
 #[path = "nnue_head.rs"]
