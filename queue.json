@@ -1,12 +1,16 @@
 {
-  "pending": [
-    {
-      "branch": "spsa-2b3-stack",
-      "mode": "ltc",
-      "passed_over": 1
-    }
-  ],
-  "current": null,
+  "pending": [],
+  "current": {
+    "branch": "spsa-2b3-stack",
+    "mode": "ltc",
+    "passed_over": 1,
+    "test_id": "q-spsa-2b3-stack-1206-0200",
+    "sha": "da5e0ae2ed5676d761e15f283c7c58997498b561",
+    "base_sha": "9f7d78e4a9962efd16549cb8e4dd8b8a4167083e",
+    "started": "2026-12-06T02:00:27Z",
+    "bench": 227937,
+    "evalhash": "248c85c4a1cc6558"
+  },
   "check_base": "169dcea743a01921d4792e76464759006fd85e8c",
   "merges_since_check": 1,
   "merges_since_ladder": 1,
