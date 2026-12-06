@@ -1,6 +1,8 @@
 mod bitboard;
 mod book;
 mod cycle;
+#[macro_use]
+mod diag;
 mod datagen;
 mod eval;
 mod evalcache;
@@ -1361,6 +1363,10 @@ fn uci_main() {
         }
         if cmd.starts_with("divide") {
             handle_divide(cmd, &mut board);
+            continue;
+        }
+        if cmd == "diag" {
+            diag::dump();
             continue;
         }
         if cmd.starts_with("selftest") {

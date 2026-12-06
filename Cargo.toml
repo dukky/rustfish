@@ -5,6 +5,8 @@ edition = "2021"
 license = "Apache-2.0"
 
 [features]
+# Search-tree counters by depth (src/diag.rs; UCI `diag`). Off in normal builds.
+diag = []
 # SPSA builds: search constants in src/tunables.rs become UCI spin options.
 tune = []
 
