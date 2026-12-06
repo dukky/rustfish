@@ -354,6 +354,8 @@ struct Kernels {
     forward_half: Handle,
     forward2: Handle,
     forward2_half: Handle,
+    forward_sl: Handle,
+    forward_sl_half: Handle,
     to_half: Handle,
     quant_w1: Handle,
     head_forward: Handle,
@@ -408,6 +410,10 @@ struct GpuTrainer {
     hin: DBuf<f32>,
     /// Pairwise heads (head_forward_g): the head inputs as bytes, pw_in * PW_QX.
     hin8: DBuf<u8>,
+    /// forward_sl's column slices (1 = forward / forward2) and its warp
+    /// partials of the linear output, [sample][H / 64].
+    fsl: usize,
+    wp: DBuf<f32>,
     /// Pairwise heads with H % 512 == 0: head_forward_g (groups of HG
     /// samples of one output bucket); `NNUE_CUDA_NO_HG=1` keeps head_forward.
     grouped: bool,
@@ -495,6 +501,8 @@ impl GpuTrainer {
             forward_half: get("forward_half"),
             forward2: get("forward2"),
             forward2_half: get("forward2_half"),
+            forward_sl: get("forward_sl"),
+            forward_sl_half: get("forward_sl_half"),
             to_half: get("to_half"),
             quant_w1: get("quant_w1"),
             head_forward: get("head_forward"),
@@ -517,6 +525,10 @@ impl GpuTrainer {
         let prest_stride = sh.buckets * 2 * h + 2 * h + sh.buckets;
         let nf = INPUTS * h;
         let grouped = sh.hd >= 2 && h % 512 == 0 && std::env::var_os("NNUE_CUDA_NO_HG").is_none();
+        // forward_sl slices (NNUE_CUDA_FS, default 2; 1 = off): grouped
+        // pairwise heads, each slice a multiple of 128 columns per half.
+        let fsl = std::env::var("NNUE_CUDA_FS").ok().and_then(|v| v.parse().ok()).unwrap_or(2usize);
+        let fsl = if grouped && fsl > 1 && (h / 2) % (128 * fsl) == 0 { fsl } else { 1 };
         let hch = std::env::var("NNUE_CUDA_HEAD_CH").ok().and_then(|v| v.parse().ok()).unwrap_or(CH);
         assert!(hch >= CH && hch % CH == 0, "NNUE_CUDA_HEAD_CH must be a multiple of {CH}");
         if hch != CH && sh.hd > 0 {
@@ -564,6 +576,8 @@ impl GpuTrainer {
             dacc: DBuf::new(b * 2 * h),
             hin: DBuf::new(if sh.hd > 0 && !grouped { b * sh.head_in() } else { 0 }),
             hin8: DBuf::new(if grouped { b * sh.head_in() } else { 0 }),
+            fsl,
+            wp: DBuf::new(if fsl > 1 { b * h / 64 } else { 0 }),
             grouped,
             hch,
             runs: grouped && b < 1 << 16 && std::env::var_os("NNUE_CUDA_NO_HR").is_none(),
@@ -926,7 +940,13 @@ impl Backend for GpuTrainer {
         mark(1);
         // Grouped pairwise head: forward also writes the head input bytes.
         let fh8 = if grouped { self.hin8.ptr } else { 0 };
-        launch(fwd, (n as u32, 1), fthreads as u32, st, &[P(sl.ss.ptr), P(sl.order.ptr), P(wt), P(self.pr.ptr), P(self.acc.ptr), P(self.gout.ptr), P(sl.loss.ptr), I(hi), I(bi), I(hd), P(self.dacc.ptr), P(fh8)]);
+        if self.fsl > 1 {
+            let fk = if self.half { k.forward_sl_half } else { k.forward_sl };
+            let s = self.fsl;
+            launch(fk, ((n * s) as u32, 1), (h / 4 / s) as u32, st, &[P(sl.ss.ptr), P(sl.order.ptr), P(wt), P(self.pr.ptr), P(self.acc.ptr), P(fh8), P(self.wp.ptr), I(hi), I(bi), I(s as i32)]);
+        } else {
+            launch(fwd, (n as u32, 1), fthreads as u32, st, &[P(sl.ss.ptr), P(sl.order.ptr), P(wt), P(self.pr.ptr), P(self.acc.ptr), P(self.gout.ptr), P(sl.loss.ptr), I(hi), I(bi), I(hd), P(self.dacc.ptr), P(fh8)]);
+        }
         mark(2);
         if grouped {
             // Head forward + backward + dacc, a block per group of HG samples
@@ -938,7 +958,7 @@ impl Backend for GpuTrainer {
                 HT,
                 shmem,
                 st,
-                &[P(sl.ss.ptr), P(self.acc.ptr), P(self.pr.ptr), P(self.qw.ptr), P(self.gout.ptr), P(sl.loss.ptr), P(self.hsc.ptr), P(self.hin8.ptr), P(self.dacc.ptr), I(hi), I(bi), I(hd), F(nnue_trainer::ft_l1()), P(sl.hord.ptr), P(sl.grp.ptr), P(if self.runs { self.prest.ptr } else { 0 }), I(chunks as i32)],
+                &[P(sl.ss.ptr), P(self.acc.ptr), P(self.pr.ptr), P(self.qw.ptr), P(self.gout.ptr), P(sl.loss.ptr), P(self.hsc.ptr), P(self.hin8.ptr), P(self.dacc.ptr), I(hi), I(bi), I(hd), F(nnue_trainer::ft_l1()), P(sl.hord.ptr), P(sl.grp.ptr), P(if self.runs { self.prest.ptr } else { 0 }), I(chunks as i32), P(if self.fsl > 1 { self.wp.ptr } else { 0 })],
             );
         } else if sh.hd > 0 {
             // Head forward + head backward + dacc, a block per sample; dynamic
