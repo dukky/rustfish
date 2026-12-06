@@ -71,6 +71,13 @@ separately and games decide.
 | `val-g10.bin` | 2026-11-18 | D2021 + D2022 tails (whole games) | 1d94b84 (rustfish, gen 9) | 1,000,000 | ece7b77d8bdf37e4 | gen-10 val (kept for cross-generation comparison); D2021/D2022 tails out of pool10 |
 | `val-g11.bin` | 2026-11-20 | D2027 + L1012 tails, 500k each (whole games) | f7d7a51 (TT fix) / 2d945ec (gen 10) | 1,000,000 | df6e70abea4d0fb5 | **current from gen 11**; D2027.train / L1012.train in pool11, tails held out |
 
+### Shape changes: judge at equal time (rule since 6 Dec 2026)
+Before spending GPU hours on a slower shape, estimate its time-equal value: the node-equal Elo
+(200k-node games) minus the speed cost, at roughly 60-70 Elo per doubling of speed at STC
+(13% slower = about -12). H1536 measured +32 at equal nodes and 0 at 10+0.1, mostly predictable
+this way. Train a slower shape fully only if the estimate is clearly positive, and accept it only
+on a real-clock result (net gate at STC/LTC), never on fixed-node games alone.
+
 ## Audit of the v1 chain (2026-11-06)
 
 What held up:
