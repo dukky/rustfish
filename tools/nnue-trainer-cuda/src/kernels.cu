@@ -731,8 +731,7 @@ extern "C" __global__ void __launch_bounds__(1024) backward_ft(const GSample *ss
                                                                const Item *items, const uint32_t *csr,
                                                                const float *acc, const float *gout,
                                                                const float *rest, float *part, int H,
-                                                               const float *hs, const float *dacc, int hd, int buckets,
-                                                               uint8_t *pres) {
+                                                               const float *hs, const float *dacc, int hd, int buckets) {
     __shared__ float sd[R][32];
     __shared__ uint32_t so[INPUTS];
     __shared__ uint32_t sl[LIST_WORDS];
@@ -743,10 +742,6 @@ extern "C" __global__ void __launch_bounds__(1024) backward_ft(const GSample *ss
     float g[FPW];
 #pragma unroll
     for (int i = 0; i < FPW; i++) g[i] = 0.0f;
-    // pres: which of the warp's features occur in the item; the others'
-    // partials (+0) are not written, and adam_ft skips them (adding +0 to
-    // its sum changes nothing).
-    uint32_t pm = 0;
     for (int r0 = it.start, rg = it.range; r0 < it.end; r0 += R, rg++) {
         int nr = min(R, it.end - r0);
         // Single-buffered (R = 256 fills the 48 KB): the previous range's
@@ -767,17 +762,12 @@ extern "C" __global__ void __launch_bounds__(1024) backward_ft(const GSample *ss
 #pragma unroll
         for (int i = 0; i < FPW; i++) {
             uint32_t oe = so[warp + 32 * i];
-            if ((oe >> 16) > (oe & 0xffff)) pm |= 1u << i;
             for (int k = oe & 0xffff, e = oe >> 16; k < e; k++) g[i] += sd[lb[k]][lane];
         }
     }
     float *out = part + (size_t)blockIdx.y * INPUTS * H;
 #pragma unroll
-    for (int i = 0; i < FPW; i++) {
-        bool on = (pm >> i) & 1;
-        if (!pres || on) out[(size_t)(warp + 32 * i) * H + col] = g[i];
-        if (pres && blockIdx.x == 0 && lane == 0) pres[(size_t)blockIdx.y * INPUTS + warp + 32 * i] = on;
-    }
+    for (int i = 0; i < FPW; i++) out[(size_t)(warp + 32 * i) * H + col] = g[i];
 }
 
 // ---------------------------------------------------------------- rest backward
@@ -1010,7 +1000,7 @@ __device__ __forceinline__ void adam_ft_impl(const AdamC &c, float *__restrict__
                                              float *__restrict__ vf, float *__restrict__ wt, __half *__restrict__ wth,
                                              const float *__restrict__ part, const int *__restrict__ ilo,
                                              const uint8_t *__restrict__ active, int H, int kb, int fac, size_t e,
-                                             float *gb, int lazy, const uint8_t *__restrict__ pres) {
+                                             float *gb, int lazy) {
     size_t nf = (size_t)INPUTS * H;
     int f = e / H;
     for (int b = 0; b < kb; b++) {
@@ -1018,8 +1008,7 @@ __device__ __forceinline__ void adam_ft_impl(const AdamC &c, float *__restrict__
         // Lazy: a row the batch did not touch has all-zero partials
         // (backward_ft writes +0), so its sum is +0 without reading them.
         if (!lazy || active[b * INPUTS + f])
-            for (int k = ilo[b]; k < ilo[b + 1]; k++)
-                if (!pres || pres[(size_t)k * INPUTS + f]) s += part[(size_t)k * nf + e];
+            for (int k = ilo[b]; k < ilo[b + 1]; k++) s += part[(size_t)k * nf + e];
         gb[b * GS] = s;
     }
     float fp = 0.0f;
@@ -1054,11 +1043,11 @@ __device__ __forceinline__ void adam_ft_impl(const AdamC &c, float *__restrict__
 
 extern "C" __global__ void adam_ft(AdamC c, float *pw, float *mw, float *vw, float *pf, float *mf, float *vf,
                                    float *wt, __half *wth, const float *part, const int *ilo,
-                                   const uint8_t *active, int H, int kb, int fac, int lazy, const uint8_t *pres) {
+                                   const uint8_t *active, int H, int kb, int fac, int lazy) {
     size_t e = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
     if (e >= (size_t)INPUTS * H) return;
     float gb[64];
-    adam_ft_impl<1>(c, pw, mw, vw, pf, mf, vf, wt, wth, part, ilo, active, H, kb, fac, e, gb, lazy, pres);
+    adam_ft_impl<1>(c, pw, mw, vw, pf, mf, vf, wt, wth, part, ilo, active, H, kb, fac, e, gb, lazy);
 }
 
 // The same with the bucket gradients in shared memory (kb * 256 floats of
@@ -1066,11 +1055,11 @@ extern "C" __global__ void adam_ft(AdamC c, float *pw, float *mw, float *vw, flo
 extern "C" __global__ void __launch_bounds__(256) adam_ft_s(AdamC c, float *pw, float *mw, float *vw, float *pf, float *mf,
                                                           float *vf, float *wt, __half *wth, const float *part,
                                                           const int *ilo, const uint8_t *active, int H, int kb, int fac,
-                                                          int lazy, const uint8_t *pres) {
+                                                          int lazy) {
     extern __shared__ float gbs[];
     size_t e = (size_t)blockIdx.x * 256 + threadIdx.x;
     if (e >= (size_t)INPUTS * H) return;
-    adam_ft_impl<256>(c, pw, mw, vw, pf, mf, vf, wt, wth, part, ilo, active, H, kb, fac, e, gbs + threadIdx.x, lazy, pres);
+    adam_ft_impl<256>(c, pw, mw, vw, pf, mf, vf, wt, wth, part, ilo, active, H, kb, fac, e, gbs + threadIdx.x, lazy);
 }
 
 // Lazy AdamW of the FT rows, exact (own design; the idea of skipping rows
