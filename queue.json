@@ -1,11 +1,6 @@
 {
   "pending": [
     {
-      "branch": "search-behind-partial-r",
-      "mode": "ltc",
-      "front": true
-    },
-    {
       "branch": "tt-own-constants",
       "mode": "nonreg"
     },
@@ -14,7 +9,17 @@
       "mode": "ltc"
     }
   ],
-  "current": null,
+  "current": {
+    "branch": "search-behind-partial-r",
+    "mode": "ltc",
+    "front": true,
+    "test_id": "q-search-behind-partial-r-1206-1002",
+    "sha": "a71d3d82150dc223dad1f2f5f5ee6ed04836c0bf",
+    "base_sha": "0e2def59f9a4e00ae85ac5658599950333d77795",
+    "started": "2026-12-06T10:02:55Z",
+    "bench": 227937,
+    "evalhash": "248c85c4a1cc6558"
+  },
   "check_base": "169dcea743a01921d4792e76464759006fd85e8c",
   "merges_since_check": 2,
   "merges_since_ladder": 2,
