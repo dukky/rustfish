@@ -939,7 +939,8 @@ def total_games(mode):
 class LiveSettings(unittest.TestCase):
     """The checked-in queue-settings.json and workflows agree with each other."""
 
-    MIN_GAMES = {"stc": 15000, "nonreg": 15000, "ltc-gainer": 4000, "ltc-check": 4000, "net-gate": 1500}
+    MIN_GAMES = {"stc": 15000, "stcm": 15000, "verify": 4000, "nonreg": 15000,
+                 "ltc-gainer": 4000, "ltc-check": 4000, "net-gate": 1500}
 
     def setUp(self):
         with open(os.path.join(HERE, "queue-settings.json")) as fh:
@@ -1054,6 +1055,162 @@ class InboxRemove(unittest.TestCase):
         self.assertEqual(state["pending"], pending)
         self.assertEqual(self.logs, [])
         self.assertFalse(os.path.exists(os.path.join(self.state, "inbox", "0001.json")))
+
+
+class FastLanes(GitRepo):
+    """stcm merges on its STC verdict and queues an LTC verify of the merge."""
+
+    def stcm_candidate(self, status="H1", **extra):
+        cur, res = self.tested_candidate()
+        cur["mode"] = "stcm"
+        res = dict(res, status=status, **extra)
+        return cur, res
+
+    def test_stcm_h1_merges_and_enqueues_verify(self):
+        base = self.main_sha()
+        cur, res = self.stcm_candidate()
+        state = {"pending": [{"branch": "other", "mode": "ltc"}], "current": cur}
+        q.finish(state, cur, res)
+        merged = [r for r in self.logs if r.get("outcome") == "merged"]
+        self.assertEqual(len(merged), 1, self.logs)
+        self.assertEqual(self.main_sha(), cur["sha"])
+        verify = state["pending"][-1]
+        self.assertEqual(verify, {"branch": "cand", "mode": "verify", "sha": cur["sha"], "base": base})
+        self.assertEqual(self.logs[-1]["outcome"], "queued")
+
+    def test_stcm_replayed_merge_verifies_the_replayed_commit(self):
+        cur, res = self.stcm_candidate()
+        git("fetch", "-q", "origin", cwd=self.dev)
+        git("checkout", "-q", "-B", "direct", "origin/main", cwd=self.dev)
+        self.commit(self.dev, "docs/plan.md", "plan\n", "plan")
+        git("push", "-q", "origin", "direct:main", cwd=self.dev)
+        moved = self.main_sha()
+        state = {"pending": [], "current": cur}
+        q.finish(state, cur, res)
+        verify = state["pending"][-1]
+        self.assertEqual(verify["sha"], self.main_sha())
+        self.assertNotEqual(verify["sha"], cur["sha"])
+        self.assertEqual(verify["base"], moved)  # main just before the merge
+        self.assertEqual(git("rev-parse", f"{verify['sha']}^1", cwd=self.origin), moved)
+
+    def test_stcm_h0_rejects_without_verify(self):
+        base = self.main_sha()
+        cur, res = self.stcm_candidate("H0", elo=-3.0)
+        state = {"pending": [], "current": cur}
+        q.finish(state, cur, res)
+        self.assertEqual(self.logs[-1]["outcome"], "rejected")
+        self.assertEqual(state["pending"], [])
+        self.assertEqual(self.main_sha(), base)
+
+    def test_cap_rule_never_applies_to_stcm_or_verify(self):
+        res = {"elo": 6.0, "elo_ci95": [1.0, 11.0]}
+        with mock.patch.object(q, "CAP_RULE", {"modes": ["stc", "stcm", "verify"], "min_elo": 2.0,
+                                               "min_ci_low": 0.0}):
+            self.assertTrue(q.cap_rule_merges("stc", "inconclusive", res))
+            self.assertFalse(q.cap_rule_merges("stcm", "inconclusive", res))
+            self.assertFalse(q.cap_rule_merges("verify", "inconclusive", res))
+            cur, res2 = self.stcm_candidate("inconclusive", elo=6.0, elo_ci95=[1.0, 11.0])
+            base = self.main_sha()
+            state = {"pending": [], "current": cur}
+            q.finish(state, cur, res2)
+        self.assertEqual(self.logs[-1]["outcome"], "rejected")
+        self.assertEqual(self.main_sha(), base)
+        self.assertEqual(state["pending"], [])
+
+    def verify_cur(self):
+        return {"branch": "cand", "mode": "verify", "test_id": "q-cand-verify-1",
+                "sha": "a" * 40, "base_sha": "b" * 40, "base": "b" * 40}
+
+    def test_verify_h1_logs_verified(self):
+        state = {"pending": [], "current": self.verify_cur()}
+        main = self.main_sha()
+        q.finish(state, state["current"], {"test_id": "q-cand-verify-1", "status": "H1", "elo": 0.5})
+        self.assertEqual(self.logs[-1]["outcome"], "verified")
+        self.assertEqual(self.main_sha(), main)
+        self.assertEqual(state["pending"], [])
+
+    def test_verify_h0_needs_human_with_revert_sha(self):
+        state = {"pending": [], "current": self.verify_cur()}
+        main = self.main_sha()
+        q.finish(state, state["current"], {"test_id": "q-cand-verify-1", "status": "H0", "elo": -4.0})
+        self.assertEqual(self.logs[-1]["outcome"], "needs-human")
+        self.assertEqual(self.logs[-1]["reason"], f"LTC verify H0: revert {'a' * 40}")
+        self.assertEqual(self.main_sha(), main)  # no auto-revert
+        self.assertNotIn("paused", state)
+
+    def test_verify_inconclusive_keeps_merge_and_logs(self):
+        state = {"pending": [], "current": self.verify_cur()}
+        q.finish(state, state["current"], {"test_id": "q-cand-verify-1", "status": "inconclusive",
+                                           "elo": -1.0, "elo_ci95": [-3.0, 1.0]})
+        self.assertEqual(self.logs[-1]["outcome"], "verify-inconclusive")
+        self.assertEqual(state["pending"], [])
+
+    def test_verify_dispatch_uses_first_parent_not_current_main(self):
+        base = self.main_sha()
+        cur, res = self.stcm_candidate()
+        state = {"pending": [], "current": cur}
+        q.finish(state, cur, res)
+        verify = state["pending"].pop()
+        self.branch("later", "src/eval.rs", "eval v2\n")  # main moves on after the merge
+        git("push", "-q", "origin", "later:main", cwd=self.dev)
+        for item in (verify, {k: v for k, v in verify.items() if k != "base"}):
+            self.calls.clear()
+            launched = q.start(item, state)
+            runs = [c for c in self.calls if c[:3] == ("gh", "workflow", "run")]
+            self.assertEqual(len(runs), 1)
+            self.assertIn(f"candidate={cur['sha']}", runs[0])
+            self.assertIn(f"base={base}", runs[0])
+            self.assertEqual(launched["base_sha"], base)
+            settings = json.loads(next(a for a in runs[0] if a.startswith("settings="))[9:])
+            self.assertEqual((settings["elo0"], settings["elo1"], settings["tc"]), (-3, 1, "60+0.6"))
+
+    def test_verify_cannot_be_added_by_hand(self):
+        with self.assertRaises(SystemExit):
+            q.parse_adds("cand:verify")
+        self.assertEqual(q.parse_adds("cand:stcm"), [{"branch": "cand", "mode": "stcm"}])
+
+    def test_verify_retry_keeps_sha(self):
+        cur = dict(self.verify_cur(), retried=False)
+        self.assertEqual(q.requeue_item(cur), {"branch": "cand", "mode": "verify", "base": "b" * 40,
+                                               "sha": "a" * 40})
+        self.assertNotIn("sha", q.requeue_item({"branch": "x", "mode": "stc", "sha": "c"}))
+
+
+class FastLanePriority(unittest.TestCase):
+    def setUp(self):
+        self.rates = q.base_rates(log_rows())
+
+    def test_verify_after_stcm_before_ltc(self):
+        pending = [{"branch": "l", "mode": "ltc"}, {"branch": "v", "mode": "verify", "sha": "x"},
+                   {"branch": "s", "mode": "stcm"}]
+        idx, pri = q.pick_next(pending, self.rates)
+        self.assertEqual(pending[idx]["branch"], "s")
+        self.assertEqual(pending[1]["passed_over"], 1)
+        pending.pop(idx)
+        idx, pri = q.pick_next(pending, self.rates)
+        self.assertEqual((pending[idx]["branch"], pri["rule"]), ("v", "verify"))
+        pending.pop(idx)
+        self.assertEqual(pending[q.pick_next(pending, self.rates)[0]]["branch"], "l")
+
+    def test_verify_beats_cheap_stc(self):
+        pending = [{"branch": "s", "mode": "stc"}, {"branch": "v", "mode": "verify", "sha": "x"}]
+        self.assertEqual(q.pick_next(pending, self.rates)[0], 1)
+
+    def test_verify_not_starved_by_stcm_stream(self):
+        pending = [{"branch": "v", "mode": "verify", "sha": "x"}]
+        for n in range(10):
+            pending.append({"branch": f"s{n}", "mode": "stcm"})
+            idx, _ = q.pick_next(pending, self.rates)
+            if pending[idx]["mode"] == "verify":
+                break
+            pending.pop(idx)
+        else:
+            self.fail("verify starved")
+
+    def test_existing_modes_unchanged_without_fast_lanes(self):
+        pending = [{"branch": "l", "mode": "ltc-gainer"}, {"branch": "s", "mode": "stc"}]
+        idx, pri = q.pick_next(pending, self.rates)
+        self.assertEqual((idx, pri["rule"]), (1, "score"))
 
 
 if __name__ == "__main__":

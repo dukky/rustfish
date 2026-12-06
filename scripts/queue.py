@@ -113,6 +113,12 @@ def validate_settings(cfg):
 
 validate_settings(_CFG)
 SETTINGS = _CFG["modes"]
+# Merge-on-STC lanes: stcm merges on its STC verdict and appends a "verify"
+# item (LTC, [-3, +1], merged commit vs the main before it). Verify items run
+# after waiting stcm items and before every other mode (see pick_next). The
+# cap rule never applies to either.
+FAST_MERGE, VERIFY = "stcm", "verify"
+NO_CAP_RULE = (FAST_MERGE, VERIFY)
 # Owner 5 Dec 2026: an SPRT that ends inconclusive at the game cap still merges when the gain is clear:
 # mean >= min_elo and the 95% lower bound > min_ci_low (modes listed). Borderline results go into stacks.
 CAP_RULE = _CFG.get("cap_rule", {})
@@ -379,6 +385,10 @@ def checked_bench():
 MAIN_PUSH_ATTEMPTS = 3
 
 
+# Set by fast_forward_main on success: {"sha": merged commit, "base": main just before it}.
+LAST_MERGE = {}
+
+
 def fast_forward_main(sha, base_sha=None, branch=None, bench=None, identical=(), test_id=None,
                       evalhash=None):
     """Move main to the tested sha. Returns None on success, else why not.
@@ -434,6 +444,10 @@ def fast_forward_main(sha, base_sha=None, branch=None, bench=None, identical=(),
                 verified = out("git", "rev-parse", "replay")
             target = out("git", "rev-parse", "replay")
         if sh("git", "push", "-q", "origin", f"{target}:refs/heads/main", check=False).returncode == 0:
+            # What landed and on top of what: an stcm merge's LTC verify
+            # compares exactly these two (the main just before the merge).
+            LAST_MERGE.clear()
+            LAST_MERGE.update(sha=target, base=main_sha)
             break
         print(f"push to main refused (attempt {attempt + 1}/{MAIN_PUSH_ATTEMPTS}): main moved; re-fetching")
     else:
@@ -459,6 +473,15 @@ def start(item, state=None, priority=None):
     if mode == "ltc-check":
         return dispatch(base, out("git", "rev-parse", "origin/main"), item["base"], "main-ltc-check",
                         priority)
+    if mode == VERIFY:
+        # LTC verify of an stcm merge: the merged commit against the main just
+        # before it (its first parent for a one-commit merge), not current main.
+        merged = item["sha"]
+        parent = item.get("base")
+        if not parent:
+            sh("git", "fetch", "-q", "origin", "main")
+            parent = out("git", "rev-parse", f"{merged}^1")
+        return dispatch(base, merged, parent, f"{branch}-verify", priority)
     if mode == "ladder":
         main_sha = out("git", "rev-parse", "origin/main")
         test_id = f"q-ladder-{datetime.datetime.utcnow().strftime('%m%d-%H%M')}"
@@ -641,7 +664,7 @@ def parse_adds(spec, expect=None):
     for part in filter(None, (p.strip() for p in spec.split(","))):
         branch, _, mode = part.partition(":")
         mode = mode or "stc"
-        if mode not in SETTINGS and mode not in ("speedup", "ladder") or mode == "ltc-check":
+        if mode not in SETTINGS and mode not in ("speedup", "ladder") or mode in ("ltc-check", VERIFY):
             raise SystemExit(f"unknown mode {mode!r} for {branch}")
         item = {"branch": branch, "mode": mode}
         if expect is not None:
@@ -655,7 +678,8 @@ def parse_adds(spec, expect=None):
 # numbers. Gains are clipped to GAIN_CAP: a handful of +100 bug fixes would
 # otherwise dominate the mean.
 PRIOR_P, PRIOR_GAIN, PSEUDO, GAIN_CAP = 0.25, 5.0, 3, 30.0
-PRIOR_HOURS = {"stc": 1.0, "ltc": 4.0, "nonreg": 1.5, "ltc-gainer": 3.0, "net-gate": 0.3}
+PRIOR_HOURS = {"stc": 1.0, "stcm": 1.0, "verify": 4.0, "ltc": 4.0, "nonreg": 1.5, "ltc-gainer": 3.0,
+               "net-gate": 0.3}
 SCHEDULED = ("ladder", "ltc-check")  # measurement: never reordered
 BURST_MODE = "datagen-burst"
 MAX_PASSED_OVER = 3
@@ -744,8 +768,20 @@ def pick_next(pending, rates):
     for i, p in enumerate(pending[:end]):
         if p.get("passed_over", 0) >= limit:
             return i, dict(priority_of(p, rates), rule="starvation-guard", passed_over=p["passed_over"])
-    scored = [(priority_of(p, rates), i) for i, p in enumerate(pending[:end])]
+    # Verify items (LTC guard on an stcm merge) wait while stcm items are
+    # waiting, then go before every other mode, oldest first; the starvation
+    # guard above keeps a stream of stcm items from starving them.
+    waiting = [p["mode"] for p in pending[:end]]
+    if VERIFY in waiting and FAST_MERGE not in waiting:
+        idx = waiting.index(VERIFY)
+        for p in pending[:idx]:
+            p["passed_over"] = p.get("passed_over", 0) + 1
+        return idx, dict(priority_of(pending[idx], rates), rule="verify", considered=end)
+    scored = [(priority_of(p, rates), i) for i, p in enumerate(pending[:end]) if p["mode"] != VERIFY]
     best, idx = max(scored, key=lambda s: (s[0]["score"], -s[1]))
+    for p in pending[idx + 1:end]:
+        if p["mode"] == VERIFY:  # waited for an stcm item: counts towards the guard
+            p["passed_over"] = p.get("passed_over", 0) + 1
     for p in pending[:idx]:
         p["passed_over"] = p.get("passed_over", 0) + 1
     return idx, dict(best, considered=end)
@@ -912,12 +948,13 @@ def burst_done(cur):
 
 def requeue_item(cur):
     """The pending item to put back for an in-flight record."""
-    return {k: cur[k] for k in ("branch", "mode", "base", "expect") if k in cur}
+    keys = ("branch", "mode", "base", "expect") + (("sha",) if cur.get("mode") == VERIFY else ())
+    return {k: cur[k] for k in keys if k in cur}
 
 
 def cap_rule_merges(mode, verdict, res):
     """True when an inconclusive result at the cap is a clear gain (see CAP_RULE)."""
-    if verdict != "inconclusive" or mode not in CAP_RULE.get("modes", []):
+    if verdict != "inconclusive" or mode in NO_CAP_RULE or mode not in CAP_RULE.get("modes", []):
         return False
     elo, ci = res.get("elo"), res.get("elo_ci95")
     if elo is None or not ci or len(ci) != 2:
@@ -946,6 +983,17 @@ def finish(state, cur, res):
             log(dict(record, outcome="regression-alert", reason=state["paused"]))
         else:
             log(dict(record, outcome="check-passed" if verdict == "H1" else "check-inconclusive"))
+    elif cur["mode"] == VERIFY:
+        # Bounds [-3, +1]: H1 = not harmful at LTC, H0 = likely harmful. Never
+        # auto-revert: a human reverts (main may have moved on since).
+        if verdict == "H1":
+            log(dict(record, outcome="verified", base_sha=cur.get("base_sha")))
+        elif verdict == "H0":
+            log(dict(record, outcome="needs-human", base_sha=cur.get("base_sha"),
+                     reason=f"LTC verify H0: revert {cur['sha']}"))
+        else:
+            log(dict(record, outcome="verify-inconclusive", base_sha=cur.get("base_sha"),
+                     reason="no decision at the cap: merge kept"))
     elif verdict == "H1" or cap_rule_merges(cur["mode"], verdict, res):
         if verdict != "H1":
             record["reason"] = (f"cap rule: inconclusive at the cap, {res.get('elo'):+.2f} "
@@ -956,6 +1004,15 @@ def finish(state, cur, res):
         if not refused:
             log(dict(record, outcome="merged"))
             schedule_check(state, cur["base_sha"])
+            if cur["mode"] == FAST_MERGE:
+                merged = dict(LAST_MERGE) or {"sha": cur["sha"]}
+                vitem = {"branch": cur["branch"], "mode": VERIFY, "sha": merged["sha"]}
+                if merged.get("base"):
+                    vitem["base"] = merged["base"]
+                state["pending"].append(vitem)
+                log({"branch": cur["branch"], "mode": VERIFY, "outcome": "queued",
+                     "sha": merged["sha"], "base_sha": merged.get("base"),
+                     "reason": f"LTC verify of stcm merge {cur['test_id']}"})
         else:
             log(dict(record, outcome="requeued", reason=refused))
             state["pending"].insert(0, dict(item, front=True))

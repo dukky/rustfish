@@ -29,6 +29,26 @@
       "max_rounds_per_shard": 64,
       "max_waves": 10
     },
+    "stcm": {
+      "tc": "10+0.1",
+      "hash": 16,
+      "elo0": 0,
+      "elo1": 5,
+      "shards": 18,
+      "rounds_per_shard": 16,
+      "max_rounds_per_shard": 64,
+      "max_waves": 10
+    },
+    "verify": {
+      "tc": "60+0.6",
+      "hash": 64,
+      "elo0": -3,
+      "elo1": 1,
+      "shards": 18,
+      "rounds_per_shard": 6,
+      "max_rounds_per_shard": 32,
+      "max_waves": 10
+    },
     "ltc": {
       "tc": "60+0.6",
       "hash": 64,
