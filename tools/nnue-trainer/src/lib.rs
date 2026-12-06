@@ -2549,7 +2549,8 @@ fn sample_file(path: &Path, max: u64, mut f: impl FnMut(&Rec)) -> u64 {
 }
 
 /// `buckets [--buckets 8] [--max-per-file N] [--wdl-skip s1,s2,..]
-/// [--threads 1] ([--source LABEL] --data PATH...)...`: the distribution of
+/// [--threads 1] ([--source LABEL] --data PATH...)...` (`--source` and
+/// `--max-per-file` apply to the `--data` after them): the distribution of
 /// positions over the output (material) buckets, by the trainer's bucket
 /// function, per file, per source (`--source` labels the `--data` after
 /// it; default: the file's parent directory) and overall, with the result
@@ -2560,7 +2561,7 @@ fn cmd_buckets(args: &[String]) {
     let (mut buckets, mut max, mut threads) = (8usize, u64::MAX, 1usize);
     let mut strengths: Vec<f32> = Vec::new();
     let mut label: Option<String> = None;
-    let mut files: Vec<(String, PathBuf)> = Vec::new();
+    let mut files: Vec<(String, PathBuf, u64)> = Vec::new();
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut v = || it.next().unwrap_or_else(|| panic!("missing value for {a}")).clone();
@@ -2575,7 +2576,7 @@ fn cmd_buckets(args: &[String]) {
                     let l = label.clone().unwrap_or_else(|| {
                         f.parent().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
                     });
-                    files.push((l, f));
+                    files.push((l, f, max));
                 }
             }
             other => panic!("unknown option {other}"),
@@ -2592,7 +2593,7 @@ fn cmd_buckets(args: &[String]) {
                     return;
                 }
                 let mut st = BucketStats::new(buckets, strengths.len());
-                let total = sample_file(&files[i].1, max, |r| st.add(r, &strengths));
+                let total = sample_file(&files[i].1, files[i].2, |r| st.add(r, &strengths));
                 results.lock().unwrap()[i] = Some((st, total));
             });
         }
@@ -2605,7 +2606,7 @@ fn cmd_buckets(args: &[String]) {
     println!("{head}  (% of sampled positions per output bucket)");
     let mut sources: Vec<(String, BucketStats, u64)> = Vec::new();
     let mut all = BucketStats::new(buckets, strengths.len());
-    for ((l, f), r) in files.iter().zip(&results) {
+    for ((l, f, _), r) in files.iter().zip(&results) {
         let (st, total) = r.as_ref().unwrap();
         println!("{}  of {total}", st.line(&f.file_name().unwrap().to_string_lossy(), &strengths));
         match sources.iter_mut().find(|s| &s.0 == l) {
