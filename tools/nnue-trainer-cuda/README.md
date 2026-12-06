@@ -261,6 +261,34 @@ byte head inputs, shared-memory bucket gradients in `adam_ft`
 (`NNUE_CUDA_NO_ADAMS=1`). Profile, exactness evidence, what lost and what
 is left: `docs/trainer-speed-2026-12-04.md`.
 
+## Final-stage speed, round 2 (branch `trainer-speed-2`, 6 Dec 2026)
+
+Same shape and cap (150 W), all byte-identical (nets and checkpoints
+`cmp`-equal to `main`, final stage `--half` and f32, 2 epochs,
+`--resume`; each change has an env toggle back to the old path):
+
+- Exact lazy AdamW of the FT rows: `adam_ft` skips rows the batch did not
+  touch (22% of kb16m rows per batch, 15% never occur); `adam_catchup`
+  replays a row's skipped steps (gradient +0, decay 1 under
+  `--wd-active-only`, each step's own constants from a 4096-step ring)
+  before the next batch that touches it, and all rows before an export
+  (`NNUE_CUDA_NO_LAZY=1`).
+- `forward` writes the pairwise head-input bytes, so `head_forward_g`
+  no longer re-reads acc for them.
+- `backward_head_w1` stages its dz1 rows 64 samples at a time (3 -> more
+  blocks per SM).
+- `head_forward_g` run mode: a block per (output bucket, chunk) also sums
+  the output-weight gradient terms, so `backward_rest` reads only dacc
+  (`NNUE_CUDA_NO_HR=1`).
+- The output-layer / head gradient kernels run on a second stream next to
+  `backward_ft` (`NNUE_CUDA_NO_S2=1`; per-kernel `NNUE_CUDA_PROF` numbers
+  need it).
+
+`NNUE_CUDA_HEAD_CH=1024` (ported from `trainer-speed-maths`, default 256 =
+exact) is another 0.2 ms/batch but changes the head gradient's summation
+order. Per-change numbers and the approaches that lost (kept as reverted
+commits): the branch's commit messages.
+
 ## Plain-path speed (branch `perf-cuda-plain`)
 
 Profile, H 1024 kb8m `--factorise --half`, idle 1080 Ti at 125 W (ms/batch
