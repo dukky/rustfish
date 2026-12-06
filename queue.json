@@ -1,11 +1,15 @@
 {
-  "pending": [
-    {
-      "branch": "spsa1-long",
-      "mode": "ltc"
-    }
-  ],
-  "current": null,
+  "pending": [],
+  "current": {
+    "branch": "spsa1-long",
+    "mode": "ltc",
+    "test_id": "q-spsa1-long-1206-1318",
+    "sha": "b87f36742f9ac9b009ad49153783dd934da8507f",
+    "base_sha": "fa17b5f5959f30e46f8cfbbb29330bacf6887771",
+    "started": "2026-12-06T13:18:03Z",
+    "bench": 218155,
+    "evalhash": "248c85c4a1cc6558"
+  },
   "check_base": "169dcea743a01921d4792e76464759006fd85e8c",
   "merges_since_check": 3,
   "merges_since_ladder": 3,
