@@ -180,18 +180,25 @@ against the current `main`, so a stale base can't happen.
 - **Merge on STC, verify at LTC (`stcm` + `verify`, owner 6 Dec 2026).**
   `stcm` runs exactly the `stc` test (10+0.1, `[0, 5]`) and merges on H1 the
   same way. After the merge the queue appends `<branch>:verify` itself: an
-  LTC SPRT (60+0.6) with bounds **`[-3, +1]`** of the merged commit against
+  LTC SPRT (60+0.6) with bounds **`[0, 5]`** (the full LTC gainer test; was
+  `[-3, +1]` until 6 Dec evening) of the merged commit against
   the `main` just before the merge (its first parent for a one-commit merge;
   the queue records the pre-merge `main` when it pushes), never current
-  `main`. H1 (not harmful) logs `verified`; H0 (likely harmful) logs
+  `main`. H1 (LTC gain confirmed) logs `verified`; H0 (no LTC gain) logs
   `needs-human` with reason `LTC verify H0: revert <sha>` and the coordinator
   reverts by hand (no auto-revert: `main` may have moved on); no decision at
-  the cap logs `verify-inconclusive` and keeps the merge. The cap rule never
+  the cap logs `verify-inconclusive` and the coordinator applies the LTC
+  cap rule by hand (keep if mean >= +2 and the lower 95% bound > 0, else revert). The cap rule never
   applies to `stcm` or `verify`, and `verify` can't be added by hand.
   Rationale: most ideas decide in about an hour at STC instead of about four
   at LTC, so the queue merges faster, while LTC still guards against harm at
   the time control that matters, and asymmetric bounds make it cheap for the
-  usual case (a real STC gain is rarely an LTC loss). Depth-scaling ideas
+  usual case (a real STC gain is rarely an LTC loss).
+  Why `[0, 5]` (6 Dec evening): our recent STC/fixed-node gains often went flat
+  at LTC, and `[-3, +1]` would keep LTC-flat changes. With `[0, 5]` every kept
+  merge has passed the same LTC test as the `ltc` lane, while the queue moves
+  on after the hour-long STC instead of waiting for the LTC; the cost is an
+  occasional hand revert. Depth-scaling ideas
   that look flat at STC (pruning/extension margins, time management) can
   still go straight to `ltc` or `ltc-gainer`.
   The `dispatched` log row carries a `priority` field with the score and its
