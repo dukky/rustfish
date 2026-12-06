@@ -412,6 +412,7 @@ extern "C" __global__ void __launch_bounds__(HT) head_forward(const GSample *ss,
 // order, as backward_rest) into pr[chunk][bucket], so backward_rest does
 // not read acc.
 #define HG 4
+#define HSPT ((HSMALL + HT - 1) / HT)
 #ifndef HGB
 #define HGB 3
 #endif
@@ -419,14 +420,14 @@ extern "C" __global__ void __launch_bounds__(HT, HGB) head_forward_g(const GSamp
                                                                 const int8_t *qw, float *gout, float *loss,
                                                                 float *hs, uint8_t *hin8, float *dacc, int H,
                                                                 int buckets, int hd, float l1, const uint32_t *hord,
-                                                                const uint32_t *grp, float *pr, int chunks) {
+                                                                const uint32_t *grp, float *pr, int chunks, float *ph) {
     int t = threadIdx.x, lane = t & 31, warp = t >> 5;
     const int nwarps = HT / 32;
     extern __shared__ float dsm[];
     const int nin = H, half = H / 2;
     float *in_s = dsm;  // [HG][nin]
     __shared__ float hsm[HSMALL], w2p[H2][H1 + 1], obs, tgs[HG], lins[HG], gs[HG];
-    __shared__ float z1s[HG][H1], dz2s[HG][H2], dz1s[HG][H1];
+    __shared__ float z1s[HG][H1], dz2s[HG][H2], dz1s[HG][H1], z2s[HG][H2];
     __shared__ int js[HG];
     uint32_t gd = grp[blockIdx.x];
     const int r0 = pr ? (int)(gd & 0xffff) : (int)(gd & 0xffffff), rn = pr ? (int)(gd >> 16) : (int)(gd >> 24);
@@ -451,6 +452,10 @@ extern "C" __global__ void __launch_bounds__(HT, HGB) head_forward_g(const GSamp
     for (int i = 0; i < 2; i++)
 #pragma unroll
         for (int u = 0; u < 8; u++) gwa[i][u] = 0.0f;
+    // Run mode: backward_head_small's sums too (params t, t + HT, ...).
+    float sma[HSPT];
+#pragma unroll
+    for (int i = 0; i < HSPT; i++) sma[i] = 0.0f;
     for (int g0 = r0; g0 < r0 + rn; g0 += HG) {
         const int cnt = min(HG, r0 + rn - g0);
         __syncthreads();
@@ -557,6 +562,7 @@ extern "C" __global__ void __launch_bounds__(HT, HGB) head_forward_g(const GSamp
             float *hsp = hs + (size_t)j * HS;
             hsp[H1 + lane] = z2;
             hsp[2 * H1 + H2 + lane] = dz2;
+            z2s[s][lane] = z2;
             if (lane < H1) {
                 float sm = 0.0f;
 #pragma unroll
@@ -568,6 +574,30 @@ extern "C" __global__ void __launch_bounds__(HT, HGB) head_forward_g(const GSamp
             }
         }
         __syncthreads();
+        if (pr) {
+            // backward_head_small's terms of this group's samples, in order.
+#pragma unroll
+            for (int i = 0; i < HSPT; i++) {
+                int q = t + i * HT;
+                if (q >= HSMALL) break;
+                for (int u = 0; u < cnt; u++) {
+                    const float *z1 = z1s[u], *z2 = z2s[u], *dz1 = dz1s[u], *dz2 = dz2s[u];
+                    float g = gs[u];
+                    if (q < H1) {
+                        sma[i] += dz1[q];
+                    } else if (q < H1 + H2 * H1) {
+                        int m = (q - H1) / H1, k = (q - H1) % H1;
+                        if (!(hd == 3 && k == H1 - 1)) sma[i] += dz2[m] * sq01(z1[k]);
+                    } else if (q < H1 + H2 * H1 + H2) {
+                        sma[i] += dz2[q - H1 - H2 * H1];
+                    } else if (q < H1 + H2 * H1 + 2 * H2) {
+                        sma[i] += g * sq01(z2[q - H1 - H2 * H1 - H2]);
+                    } else {
+                        sma[i] += g;
+                    }
+                }
+            }
+        }
         for (int g4 = t, it = 0; g4 < H / 4; g4 += HT, it++) {
             int pi = 4 * g4, side = pi >= half, c0 = pi - side * half;
             float e[HG][4];
@@ -614,6 +644,13 @@ extern "C" __global__ void __launch_bounds__(HT, HGB) head_forward_g(const GSamp
         }
     }
     if (pr) {
+        // backward_head_small's layout: ph[chunk][bucket][head_len], after W1.
+        float *po = ph + ((size_t)(blockIdx.x % chunks) * buckets + bk) * head_len(H, hd) + H1 * nin;
+#pragma unroll
+        for (int i = 0; i < HSPT; i++) {
+            int q = t + i * HT;
+            if (q < HSMALL) po[q] = sma[i];
+        }
         // backward_rest's layout: pr[chunk][ow (B * 2H) | ...].
         float *out = pr + (size_t)(blockIdx.x % chunks) * ((size_t)buckets * 2 * H + 2 * H + buckets) + (size_t)bk * 2 * H;
         for (int g4 = t, it = 0; g4 < H / 4; g4 += HT, it++) {
