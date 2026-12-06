@@ -16,6 +16,8 @@ results, strength chart) is on the dashboard, **https://rustfish-dash.dev.duk.im
 
 **Strategy since T80 (owner, 6 Dec):** the old loop (better net -> stronger self-play -> more datagen -> better net) is over: data volume is no longer the limit (~9B own + ~12B T80 2024 + ~16B T80 2023). Progress now = (1) GPU: find the best net recipe and shape by controlled screens, then train as long as the GPU allows (rent if worth it); (2) CI + local CPU: search, in parallel. Data still matters by selection, not volume (own+T80 mix beat T80 alone by 14-25; more unique T80 +5): mix ratio and months are a later screen. Fresh own datagen only if a test shows it adds Elo on top of T80. Re-run SPSA after a net-shape change.
 
+**Agents running (6 Dec from ~11:15, token caps; weekly usage 70% at start):** `trainer-recipe-opts` (WDL-skip, lambda schedule, piece-count histogram, lookahead; for recipe screen round 2), `engine-speed-r5` (bench-identical NPS, NNUE FT/accumulator first, H1024 + H1536), `search-depth-*` (suite growth, depth diagnostics vs Clover, structural candidates screened at >= 200k nodes + STC; desktop 2 threads until 20:00, ~10 overnight), `trainer-speed-3` (CUDA trainer at H1536; checkpoint report by 19:30 for gen 16), search-literature survey (feeds the search agent). None queue anything; the coordinator queues winners.
+
 **Resources now** (update with every change; idle > 15 min needs a reason, `docs/standing-rules.md` Prioritisation):
 
 | Resource | Now | ETA | Next (chained) |
