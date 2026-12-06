@@ -1,17 +1,16 @@
 {
   "pending": [
     {
-      "branch": "trainer-speed-3",
-      "mode": "speedup",
-      "front": true
-    },
-    {
       "branch": "tt-own-constants",
       "mode": "nonreg"
     },
     {
       "branch": "spsa1-long",
       "mode": "ltc"
+    },
+    {
+      "branch": "audit-p0-fixes",
+      "mode": "speedup"
     }
   ],
   "current": {
@@ -97,7 +96,18 @@
     "a0019435adf1d4259009e4d36f49cab62ff96748",
     "09023297cfb8d95d56e2a1a0600bd5c4410823c6",
     "0ebe2ecd81544066195931805f0dc60957b26491",
-    "f44364694f7c465775dd4f065d7729c3daef0bfb"
+    "f44364694f7c465775dd4f065d7729c3daef0bfb",
+    "05228d8ab71adcdc962703c81b370d15698b2ae4",
+    "b48f60b7b7c0d9cee1f8bccfc20ca2f28d3e3146",
+    "3e9ef2920e7d6e440e41a464f42fdba3164e1bb8",
+    "45a19bd84a3713f4fedfcc2cb52c1514b2629843",
+    "2b140a003a0787bf2e3e8c9a8f3ff528a210ac37",
+    "cbdf0c2ba711466a9889b20da3623b2bc627e48e",
+    "e2e37e8393e2a5f3ffbebff87c9b3388e9756997",
+    "13039bc7f22637f73cf39488ef798c7b9cd8f512",
+    "8a97863d4cdabb15eee1c705dc894caae6f12802",
+    "e678f6b2252d7add5003a7987b13243734bd9da3",
+    "06e53e5633c70ddd8d4587d0286216f2c7697e79"
   ],
   "cancel_sweep": [
     {
