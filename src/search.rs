@@ -285,6 +285,9 @@ const ROOT_LMR_MIN_DEPTH: i32 = 5;
 const ROOT_LMR_MIN_INDEX: usize = 4;
 const ROOT_LMR_REDUCTION: i32 = 1;
 
+// Losing captures are reduced from this depth (see the move loop).
+const CAP_LMR_MIN_DEPTH: i32 = 3;
+
 pub(crate) fn build_lmr_table() -> [[i32; LMR_MAX_MOVES]; LMR_MAX_DEPTH] {
     let mut table = [[0i32; LMR_MAX_MOVES]; LMR_MAX_DEPTH];
     for d in 1..LMR_MAX_DEPTH {
@@ -2039,6 +2042,12 @@ fn negamax_body(
         } else {
             0
         };
+        // Read before make_move: the capture slot is indexed by the pieces on the board.
+        let bad_cap_history = if stage == Stage::BadCapture {
+            capture_history_score(engine, side, board, mv)
+        } else {
+            0
+        };
         let priority_quiet = quiet
             && (Some(mv) == killers[0]
                 || Some(mv) == killers[1]
@@ -2212,6 +2221,25 @@ fn negamax_body(
                 let r = (r + crate::tunables::lmr_round_1024()).div_euclid(crate::tunables::LMR_ONE);
                 // `max(0)`: with LmrMinDepth = 1 (inside the UCI and SPSA
                 // ranges) a depth-1 node gives clamp(0, -1), which panics.
+                r.clamp(0, (depth - 2).max(0))
+            } else if stage == Stage::BadCapture
+                && !in_check
+                && !gives_check
+                && depth >= CAP_LMR_MIN_DEPTH
+                && idx >= params.lmr_min_move_index
+            {
+                // Losing captures (by SEE) late in the list: reduce by a third
+                // of the quiet table, one ply more at expected cut nodes, one
+                // less when capture history likes the capture.
+                let d = (depth as usize).min(LMR_MAX_DEPTH - 1);
+                let m = idx.min(LMR_MAX_MOVES - 1);
+                let mut r = engine.lmr_table[d][m] / 3;
+                if cut_node {
+                    r += 1;
+                }
+                if pv_node || bad_cap_history > 0 {
+                    r -= 1;
+                }
                 r.clamp(0, (depth - 2).max(0))
             } else {
                 0
