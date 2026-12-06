@@ -808,3 +808,4 @@
 {"branch": "fix-qsearch-tt-draw-floor", "logged_at": "2026-12-06T16:32:48Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "40dc25a56fa3cf737ea9ad458781e2e1aa989846"}
 {"branch": "spsa1-long", "elo": -1.61, "elo_ci95": [-6.44, 3.22], "games": 4968, "llr": -3.379, "logged_at": "2026-12-06T17:29:56Z", "mode": "ltc", "outcome": "rejected", "sha": "b87f36742f9ac9b009ad49153783dd934da8507f", "test_id": "q-spsa1-long-1206-1318", "verdict": "H0"}
 {"base_sha": "581bb4fec92feaf231f295fa4fe95499df9610ca", "branch": "tt-own-constants", "logged_at": "2026-12-06T17:30:38Z", "mode": "nonreg", "outcome": "dispatched", "priority": {"rule": "front"}, "sha": "4ec313eacf85ec1c5ee57f9d2af2bc3f81234a25", "test_id": "q-tt-own-constants-1206-1730"}
+{"branch": "search-depth-histprune", "logged_at": "2026-12-06T17:56:52Z", "mode": "stcm", "outcome": "removed", "reason": "queue.py remove"}
