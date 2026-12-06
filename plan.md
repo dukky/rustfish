@@ -14,6 +14,15 @@ results, strength chart) is on the dashboard, **https://rustfish-dash.dev.duk.im
 
 **Decision 5 Dec (owner): Lc0 T80 data is accepted** for training ("makes lots of progress and means we're not beholden to datagen"). CREDITS.md carries the ODbL notice; nets from gen 14 on are Produced Works of the Lc0 training data. Datagen is no longer the main data source; restart it only if a test shows own data still adds Elo on top of T80. gen14c (run C) embedded on `nnue-gen14c` (bench 186057) and queued `net-gate --front`; LTC after.
 
+**Resources now** (update with every change; idle > 15 min needs a reason, `docs/standing-rules.md` Prioritisation):
+
+| Resource | Now | ETA | Next (chained) |
+|---|---|---|---|
+| Desktop GPU | recipe screen (block3) arm S0, then R1-R5 | ~18:00 | gen 16 (recipe from the screen) |
+| CI | ladder on 18c3fc5 (gen 15 + SPSA stack) + `search-behind-partial-r` LTC | ladder ~14:00, LTC ~18:00+ | `tt-own-constants` nonreg, `spsa1-long` |
+| Desktop CPU | H1536 vs A games, then S0/R2/R4 recipe games | ~20:00 | NMP follow-up or SPSA |
+| Laptop CPU | NMP DepthDiv 6 vs 4 (300k nodes), R1/R3/R5 recipe games from ~13:30 | ~20:00 | (owner OK 6 Dec) |
+
 **Rule (owner):** work the highest expected Elo per agent hour, desktop hour and CI hour first. **Owner 4 Dec: search is the
 main lever now; data and net follow the T80 decision.** Strength: **~3638** CCRL Blitz (pooled; ladder 3648 on 4 Dec).
 Release (Rustduck 1.0) at ~3700. Longer view: `docs/long-term-plan.md`.

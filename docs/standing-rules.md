@@ -7,15 +7,35 @@ Machine-specific details (hostnames, paths, how to reach a machine) are not
 kept here: each machine has a gitignored `CLAUDE.local.md` for those.
 
 ## Engine identity
-- **From scratch.** Train only on rustfish's own self-play data. No Lc0/T80 or
-  other external training data (owner, 2026-11-12; revisit only at a real
-  data wall).
+- **Training data (owner, 2026-12-05):** rustfish's own self-play plus Lc0
+  test80 (T80) data. T80 is ODbL 1.0 / DbCL 1.0: keep the notice in
+  CREDITS.md and README, and release notes must not say "from scratch". Never
+  train on the held-out T80 March 2024 month. (Was "own data only" from
+  2026-11-12 until T80 won its tests.)
 - **Independent development.** Other engines are opponents and benchmarks
   (matches, NPS, nodes-to-depth) and a source of broad, publicly described
   ideas ("more aggressive LMR", "pawn history"). Never read, port or recall
   another engine's code, formulas, tables or tuned constants, and never ask an
   agent to. Find our weaknesses with our own instrumentation; design and tune
   our own fixes.
+
+## Prioritisation (owner, 2026-12-06)
+- **Choose work by expected Elo per hour of the binding resource.** Today
+  that is GPU hours first, then CI (one LTC lane), then agent tokens; local
+  CPU is rarely binding. The owner should not have to be the audit.
+- **Resource check at every milestone or wake-up:** for the desktop GPU, CI,
+  desktop CPU and laptop CPU, know the current job, its ETA and expected Elo,
+  and the next job already chained behind it. A resource idle for more than
+  ~15 minutes needs a stated reason (owner using the PC, nothing worth
+  running), recorded in plan.md's "Resources now" table.
+- **Challenge before committing more than ~2 hours** of GPU, CI or CPU: name
+  the best alternative and why this beats it. Re-test inherited assumptions
+  (training recipe, gate time control, game caps, data mix) at least once per
+  net generation instead of carrying them forward.
+- **Fastest-path timelines:** with every ETA, also give the fastest feasible
+  path and its cost (power cap, rented GPU, preempting a queue item).
+- **Clearly positive results merge** (cap rule, `docs/development.md`):
+  borderline ones go into stacks rather than being retested alone.
 
 ## Evidence
 - **Measure, don't guess.** Back every choice, including infrastructure
@@ -51,8 +71,8 @@ kept here: each machine has a gitignored `CLAUDE.local.md` for those.
 ## Compute
 - GitHub Actions is for testing only (SPRTs, ladders, peer matches), never
   bulk datagen or training.
-- **Never stop datagen** on the data machine without the owner's say-so, and
-  restart it when it stops (power cut, end of a seed batch).
+- Own-data datagen is no longer the main data source (T80 accepted 5 Dec);
+  restart it only if a test shows own data still adds Elo on top of T80.
 - **GPU power cap:** long training runs only at the owner-set cap (150 W
   from 2026-11-24; 125 W before). A reboot resets it to the default ~275 W;
   the owner sets it by hand. Never change the power limit
