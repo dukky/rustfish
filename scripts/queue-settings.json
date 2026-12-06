@@ -99,10 +99,11 @@
   "cap_rule": {
     "modes": [
       "ltc",
-      "stc"
+      "stc",
+      "net-gate"
     ],
     "min_elo": 2.0,
     "min_ci_low": 0.0,
-    "note": "Owner 5 Dec 2026: inconclusive at the cap but clearly positive (mean >= +2, 95% CI lower bound > 0) merges; borderline results go into stacks."
+    "note": "Owner 5 Dec 2026: inconclusive at the cap but clearly positive (mean >= +2, 95% CI lower bound > 0) merges; borderline results go into stacks. Net gates added 6 Dec with the owner's OK (gen 15: +9.65 [+1.47, +17.85] at the 4-wave cap was logged 'rejected')."
   }
 }

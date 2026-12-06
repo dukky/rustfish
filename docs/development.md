@@ -369,5 +369,5 @@ with the shards.
 
 An SPRT that ends **inconclusive at the game cap** still merges when the gain is clear: mean >= +2 Elo and the 95%
 confidence interval's lower bound above 0 (`cap_rule` in `scripts/queue-settings.json`, modes `ltc` and `stc`; the queue
-applies it in `finish()`). Results at the cap that are positive but borderline (lower bound <= 0) are not retested
-alone: they go into the next stack of small positives. Net gates and checks are unaffected.
+applies it in `finish()`; net gates too since 6 Dec, owner OK). Results at the cap that are positive but borderline (lower bound <= 0) are not retested
+alone: they go into the next stack of small positives. LTC checks are unaffected.
