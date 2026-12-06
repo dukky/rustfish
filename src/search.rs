@@ -1669,6 +1669,7 @@ fn negamax_body(
 
     let alpha_orig = alpha;
     let pv_node = beta - alpha > 1;
+    diag!(NODE, depth);
     // Singular verification search: same node, minus this move. The TT entry
     // describes the full node, so it must not cut off or be overwritten here.
     let excluded = search.excluded[ply];
@@ -1676,6 +1677,7 @@ fn negamax_body(
     let mut tt_move = None;
 
     if let Some(entry) = tt_entry {
+        diag!(TT_HIT, depth);
         tt_move = entry.best;
         // A moveless entry means this node will take the IIR ply below, so
         // its search would be exactly as deep as an entry one ply shallower.
@@ -1684,9 +1686,18 @@ fn negamax_body(
         if excluded.is_none() && !pv_node && entry.depth as i32 >= needed {
             let tt_score = score_from_tt(entry.score, ply);
             match entry.bound {
-                Bound::Exact => return tt_score,
-                Bound::Lower if tt_score >= beta => return tt_score,
-                Bound::Upper if tt_score <= alpha => return tt_score,
+                Bound::Exact => {
+                    diag!(TT_CUT, depth);
+                    return tt_score;
+                }
+                Bound::Lower if tt_score >= beta => {
+                    diag!(TT_CUT, depth);
+                    return tt_score;
+                }
+                Bound::Upper if tt_score <= alpha => {
+                    diag!(TT_CUT, depth);
+                    return tt_score;
+                }
                 _ => {}
             }
         }
@@ -1755,6 +1766,7 @@ fn negamax_body(
                 margin -= margin / 4;
             }
             if se - margin >= beta {
+                diag!(RFP_CUT, depth);
                 return se;
             }
         }
@@ -1766,6 +1778,7 @@ fn negamax_body(
     // (and IIR_MIN_DEPTH > 3 keeps them from triggering on reduced depth here),
     // but before null move so its reduction and the main loop use the cheaper depth.
     if tt_move.is_none() && depth >= IIR_MIN_DEPTH {
+        diag!(IIR, depth);
         depth -= 1;
     }
 
@@ -1774,6 +1787,7 @@ fn negamax_body(
         let side_pcs = &board.bb.pieces[side_c];
         let has_non_pawn = (side_pcs[1] | side_pcs[2] | side_pcs[3] | side_pcs[4]) != 0;
         if has_non_pawn && static_eval.is_some_and(|se| se >= beta + crate::tunables::nmp_eval_margin()) {
+            diag!(NMP_TRY, depth);
             let old_ep = board.en_passant;
             let old_halfmove = board.halfmove_clock;
             let old_fullmove = board.fullmove_number;
@@ -1820,6 +1834,7 @@ fn negamax_body(
                 return 0;
             }
             if score >= beta {
+                diag!(NMP_CUT, depth);
                 // A mate found after passing is not proven for the real
                 // position (and its distance counts the null ply): fail high
                 // with beta instead.
@@ -1902,6 +1917,7 @@ fn negamax_body(
                     return 0;
                 }
                 if score >= probcut_beta {
+                    diag!(PC_CUT, depth);
                     engine.tt.store(
                         key,
                         depth - 3,
@@ -1966,6 +1982,7 @@ fn negamax_body(
                     && tt_score.abs() < MATE_SCORE - MAX_PLY as i32
                 {
                     let singular_beta = tt_score - crate::tunables::se_margin_per_depth_16() * depth / 16;
+                    diag!(SE_TRY, depth);
                     search.excluded[ply] = Some(mv);
                     // `depth` already carries this node's check extension and
                     // the verification search re-enters this node, which adds
@@ -1990,15 +2007,18 @@ fn negamax_body(
                         return 0;
                     }
                     if s < singular_beta {
+                        diag!(SE_EXT, depth);
                         extension = 1;
                     } else if singular_beta >= beta && beta - alpha <= 1 {
                         // Multi-cut: the TT move and at least one alternative
                         // both beat beta.
+                        diag!(MCUT, depth);
                         return singular_beta
                             - (singular_beta - beta) * crate::tunables::se_multicut_blend_16() / 16;
                     } else if tt_score >= beta {
                         // Negative extension: not singular, and the TT score
                         // already beats beta, so an alternative likely cuts too.
+                        diag!(SE_NEG, depth);
                         extension = -params.se_negative_extension;
                     }
                 }
@@ -2116,6 +2136,10 @@ fn negamax_body(
             captures_tried.push(mv);
         }
 
+        diag!(MOVES, depth);
+        if stage == Stage::Tt {
+            diag!(TT_MOVE, depth);
+        }
         let undo = board.make_move(mv);
         let child_key = child_hash(key, board, mv, undo, &engine.zobrist);
         engine.tt.prefetch(child_key);
@@ -2194,6 +2218,13 @@ fn negamax_body(
             };
             let reduced = reduction > 0;
             let reduced_depth = (depth - 1 - reduction).max(0);
+            if reduced {
+                diag!(LMR, depth);
+                diag!(LMR_SUM, depth, reduction);
+            }
+            if !quiet && idx >= 3 {
+                diag!(LATE_CAP, depth);
+            }
 
             score = -negamax(
                 board,
@@ -2212,6 +2243,7 @@ fn negamax_body(
             );
 
             if reduced && score > alpha {
+                diag!(LMR_RE, depth);
                 score = -negamax(
                     board,
                     depth - 1,
@@ -2227,9 +2259,13 @@ fn negamax_body(
                     Some(gives_check),
                     !cut_node,
                 );
+                if score > alpha {
+                    diag!(LMR_RE_HOLD, depth);
+                }
             }
 
             if score > alpha && score < beta {
+                diag!(PVS_RE, depth);
                 score = -negamax(
                     board,
                     depth - 1,
@@ -2263,6 +2299,20 @@ fn negamax_body(
             alpha = score;
         }
         if alpha >= beta {
+            diag!(FAIL_HIGH, depth);
+            diag!(CUT_IDX_SUM, depth, idx);
+            if idx == 0 {
+                diag!(FH_FIRST, depth);
+            }
+            if stage == Stage::Tt {
+                diag!(FH_TTMOVE, depth);
+            }
+            if idx > 0 && quiet && depth >= params.lmr_min_depth && idx >= params.lmr_min_move_index {
+                diag!(FH_REDUCED, depth);
+            }
+            if !quiet && idx >= 3 {
+                diag!(LATE_CAP_FH, depth);
+            }
             let bonus = history_bonus(depth);
             if !quiet && is_capture_move(board, mv) {
                 apply_capture_history_delta(engine, side, board, mv, bonus);
@@ -2313,6 +2363,9 @@ fn negamax_body(
         return if best == -INF { alpha } else { best };
     }
 
+    if best <= alpha_orig {
+        diag!(ALL_NODE, depth);
+    }
     let bound = if best <= alpha_orig {
         Bound::Upper
     } else {
