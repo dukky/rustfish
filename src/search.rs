@@ -1241,7 +1241,11 @@ fn aspiration_search(
 ) -> (i32, Option<Move>, bool) {
     let mut alpha = -INF;
     let mut beta = INF;
-    if d >= 4 {
+    // `prev_score > -INF`: a Lazy SMP helper whose first iteration starts at
+    // depth >= 4 (the main thread already passed depth 3) has no score yet;
+    // a window around -INF would take ~16k trivial fail-high re-searches,
+    // 60 cp at a time, to climb back to real scores.
+    if d >= 4 && prev_score > -INF {
         alpha = prev_score - crate::tunables::aspiration_window();
         beta = prev_score + crate::tunables::aspiration_window();
     }
@@ -3651,6 +3655,36 @@ mod tests {
                 );
 
                 assert_eq!(score, -MATE_SCORE + 5);
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    /// With no previous score (a helper's first iteration above depth 3),
+    /// the aspiration search must be the plain full-window search.
+    #[test]
+    fn aspiration_without_previous_score_uses_full_window() {
+        thread::Builder::new()
+            .stack_size(8 * 1024 * 1024)
+            .spawn(|| {
+                let run = |aspirate: bool| {
+                    let mut engine = EngineState::new();
+                    let mut board = Board::new();
+                    board.set_startpos();
+                    let key = board_hash(&board, &engine.zobrist);
+                    let mut rep_stack = vec![key];
+                    let mut root_moves = Vec::new();
+                    board.generate_legal_moves(false, &mut root_moves);
+                    let mut search = Search::new(None);
+                    let score = if aspirate {
+                        aspiration_search(&mut board, 5, -INF, key, &mut search, &mut engine, &mut root_moves, &mut rep_stack).0
+                    } else {
+                        search_root(&mut board, 5, -INF, INF, key, &mut search, &mut engine, &mut root_moves, &mut rep_stack).0
+                    };
+                    (score, search.nodes)
+                };
+                assert_eq!(run(true), run(false));
             })
             .unwrap()
             .join()
