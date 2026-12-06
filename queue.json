@@ -1,6 +1,11 @@
 {
   "pending": [
     {
+      "branch": "trainer-speed-3",
+      "mode": "speedup",
+      "front": true
+    },
+    {
       "branch": "tt-own-constants",
       "mode": "nonreg"
     },
