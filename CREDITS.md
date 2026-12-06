@@ -1,9 +1,10 @@
 # Credits and attribution
 
-rustfish is an independent engine. Its code was written for this project; no source code was copied from
-other chess engines. Other engines are used only as opponents in tests (see "Testing" below). The ideas it
-builds on are the shared, published knowledge of computer chess; the ones it relies on most are credited
-here. If you believe something is missing or wrong, please open an issue.
+rustfish is an independent engine. No code was copied from other chess engines: every file was written
+for this project. Where a technique or a numeric constant comes from published work or another engine, it is
+credited here; [`docs/provenance-review.md`](docs/provenance-review.md) records what was checked, what was
+changed and what is still open. Other engines are used only as opponents in tests (see "Testing" below).
+If you believe something is missing or wrong, please open an issue.
 
 ## Ideas and published methods
 
@@ -12,8 +13,16 @@ here. If you believe something is missing or wrong, please open an issue.
   history heuristics, static exchange evaluation, quiescence search): decades of published computer-chess
   research, much of it collected on the [Chess Programming Wiki](https://www.chessprogramming.org/).
 - **Threat-aware history** (quiet-move history indexed by whether the move's from- and to-squares are
-  attacked): an idea published and shared in the open-source engine community. Our tables, update rule
-  and the way search reads them are our own (see `docs/provenance-review-2026-12-04.md`).
+  attacked) and the bounded "gravity" history update: published ideas used by several open-source engines
+  (we have not established who first published the threat-indexed form; corrections welcome). Our tables,
+  update rule and the way search reads them are our own (see `docs/provenance-review.md`).
+- **Transposition-table replacement**: the age-penalised, depth-preferred scheme is textbook. Until
+  December 2026 its two constants were Stockfish's values; they have been replaced by our own measured
+  values (see `docs/provenance-review.md`, items 2a-2c).
+- **Singular extension parameters**: the technique is textbook (see above). Its margin and minimum depth are
+  tuned by our own SPSA; its TT-depth requirement, verification depth, multi-cut return and negative
+  extension still have values that match one public engine's code of about 2020 and are being measured
+  one at a time (`docs/provenance-review.md`, item 3d).
 - **NNUE** (efficiently updatable neural network evaluation): Yu Nasu, 2018. Our network shapes, trainers
   (`tools/nnue-trainer*`) are our own; training data is listed under "Training data" below (see `docs/nnue.md`).
 - **Upcoming-repetition (cycle) detection with cuckoo tables**: Marcel van Kervinck's published method.
