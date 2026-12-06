@@ -320,23 +320,42 @@ impl Board {
     }
 
     fn acc_add(&mut self, sq: u8, p: Piece) {
-        self.eval_acc.apply(sq, p, 1);
+        if self.nnue.is_none() {
+            self.eval_acc.apply(sq, p, 1);
+        }
         self.bb.toggle(sq, p);
     }
 
     fn acc_remove(&mut self, sq: u8, p: Piece) {
-        self.eval_acc.apply(sq, p, -1);
+        if self.nnue.is_none() {
+            self.eval_acc.apply(sq, p, -1);
+        }
         self.bb.toggle(sq, p);
     }
 
     /// `acc_remove(from, p)` + `acc_add(to, p)` in one step.
     #[inline]
     fn acc_shift(&mut self, from: u8, to: u8, p: Piece) {
-        self.eval_acc.shift(from, to, p);
+        if self.nnue.is_none() {
+            self.eval_acc.shift(from, to, p);
+        }
         let bits = square_mask(from) | square_mask(to);
         let c = color_index(p.color);
         self.bb.pieces[c][p.kind as usize] ^= bits;
         self.bb.occ[c] ^= bits;
+    }
+
+    /// The HCE accumulator. `eval_acc` is only maintained while no NNUE
+    /// state is attached (the NNUE eval never reads it), so with one
+    /// attached it is rebuilt from the squares (HCE-only callers: evalhash,
+    /// tests).
+    #[inline(always)]
+    fn hce_acc(&self) -> EvalAcc {
+        if self.nnue.is_some() {
+            self.recompute_eval_acc()
+        } else {
+            self.eval_acc
+        }
     }
 
     fn recompute_eval_acc(&self) -> EvalAcc {
@@ -465,6 +484,10 @@ impl Board {
     /// Attach (refreshing from scratch) or detach the NNUE accumulators.
     fn attach_nnue(&mut self, net: Option<std::sync::Arc<nnue::Network>>) {
         self.nnue = net.map(|n| Box::new(nnue::NnueState::new(n, self)));
+        if self.nnue.is_none() {
+            // Not maintained while a net was attached.
+            self.eval_acc = self.recompute_eval_acc();
+        }
     }
 
     fn king_square(&self, color: Color) -> Option<u8> {

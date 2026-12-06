@@ -340,7 +340,7 @@ struct Dataset {
 
 /// Untapered linear (psqt + params) mg/eg of a trace under the compiled-in weights.
 fn traced_linear(board: &Board, t: &eval::EvalTrace) -> (i32, i32) {
-    let (mut mg, mut eg) = (board.eval_acc.mg, board.eval_acc.eg);
+    let (mut mg, mut eg) = (board.hce_acc().mg, board.hce_acc().eg);
     for i in 0..PARAM_COUNT {
         mg += t.mg[i] * PARAMS[i].0;
         eg += t.eg[i] * PARAMS[i].1;
@@ -368,7 +368,7 @@ impl Dataset {
     }
 
     fn push(&mut self, board: &Board, result: f32) {
-        let phase = board.eval_acc.phase.clamp(0, 24);
+        let phase = board.hce_acc().phase.clamp(0, 24);
         let mut trace = eval::EvalTrace::new();
         let score = eval::evaluate_with(board, &mut trace);
         let tempo = if board.side_to_move == Color::White { TEMPO } else { -TEMPO };

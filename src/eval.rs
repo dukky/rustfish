@@ -1143,7 +1143,7 @@ pub(crate) fn evaluate_with<T: Tracer>(board: &Board, t: &mut T) -> i32 {
 
 #[inline(always)]
 fn evaluate_impl<T: Tracer>(board: &Board, t: &mut T, pawns: Option<&mut PawnTable>) -> i32 {
-    let acc = &board.eval_acc;
+    let acc = &board.hce_acc();
     let mut s = Score { mg: acc.mg, eg: acc.eg, t };
 
     let mut white_pieces = PieceList::new();
@@ -1522,13 +1522,13 @@ mod tests {
             let mut t = EvalTrace::new();
             let score = evaluate_with(&board, &mut t);
             assert_eq!(score, evaluate(&board), "{fen}");
-            let (mut mg, mut eg) = (board.eval_acc.mg + t.nonlinear_mg, board.eval_acc.eg + t.nonlinear_eg);
+            let (mut mg, mut eg) = (board.hce_acc().mg + t.nonlinear_mg, board.hce_acc().eg + t.nonlinear_eg);
             for i in 0..PARAM_COUNT {
                 mg += t.mg[i] * ep::PARAMS[i].0;
                 eg += t.eg[i] * ep::PARAMS[i].1;
             }
             let tempo = if board.side_to_move == Color::White { TEMPO } else { -TEMPO };
-            let phase = board.eval_acc.phase.clamp(0, 24);
+            let phase = board.hce_acc().phase.clamp(0, 24);
             assert_eq!(taper_score(mg, eg, phase) + tempo, score, "{fen}");
         }
     }

@@ -452,6 +452,9 @@ pub(crate) fn handle_selftest(cmd: &str, board: &mut Board) {
     };
 
     let old = board.clone();
+    // The HCE accumulator is only maintained without a net attached: detach
+    // it so the incremental `eval_acc` is what gets checked (`old` restores it).
+    board.attach_nnue(None);
     let mut rng = 0x1234_5678_9abc_def0u64;
     let mut tests_done = 0usize;
     let edge_fens = [
