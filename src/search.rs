@@ -372,6 +372,10 @@ pub(crate) struct Search {
     /// searching alone), and how many of `nodes` were already added to it.
     smp: Option<Arc<SmpShared>>,
     flushed_nodes: u64,
+    /// A root move proven better than the previous iteration's best in the
+    /// current iteration (it raised the window's alpha, or failed high), kept
+    /// so an iteration cut short by the clock or node limit is not wasted.
+    partial_best: Option<Move>,
 }
 
 /// What the threads of one multi-threaded `go` share besides the TT.
@@ -394,6 +398,14 @@ impl SmpShared {
 }
 
 impl Search {
+    /// An interrupted root search keeps its best move only when its score is
+    /// real: above the window's alpha (scores at or below it are only bounds).
+    fn note_partial(&mut self, best_score: i32, alpha_orig: i32, best_move: Option<Move>) {
+        if best_score > alpha_orig && best_move.is_some() {
+            self.partial_best = best_move;
+        }
+    }
+
     pub(crate) fn new(deadline: Option<Instant>) -> Self {
         Self {
             nodes: 0,
@@ -405,6 +417,7 @@ impl Search {
             excluded: [None; MAX_PLY],
             move_buf: Vec::with_capacity(256),
             root_nodes: Vec::new(),
+            partial_best: None,
             null_idx: 0,
             smp: None,
             flushed_nodes: 0,
@@ -1130,9 +1143,15 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
                 break;
             }
 
+            search.partial_best = None;
             let (score, mv, completed) =
                 aspiration_search(board, d, best_score, hash, &mut search, engine, &mut root_moves, &mut rep_stack);
             if !completed {
+                // An unfinished iteration still proved any move that beat
+                // its alpha better than the last completed iteration's choice.
+                if let Some(m) = search.partial_best {
+                    best_move = Some(m);
+                }
                 break;
             }
 
@@ -1253,6 +1272,7 @@ fn aspiration_search(
             continue;
         }
         if result.0 >= beta {
+            search.partial_best = result.1;
             beta = (beta + crate::tunables::aspiration_window() * 2).min(INF);
             continue;
         }
@@ -1385,6 +1405,7 @@ fn search_root(
 
     for (idx, mv) in root_moves.iter().copied().enumerate() {
         if search.should_stop() {
+            search.note_partial(best_score, alpha_orig, best_move);
             return (best_score, best_move, false);
         }
 
@@ -1474,6 +1495,7 @@ fn search_root(
         search.root_nodes[root_node_index(mv)] += search.nodes - nodes_before;
 
         if search.stop {
+            search.note_partial(best_score, alpha_orig, best_move);
             return (best_score, best_move, false);
         }
 
