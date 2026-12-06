@@ -4,6 +4,14 @@
       "branch": "tt-own-constants",
       "mode": "nonreg",
       "front": true
+    },
+    {
+      "branch": "search-depth-histprune",
+      "mode": "stcm"
+    },
+    {
+      "branch": "search-depth-caplmr",
+      "mode": "stcm"
     }
   ],
   "current": {
