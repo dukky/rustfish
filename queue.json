@@ -1,10 +1,6 @@
 {
   "pending": [
     {
-      "branch": "search-depth-caplmr",
-      "mode": "stcm"
-    },
-    {
       "branch": "search-depth-histprune",
       "mode": "stcm"
     }
