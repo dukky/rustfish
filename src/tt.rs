@@ -16,6 +16,9 @@ pub(crate) struct TTEntry {
     pub(crate) static_eval: i16,
     pub(crate) bound: Bound,
     pub(crate) best: Option<Move>,
+    /// The position was searched as a PV node when this entry was written
+    /// (or inherited the mark from an earlier PV visit).
+    pub(crate) pv: bool,
 }
 
 impl Default for TTEntry {
@@ -25,6 +28,7 @@ impl Default for TTEntry {
             score: 0,
             static_eval: i16::MIN,
             bound: Bound::Exact,
+            pv: false,
             best: None,
         }
     }
@@ -144,23 +148,26 @@ fn pack_data(
     bound: Bound,
     best: Option<Move>,
     age: u8,
+    pv: bool,
 ) -> u64 {
     let mv = best.map(pack_move).unwrap_or(0);
     let score = score.clamp(-(i16::MAX as i32), i16::MAX as i32) as i16 as u16 as u64;
     let se = static_eval
         .unwrap_or(i16::MIN as i32)
         .clamp(i16::MIN as i32, i16::MAX as i32) as i16 as u16 as u64;
-    let depth1 = (depth.clamp(0, 254) + 1) as u64;
+    // Depth takes 7 bits (0..=126 stored as 1..=127; 0 = empty), bit 56 is the PV mark.
+    let depth1 = (depth.clamp(0, 126) + 1) as u64;
     mv | (score << 17)
         | (se << 33)
         | (depth1 << 49)
+        | ((pv as u64) << 56)
         | (bound_to_bits(bound) << 57)
         | (((age & AGE_MASK) as u64) << 59)
 }
 
 #[inline]
 fn data_depth(data: u64) -> i32 {
-    ((data >> 49) & 0xff) as i32 - 1
+    ((data >> 49) & 0x7f) as i32 - 1
 }
 
 #[inline]
@@ -175,6 +182,7 @@ fn unpack_data(data: u64) -> TTEntry {
         static_eval: ((data >> 33) & 0xffff) as u16 as i16,
         bound: bits_to_bound((data >> 57) & 0x3),
         best: unpack_move(data),
+        pv: (data >> 56) & 1 != 0,
     }
 }
 
@@ -259,6 +267,21 @@ impl TransTable {
         bound: Bound,
         best: Option<Move>,
     ) {
+        self.store_pv(key, depth, score, static_eval, bound, best, false)
+    }
+
+    /// `store` with the PV mark (see TTEntry::pv).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn store_pv(
+        &self,
+        key: u64,
+        depth: i32,
+        score: i32,
+        static_eval: Option<i32>,
+        bound: Bound,
+        best: Option<Move>,
+        pv: bool,
+    ) {
         let current_age = self.inner.current_age.load(Ordering::Relaxed);
         let bucket = self.bucket(key);
 
@@ -301,12 +324,12 @@ impl TransTable {
         let replace = !same_key
             || bound == Bound::Exact
             || data_age(victim_data) != current_age
-            || depth.clamp(0, 254) + 4 > data_depth(victim_data);
+            || depth.clamp(0, 126) + 4 > data_depth(victim_data);
 
         if replace {
             // Keep the old best move when the new search found none.
             let best = if same_key && best.is_none() { unpack_move(victim_data) } else { best };
-            let data = pack_data(depth, score, static_eval, bound, best, current_age);
+            let data = pack_data(depth, score, static_eval, bound, best, current_age, pv);
             let slot = &bucket.slots[victim];
             slot.data.store(data, Ordering::Relaxed);
             slot.key.store(key ^ data, Ordering::Relaxed);
@@ -591,7 +614,7 @@ mod tests {
         tt.store(key, 5, 10, Some(3), Bound::Exact, None);
         let slot = &tt.bucket(key).slots[0];
         // Simulate a torn write: data from another position, key word unchanged.
-        let other = pack_data(9, -500, None, Bound::Lower, None, 0);
+        let other = pack_data(9, -500, None, Bound::Lower, None, 0, false);
         slot.data.store(other, Ordering::Relaxed);
         assert!(tt.probe(key).is_none());
     }

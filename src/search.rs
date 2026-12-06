@@ -283,6 +283,9 @@ const ROOT_LMR_MIN_DEPTH: i32 = 5;
 const ROOT_LMR_MIN_INDEX: usize = 4;
 const ROOT_LMR_REDUCTION: i32 = 1;
 
+// LMR: a non-PV node that was a PV node earlier (TT mark) is reduced this much less (1/1024 ply).
+const TT_PV_LMR_1024: i32 = 1024;
+
 pub(crate) fn build_lmr_table() -> [[i32; LMR_MAX_MOVES]; LMR_MAX_DEPTH] {
     let mut table = [[0i32; LMR_MAX_MOVES]; LMR_MAX_DEPTH];
     for d in 1..LMR_MAX_DEPTH {
@@ -1667,6 +1670,8 @@ fn negamax_body(
     let excluded = search.excluded[ply];
     let tt_entry = engine.tt.probe(key);
     let mut tt_move = None;
+    // On the PV now or when last stored: such nodes are reduced less.
+    let tt_pv = pv_node || tt_entry.is_some_and(|e| e.pv);
 
     if let Some(entry) = tt_entry {
         diag!(TT_HIT, depth);
@@ -1910,13 +1915,14 @@ fn negamax_body(
                 }
                 if score >= probcut_beta {
                     diag!(PC_CUT, depth);
-                    engine.tt.store(
+                    engine.tt.store_pv(
                         key,
                         depth - 3,
                         score_to_tt(score, ply),
                         raw_static_eval,
                         Bound::Lower,
                         Some(mv),
+                        tt_pv,
                     );
                     return score;
                 }
@@ -2186,6 +2192,8 @@ fn negamax_body(
                 }
                 if pv_node {
                     r -= params.lmr_pv_node * crate::tunables::LMR_ONE;
+                } else if tt_pv {
+                    r -= TT_PV_LMR_1024;
                 }
                 // Reduce more when our static eval is not improving.
                 if !improving {
@@ -2335,13 +2343,14 @@ fn negamax_body(
                 if let (Some(ce), Some(ci)) = (corr_eval, corr_idx) {
                     update_correction(engine, board, &ci, depth, best, best_move, ce, Bound::Lower);
                 }
-                engine.tt.store(
+                engine.tt.store_pv(
                     key,
                     depth,
                     score_to_tt(alpha, ply),
                     raw_static_eval,
                     Bound::Lower,
                     best_move,
+                    tt_pv,
                 );
             }
             return alpha;
@@ -2372,7 +2381,7 @@ fn negamax_body(
     let tt_best = if bound == Bound::Upper { None } else { best_move };
     engine
         .tt
-        .store(key, depth, score_to_tt(best, ply), raw_static_eval, bound, tt_best);
+        .store_pv(key, depth, score_to_tt(best, ply), raw_static_eval, bound, tt_best, tt_pv);
 
     best
 }
