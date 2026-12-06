@@ -1958,7 +1958,7 @@ fn negamax_body(
                 let tt_score = score_from_tt(entry.score, ply);
                 if entry.best == Some(mv)
                     && matches!(entry.bound, Bound::Lower | Bound::Exact)
-                    && entry.depth as i32 >= depth - 3
+                    && entry.depth as i32 >= depth - crate::tunables::se_tt_depth_slack()
                     && tt_score.abs() < MATE_SCORE - MAX_PLY as i32
                 {
                     let singular_beta = tt_score - crate::tunables::se_margin_per_depth_16() * depth / 16;
@@ -1968,7 +1968,7 @@ fn negamax_body(
                     // it again: take it off here so it counts once.
                     let s = negamax(
                         board,
-                        (depth - 1) / 2 - in_check as i32,
+                        (depth - crate::tunables::se_verify_depth_offset()) / 2 - in_check as i32,
                         singular_beta - 1,
                         singular_beta,
                         ply,
@@ -1990,7 +1990,8 @@ fn negamax_body(
                     } else if singular_beta >= beta && beta - alpha <= 1 {
                         // Multi-cut: the TT move and at least one alternative
                         // both beat beta.
-                        return singular_beta;
+                        return singular_beta
+                            - (singular_beta - beta) * crate::tunables::se_multicut_blend_16() / 16;
                     } else if tt_score >= beta {
                         // Negative extension: not singular, and the TT score
                         // already beats beta, so an alternative likely cuts too.

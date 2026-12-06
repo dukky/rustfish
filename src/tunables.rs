@@ -67,6 +67,13 @@ tunables! {
     // Singular extensions: minimum depth; margin below the TT score in 1/16 cp per ply.
     se_min_depth, "SeMinDepth", 7, 4, 14;
     se_margin_per_depth_16, "SeMarginPerDepth16", 32, 8, 96;
+    // Singular extensions, measured one at a time (docs/provenance-review.md, item 3d): how many
+    // plies shallower than the node the TT entry may be; the verification search depth is
+    // (depth - SeVerifyDepthOffset) / 2; the multi-cut return moves from the singular beta
+    // towards beta by SeMultiCutBlend16 / 16.
+    se_tt_depth_slack, "SeTtDepthSlack", 3, 0, 8;
+    se_verify_depth_offset, "SeVerifyDepthOffset", 1, -2, 6;
+    se_multicut_blend_16, "SeMultiCutBlend16", 0, 0, 16;
     // ProbCut margin over beta.
     probcut_margin, "ProbcutMargin", 223, 80, 400;
     // SEE pruning: quiets below -margin * depth^2, captures below -margin * depth.
