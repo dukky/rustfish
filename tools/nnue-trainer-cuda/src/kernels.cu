@@ -667,7 +667,9 @@ extern "C" __global__ void quant_w1(const float *rest, int8_t *qw, float *wf, in
 // offsets in the range (bytes, < R).
 #define R 256
 #define RW (R / 32)
-#define LIST_WORDS (R * 32 / 4)
+// Each feature's list starts at a multiple of 4 bytes (backward_ft reads
+// four offsets per shared load): up to 3 padding bytes per feature.
+#define LIST_WORDS ((R * 32 + 3 * INPUTS) / 4)
 #define CSRW (INPUTS + LIST_WORDS)
 
 extern "C" __global__ void __launch_bounds__(256) plan_csr(const GSample *ss, const uint32_t *pairs, const int *range_start,
@@ -685,7 +687,8 @@ extern "C" __global__ void __launch_bounds__(256) plan_csr(const GSample *ss, co
         if (lane < s.n) atomicOr(&mask[s.f[pr & 1][lane] - b * INPUTS][r >> 5], 1u << (r & 31));
     }
     __syncthreads();
-    // Thread t: features 3t .. 3t + 2; exclusive scan of their counts.
+    // Thread t: features 3t .. 3t + 2; exclusive scan of their counts,
+    // each rounded up to a multiple of 4 (word-aligned list starts).
     int c[3], tot = 0;
 #pragma unroll
     for (int j = 0; j < 3; j++) {
@@ -693,7 +696,7 @@ extern "C" __global__ void __launch_bounds__(256) plan_csr(const GSample *ss, co
 #pragma unroll
         for (int q = 0; q < RW; q++) n += __popc(mask[3 * t + j][q]);
         c[j] = n;
-        tot += n;
+        tot += (n + 3) & ~3;
     }
     int x = tot;
 #pragma unroll
@@ -720,7 +723,7 @@ extern "C" __global__ void __launch_bounds__(256) plan_csr(const GSample *ss, co
                 lst[k++] = (uint8_t)(q * 32 + bit);
             }
         }
-        base += c[j];
+        base += (c[j] + 3) & ~3;
     }
 }
 
@@ -763,11 +766,26 @@ extern "C" __global__ void __launch_bounds__(1024) backward_ft(const GSample *ss
         int nw = ((cs[INPUTS - 1] >> 16) + 3) >> 2;
         for (int w = t; w < nw; w += 1024) sl[w] = cs[INPUTS + w];
         __syncthreads();
-        const uint8_t *lb = (const uint8_t *)sl;
 #pragma unroll
         for (int i = 0; i < FPW; i++) {
+            // The list starts word-aligned: four offsets per shared load
+            // (same adds in the same order).
             uint32_t oe = so[warp + 32 * i];
-            for (int k = oe & 0xffff, e = oe >> 16; k < e; k++) g[i] += sd[lb[k]][lane];
+            int k = oe & 0xffff, e = oe >> 16;
+            const uint32_t *lw = sl + (k >> 2);
+            for (; k + 4 <= e; k += 4) {
+                uint32_t w = *lw++;
+                g[i] += sd[w & 0xff][lane];
+                g[i] += sd[(w >> 8) & 0xff][lane];
+                g[i] += sd[(w >> 16) & 0xff][lane];
+                g[i] += sd[w >> 24][lane];
+            }
+            if (k < e) {
+                uint32_t w = *lw;
+                g[i] += sd[w & 0xff][lane];
+                if (k + 1 < e) g[i] += sd[(w >> 8) & 0xff][lane];
+                if (k + 2 < e) g[i] += sd[(w >> 16) & 0xff][lane];
+            }
         }
     }
     float *out = part + (size_t)blockIdx.y * INPUTS * H;

@@ -345,7 +345,7 @@ const WI: usize = 2048;
 /// Pairs per incidence-list range (kernels.cu `R`).
 const R: usize = 256;
 /// Words per range of the incidence lists (kernels.cu `CSRW`).
-const CSRW: usize = INPUTS + R * 32 / 4;
+const CSRW: usize = INPUTS + (R * 32 + 3 * INPUTS) / 4;
 /// Samples per output-layer gradient chunk (kernels.cu `CH`).
 const CH: usize = 256;
 
