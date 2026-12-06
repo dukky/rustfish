@@ -797,3 +797,4 @@
 {"base_sha": "18c3fc5b67e4e2280641a35c14f136cb158b8400", "branch": "search-behind-partial-r", "logged_at": "2026-12-06T10:19:08Z", "mode": "ltc", "outcome": "dispatched", "priority": {"rule": "front"}, "sha": "c67b57ef30944cce7b7255da00b30fc336cc8ebd", "test_id": "q-search-behind-partial-r-1206-1019"}
 {"branch": "trainer-speed-3", "logged_at": "2026-12-06T11:53:31Z", "mode": "speedup", "outcome": "requeued", "reason": "speedup merge refused: main moved"}
 {"branch": "trainer-speed-3", "logged_at": "2026-12-06T12:55:19Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "05228d8ab71adcdc962703c81b370d15698b2ae4"}
+{"branch": "audit-p0-fixes", "logged_at": "2026-12-06T12:56:23Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "fa17b5f5959f30e46f8cfbbb29330bacf6887771"}

@@ -7,10 +7,6 @@
     {
       "branch": "spsa1-long",
       "mode": "ltc"
-    },
-    {
-      "branch": "audit-p0-fixes",
-      "mode": "speedup"
     }
   ],
   "current": {
@@ -107,7 +103,8 @@
     "13039bc7f22637f73cf39488ef798c7b9cd8f512",
     "8a97863d4cdabb15eee1c705dc894caae6f12802",
     "e678f6b2252d7add5003a7987b13243734bd9da3",
-    "06e53e5633c70ddd8d4587d0286216f2c7697e79"
+    "06e53e5633c70ddd8d4587d0286216f2c7697e79",
+    "fa17b5f5959f30e46f8cfbbb29330bacf6887771"
   ],
   "cancel_sweep": [
     {
