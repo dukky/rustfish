@@ -20,6 +20,8 @@ results, strength chart) is on the dashboard, **https://rustfish-dash.dev.duk.im
 
 **GPU order (owner 6 Dec ~13:00: no rented GPU for now; be vigilant about ordering on limited hardware):** recipe round 1 (block3, ~18:00) -> **11:18 owner: speed work FIRST: block3 paused after arm S0 (SIGSTOP 182957, S0 trainer finishes ~11:35); GPU exclusive to trainer-speed-3 until it reports (~2-3 h), then block3 resumes (R1-R5), so round 1 ends later** -> **gen 16 starts ~19:30 on the fastest verified trainer**, with the round-1 recipe winner and the shape winner; later-verified speedups swapped in at a stage boundary / checkpoint resume -> recipe round 2 (final-stage arms: wdl-skip 2/4, lambda ramps, T80 rebalance) + kb32 after gen 16 (~Tue), feeding a gen 16 fine-tune or gen 17. Re-check this order at every result.
 
+**Ladder 6 Dec (18c3fc5, gen 15 + SPSA 2b3 stack): 3666 [3651, 3680]**, vs 3671 [3656, 3686] on 4f1199a (gen 14c) the day before: no measurable ladder gain from gen 15's +12.9 gate (5+0.05, self-play) and the +4.4 LTC stack. Both within the +-15 CI; self-play gains are known to compress against other engines. Implication: per-step gains of +5-13 in self-play are below what one ladder can resolve; judge strength trends by pooled ladders, and weight the bigger levers (H1536 +32 fixed nodes, search depth scaling) over small gates.
+
 **Resources now** (update with every change; idle > 15 min needs a reason, `docs/standing-rules.md` Prioritisation):
 
 | Resource | Now | ETA | Next (chained) |

@@ -9,13 +9,13 @@ now places on the CCRL Blitz list (single-CPU engines, best versions; numbers in
 |---|---|---|
 | Short term | 3400 | reached 2026-11-06 |
 | Mid term: top 100 | 3506 | reached 2026-11-13 (3562), now ~100 Elo clear |
-| Next | 3700 | ~30 Elo to go |
+| Next | 3700 | ~34 Elo to go |
 | Long term: top 10 | 3751 | #10 |
 
-rustfish measures **3671** (CCRL ladder 2026-12-05, CI 3656–3686, 440 games at
-120+1 against 11 CCRL-rated anchors from 3487 to 3773, main `4f1199a`: gen 14c net,
-the first trained partly on Leela Chess Zero test80 data; +23 over 3648 with gen 13 on
-2026-12-03). Ladders before 2026-11-21 19:00 used an anchor set mostly below rustfish
+rustfish measures **3666** (CCRL ladder 2026-12-06, CI 3651–3680, 440 games at
+120+1 against 11 CCRL-rated anchors from 3487 to 3773, main `18c3fc5`: gen 15 net, trained
+partly on Leela Chess Zero test80 data, plus a tuned search stack; 3671 on 2026-12-05 with
+gen 14c, the same within the error). Ladders before 2026-11-21 19:00 used an anchor set mostly below rustfish
 and read high; compare only ladders on the current set. History in `tests/ladder-log.jsonl`. In the first run of the
 2026-11-28 ladder the three Koivisto anchors stopped responding with tablebases
 set and forfeited every game (it read 3720); they were replayed without
@@ -30,7 +30,7 @@ Actions, so it never needs updating by hand; redeploy only when
 
 | | |
 |---|---|
-| Strength | **3671** CCRL Blitz (ladder 2026-12-05, CI 3656–3686); live on the dashboard |
+| Strength | **3666** CCRL Blitz (ladder 2026-12-06, CI 3651–3680); live on the dashboard |
 | Roadmap | [`plan.md`](plan.md) |
 | How changes are tested and merged | [`docs/development.md`](docs/development.md) |
 | Working on the code | [`AGENTS.md`](AGENTS.md), and [`docs/handoff.md`](docs/handoff.md) for a new agent |
