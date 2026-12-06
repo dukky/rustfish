@@ -6,36 +6,36 @@ This review covers the current `rustfish` codebase with emphasis on correctness 
 
 ### [P1] Castling rights can create a rook and panic on rookless FENs
 
-- File: [src/movegen.rs](/Users/andreasholley/dev/stockfish-challenge/src/movegen.rs):200
-- Related code: [src/main.rs](/Users/andreasholley/dev/stockfish-challenge/src/main.rs):500, [src/main.rs](/Users/andreasholley/dev/stockfish-challenge/src/main.rs):193
+- File: [src/movegen.rs](../../src/movegen.rs):200
+- Related code: [src/main.rs](../../src/main.rs):500, [src/main.rs](../../src/main.rs):193
 - Castling generation checks the castling-rights bit and intermediate-square conditions, but it does not verify that the rook is actually present on the rook square.
 - From a FEN such as `4k3/8/8/8/8/8/8/4K3 w K - 0 1`, the engine generates `O-O`, then panics when rook piece-list state is updated for a rook that does not exist.
 - This is both a correctness bug and a crash bug for arbitrary UCI positions.
 
 ### [P1] Repetition detection scans the wrong ancestor parity
 
-- File: [src/search.rs](/Users/andreasholley/dev/stockfish-challenge/src/search.rs):417
+- File: [src/search.rs](../../src/search.rs):417
 - The repetition scan starts from `rep_stack.len() - 2`, but the current node is already in the stack.
 - That means the first comparison is against the opposite-side position, and in common cases the root position is never checked.
 - Simple repetition draws and perpetual-check resources can be missed.
 
 ### [P1] Search ignores repetition history before the current root
 
-- Files: [src/search.rs](/Users/andreasholley/dev/stockfish-challenge/src/search.rs):510, [src/uci.rs](/Users/andreasholley/dev/stockfish-challenge/src/uci.rs):114
+- Files: [src/search.rs](../../src/search.rs):510, [src/uci.rs](../../src/uci.rs):114
 - `handle_position` replays moves onto the board but does not preserve position-history hashes.
 - `handle_go` seeds repetition tracking with only the current root hash.
 - Draws that depend on earlier game history are therefore invisible near the root.
 
 ### [P2] Quiescence loses mate-distance information
 
-- File: [src/search.rs](/Users/andreasholley/dev/stockfish-challenge/src/search.rs):1273
+- File: [src/search.rs](../../src/search.rs):1273
 - Qsearch TT probe/store uses mate-score normalization with `ply = 0` rather than the actual ply.
 - Qsearch mate returns are also not ply-aware.
 - This weakens mate ordering, mate-distance pruning, and TT consistency.
 
 ### [P3] Some exposed LMR tuning options are dead knobs
 
-- Files: [src/uci.rs](/Users/andreasholley/dev/stockfish-challenge/src/uci.rs):96, [src/main.rs](/Users/andreasholley/dev/stockfish-challenge/src/main.rs):728, [src/search.rs](/Users/andreasholley/dev/stockfish-challenge/src/search.rs):1137
+- Files: [src/uci.rs](../../src/uci.rs):96, [src/main.rs](../../src/main.rs):728, [src/search.rs](../../src/search.rs):1137
 - `LmrMinDepth`, `LmrMinMoveIndex`, `LmrExtraDepth`, and `LmrExtraMoveIndex` are exposed as UCI options.
 - The actual LMR condition still uses hard-coded thresholds.
 - That makes sweep results less trustworthy and wastes tuning time.
@@ -71,7 +71,7 @@ This review covers the current `rustfish` codebase with emphasis on correctness 
 ### Immediate
 
 1. Fix castling generation so it verifies rook presence before generating a castle move.
-2. Fix repetition scanning parity in [src/search.rs](/Users/andreasholley/dev/stockfish-challenge/src/search.rs).
+2. Fix repetition scanning parity in [src/search.rs](../../src/search.rs).
 3. Preserve game-history hashes across `position ... moves ...` so root repetition detection is correct.
 4. Make qsearch mate handling ply-aware on probe, store, and terminal returns.
 
