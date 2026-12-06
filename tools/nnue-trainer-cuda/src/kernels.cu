@@ -689,7 +689,26 @@ extern "C" __global__ void __launch_bounds__(HT, HGB) head_forward_g(const GSamp
             }
         }
         __syncthreads();
-        for (int g4 = t, it = 0; g4 < H / 4; g4 += HT, it++) {
+        // 4-column groups g4: full passes of HT threads, then the rest. When
+        // the rest is at most HT / 2 groups (H 1536: 128), two threads share
+        // a group, one per half of the samples (each sample's dacc is its own
+        // sum); the first also adds every sample's g c^2 term in order.
+        const int ng4 = H / 4, P = ng4 / HT, Rm = ng4 % HT;
+        for (int it = 0; it <= P; it++) {
+            int g4 = it * HT + t, s0 = 0, s1 = cnt, gwo = 1;
+            if (it == P) {
+                if (Rm == 0) break;
+                if (2 * Rm <= HT) {
+                    if (t >= 2 * Rm) break;
+                    int hh = t >= Rm;
+                    g4 = P * HT + t - hh * Rm;
+                    s0 = hh ? HG / 2 : 0;
+                    s1 = hh ? cnt : min(cnt, HG / 2);
+                    gwo = !hh;
+                } else if (t >= Rm) {
+                    break;
+                }
+            }
             int pi = 4 * g4, side = pi >= half, c0 = pi - side * half;
             float e[HG][4];
 #pragma unroll
@@ -701,7 +720,7 @@ extern "C" __global__ void __launch_bounds__(HT, HGB) head_forward_g(const GSamp
                 int k4 = *(const int *)(qb + (size_t)q * H + pi);
 #pragma unroll
                 for (int s = 0; s < HG; s++) {
-                    if (s < cnt) {
+                    if (s >= s0 && s < s1) {
                         float dq = dz1s[s][q];
 #pragma unroll
                         for (int u = 0; u < 4; u++) e[s][u] += dq * ((float)(int8_t)(k4 >> (8 * u)) * (1.0f / 64.0f));
@@ -710,7 +729,8 @@ extern "C" __global__ void __launch_bounds__(HT, HGB) head_forward_g(const GSamp
             }
 #pragma unroll
             for (int s = 0; s < HG; s++) {
-                if (s >= cnt) break;
+                if (s < s0) continue;
+                if (s >= s1) break;
                 const float *as = acc + (size_t)js[s] * 2 * H;
                 float gj = gs[s];
 #pragma unroll
@@ -727,9 +747,26 @@ extern "C" __global__ void __launch_bounds__(HT, HGB) head_forward_g(const GSamp
                         float m = __fmul_rn(cl, __fmaf_rn(wo[u], gj, gw));
                         d[u] = (x[u] > 0.f && x[u] < 1.f) ? __fmaf_rn(__fadd_rn(e[s][u], l1), cp, m) : 0.0f;
                         // backward_rest's output-weight term, same expression.
-                        if (pr) gwa[it][h2 * 4 + u] += gj * cl * cl;
+                        if (pr && gwo) gwa[it][h2 * 4 + u] += gj * cl * cl;
                     }
                     *(float4 *)(dacc + (size_t)js[s] * 2 * H + cc) = make_float4(d[0], d[1], d[2], d[3]);
+                }
+            }
+            if (pr && gwo) {
+                // Split group: the other half's samples' g c^2 terms, in order.
+                for (int s = s1; s < cnt; s++) {
+                    const float *as = acc + (size_t)js[s] * 2 * H;
+                    float gj = gs[s];
+#pragma unroll
+                    for (int h2 = 0; h2 < 2; h2++) {
+                        float4 a4 = *(const float4 *)(as + side * H + c0 + h2 * half);
+                        float x[4] = {a4.x, a4.y, a4.z, a4.w};
+#pragma unroll
+                        for (int u = 0; u < 4; u++) {
+                            float cl = fminf(fmaxf(x[u], 0.f), 1.f);
+                            gwa[it][h2 * 4 + u] += gj * cl * cl;
+                        }
+                    }
                 }
             }
         }
