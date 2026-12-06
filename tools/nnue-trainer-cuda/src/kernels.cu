@@ -220,9 +220,11 @@ extern "C" __global__ void __launch_bounds__(HT) head_forward(const GSample *ss,
         const float *src = w1 + H1 * nin;
         for (int k = t; k < HSMALL; k += HT) {
             float v = src[k];
-            hsm[k] = v;
             int r = k - H1;
-            if (r >= 0 && r < H2 * H1) w2p[r / H1][r % H1] = v;
+            if (r >= 0 && r < H2 * H1)
+                w2p[r / H1][r % H1] = v;
+            else
+                hsm[r < 0 ? k : k - H2 * H1] = v;
         }
         if (t == 0) {
             obs = ob[bk];
@@ -425,7 +427,9 @@ extern "C" __global__ void __launch_bounds__(HT, HGB) head_forward_g(const GSamp
     extern __shared__ float dsm[];
     const int nin = H, half = H / 2;
     float *in_s = dsm;  // [HG][nin]
-    __shared__ float hsm[HSMALL], w2p[H2][H1 + 1], obs, tgs[HG], lins[HG], gs[HG];
+    // hsm: the small head params without W2 (b1 | b2 | w3 | b3); W2 only in
+    // the padded w2p (keeps a block <= 32 KB at H 1536: 3 blocks per SM).
+    __shared__ float hsm[HSMALL - H2 * H1], w2p[H2][H1 + 1], obs, tgs[HG], lins[HG], gs[HG];
     __shared__ float z1s[HG][H1], dz2s[HG][H2], dz1s[HG][H1];
     __shared__ int js[HG];
     uint32_t gd = grp[blockIdx.x];
@@ -438,9 +442,11 @@ extern "C" __global__ void __launch_bounds__(HT, HGB) head_forward_g(const GSamp
         const float *src = w1 + H1 * nin;
         for (int k = t; k < HSMALL; k += HT) {
             float v = src[k];
-            hsm[k] = v;
             int r = k - H1;
-            if (r >= 0 && r < H2 * H1) w2p[r / H1][r % H1] = v;
+            if (r >= 0 && r < H2 * H1)
+                w2p[r / H1][r % H1] = v;
+            else
+                hsm[r < 0 ? k : k - H2 * H1] = v;
         }
         if (t == 0) obs = ob[bk];
     }
@@ -528,8 +534,7 @@ extern "C" __global__ void __launch_bounds__(HT, HGB) head_forward_g(const GSamp
         __syncthreads();
         if (warp < cnt) {
             const int s = warp, j = js[s];
-            const float *w2 = b1 + H1, *b2 = w2 + H2 * H1, *w3 = b2 + H2, *b3 = w3 + H2;
-            (void)w2;
+            const float *b2 = b1 + H1, *w3 = b2 + H2, *b3 = w3 + H2;
             float z1 = (lane < H1) ? z1s[s][lane] : 0.f;
             float z2 = b2[lane];
             const int ka = hd == 3 ? H1 - 1 : H1;
