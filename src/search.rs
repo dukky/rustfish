@@ -283,6 +283,11 @@ const ROOT_LMR_MIN_DEPTH: i32 = 5;
 const ROOT_LMR_MIN_INDEX: usize = 4;
 const ROOT_LMR_REDUCTION: i32 = 1;
 
+// Graded LMR re-search (see the move loop): margins in cp over alpha.
+const LMR_RE_DEEPER_MARGIN: i32 = 64;
+const LMR_RE_DEEPER_MIN_DEPTH: i32 = 6;
+const LMR_RE_SHALLOWER_MARGIN: i32 = 6;
+
 pub(crate) fn build_lmr_table() -> [[i32; LMR_MAX_MOVES]; LMR_MAX_DEPTH] {
     let mut table = [[0i32; LMR_MAX_MOVES]; LMR_MAX_DEPTH];
     for d in 1..LMR_MAX_DEPTH {
@@ -2233,11 +2238,27 @@ fn negamax_body(
                 reduced || !cut_node,
             );
 
+            // Re-search depth graded by how far the reduced search beat alpha:
+            // a clear beat earns one ply more than the normal depth, a bare
+            // beat after a large reduction one ply less (still deeper than the
+            // reduced search, which it then replaces).
+            let lmr_new_depth = if reduced && score > alpha {
+                let over = score - alpha;
+                if over > LMR_RE_DEEPER_MARGIN && depth >= LMR_RE_DEEPER_MIN_DEPTH {
+                    depth
+                } else if over <= LMR_RE_SHALLOWER_MARGIN && reduction >= 3 {
+                    depth - 2
+                } else {
+                    depth - 1
+                }
+            } else {
+                depth - 1
+            };
             if reduced && score > alpha {
                 diag!(LMR_RE, depth);
                 score = -negamax(
                     board,
-                    depth - 1,
+                    lmr_new_depth,
                     -alpha - 1,
                     -alpha,
                     ply + 1,
@@ -2259,7 +2280,7 @@ fn negamax_body(
                 diag!(PVS_RE, depth);
                 score = -negamax(
                     board,
-                    depth - 1,
+                    lmr_new_depth.max(depth - 1),
                     -beta,
                     -alpha,
                     ply + 1,
