@@ -184,6 +184,95 @@ extern "C" __global__ void forward_half(const GSample *ss, const uint32_t *order
     forward_impl(ss, order, wt, rest, acc, gout, loss, H, buckets, hd, dacc, hin8);
 }
 
+// Grouped pairwise heads (H % 512 == 0): the forward per block of FG
+// consecutive samples (in `order`) x one side x one pair of 128-column
+// slices (k and k + H/256: the pw_n partners). Warp = (sample, slice), lane
+// = 4 columns: the same per-lane sums, linear-output terms and warp tree as
+// forward's warp side * H/128 + c/128, whose result goes to red[sample]
+// [that warp] (head_forward_g adds the H/64 of them in warp order, as
+// forward's thread 0 did); the head input bytes as in forward. FG samples
+// of one king bucket read the same columns of mostly the same rows, so
+// many row loads hit L1 instead of L2.
+#ifndef FG
+#define FG 8
+#endif
+template <typename W>
+__device__ __forceinline__ void forward_g_impl(const GSample *ss, const uint32_t *order, const W *wt, const float *rest,
+                                               float *acc, float *red, uint8_t *hin8, int H, int buckets, int n) {
+    int nk = H / 256, side = blockIdx.y / nk, k = blockIdx.y % nk;
+    int warp = threadIdx.x >> 5, lane = threadIdx.x & 31, s = warp >> 1, hi = warp & 1;
+    __shared__ uint32_t fs[FG][16];
+    __shared__ int ns[FG], bk[FG], smp[FG];
+    __shared__ float4 ex[FG][32];
+    if (threadIdx.x < FG * 16) {
+        int u = threadIdx.x / 16, l = threadIdx.x % 16, g = blockIdx.x * FG + u;
+        if (g < n) {
+            int j = order[g];
+            fs[u][l] = ((const uint32_t *)ss[j].f[side])[l];
+            if (l == 0) {
+                ns[u] = ss[j].n;
+                bk[u] = ss[j].bucket;
+                smp[u] = j;
+            }
+        }
+    }
+    __syncthreads();
+    int half = H / 2, c = k * 128 + hi * half + lane * 4;
+    bool ok = blockIdx.x * FG + s < n;
+    float4 a = make_float4(0.f, 0.f, 0.f, 0.f);
+    float part = 0.0f;
+    int sample = ok ? smp[s] : 0;
+    if (ok) {
+        const float *ftb = rest, *ow = rest + H;
+        const uint16_t *feats = (const uint16_t *)fs[s];
+        int nf = ns[s];
+        a = *(const float4 *)(ftb + c);
+        int i = 0;
+        for (; i + 4 <= nf; i += 4) {
+            float4 w0 = row4(wt, (size_t)feats[i] * H + c);
+            float4 w1 = row4(wt, (size_t)feats[i + 1] * H + c);
+            float4 w2 = row4(wt, (size_t)feats[i + 2] * H + c);
+            float4 w3 = row4(wt, (size_t)feats[i + 3] * H + c);
+            a.x += w0.x; a.y += w0.y; a.z += w0.z; a.w += w0.w;
+            a.x += w1.x; a.y += w1.y; a.z += w1.z; a.w += w1.w;
+            a.x += w2.x; a.y += w2.y; a.z += w2.z; a.w += w2.w;
+            a.x += w3.x; a.y += w3.y; a.z += w3.z; a.w += w3.w;
+        }
+        for (; i < nf; i++) {
+            float4 w = row4(wt, (size_t)feats[i] * H + c);
+            a.x += w.x; a.y += w.y; a.z += w.z; a.w += w.w;
+        }
+        *(float4 *)(acc + ((size_t)sample * 2 + side) * H + c) = a;
+        const float *w = ow + bk[s] * 2 * H + side * H + c;
+        float x0 = fminf(fmaxf(a.x, 0.f), 1.f), x1 = fminf(fmaxf(a.y, 0.f), 1.f), x2 = fminf(fmaxf(a.z, 0.f), 1.f),
+              x3 = fminf(fmaxf(a.w, 0.f), 1.f);
+        const float wv[4] = {w[0], w[1], w[2], w[3]};
+        part = x0 * x0 * wv[0] + x1 * x1 * wv[1] + x2 * x2 * wv[2] + x3 * x3 * wv[3];
+    }
+    for (int o = 16; o; o >>= 1) part += __shfl_down_sync(0xffffffff, part, o);
+    if (ok && lane == 0) red[(size_t)sample * (H / 64) + side * (H / 128) + c / 128] = part;
+    if (hi) ex[s][lane] = a;
+    __syncthreads();
+    if (ok && !hi) {
+        float4 p = ex[s][lane];
+        uchar4 o = make_uchar4((uint8_t)pw_n(a.x, p.x), (uint8_t)pw_n(a.y, p.y), (uint8_t)pw_n(a.z, p.z),
+                               (uint8_t)pw_n(a.w, p.w));
+        *(uchar4 *)(hin8 + (size_t)sample * H + side * half + c) = o;
+    }
+}
+
+extern "C" __global__ void __launch_bounds__(FG * 64) forward_g(const GSample *ss, const uint32_t *order, const float *wt,
+                                                               const float *rest, float *acc, float *red, uint8_t *hin8,
+                                                               int H, int buckets, int n) {
+    forward_g_impl(ss, order, wt, rest, acc, red, hin8, H, buckets, n);
+}
+
+extern "C" __global__ void __launch_bounds__(FG * 64) forward_g_half(const GSample *ss, const uint32_t *order,
+                                                                    const __half *wt, const float *rest, float *acc,
+                                                                    float *red, uint8_t *hin8, int H, int buckets, int n) {
+    forward_g_impl(ss, order, wt, rest, acc, red, hin8, H, buckets, n);
+}
+
 // ---------------------------------------------------------------- head forward (--head)
 
 // After `forward` (accumulators in acc, the linear output's sum in gout):
@@ -413,7 +502,7 @@ extern "C" __global__ void __launch_bounds__(HT, HGB) head_forward_g(const GSamp
                                                                 const int8_t *qw, float *gout, float *loss,
                                                                 float *hs, uint8_t *hin8, float *dacc, int H,
                                                                 int buckets, int hd, float l1, const uint32_t *hord,
-                                                                const uint32_t *grp) {
+                                                                const uint32_t *grp, const float *red) {
     int t = threadIdx.x, lane = t & 31, warp = t >> 5;
     const int nwarps = HT / 32;
     extern __shared__ float dsm[];
@@ -441,7 +530,14 @@ extern "C" __global__ void __launch_bounds__(HT, HGB) head_forward_g(const GSamp
             int j = hord[g0 + t];
             js[t] = j;
             tgs[t] = ss[j].target;
-            lins[t] = gout[j];
+            if (red) {
+                // forward_g's warp sums, added in warp order (as forward).
+                float sum = 0;
+                for (int i = 0; i < H / 64; i++) sum += red[(size_t)j * (H / 64) + i];
+                lins[t] = sum;
+            } else {
+                lins[t] = gout[j];
+            }
         }
     }
     __syncthreads();
