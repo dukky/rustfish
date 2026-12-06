@@ -298,6 +298,25 @@ monthly, whichever comes first:
 4. **Re-tune** eval weights after any large search change, since tuned values
    drift as search changes.
 
+## Paired ladder deltas
+
+`python3 scripts/ci.py ladder-delta --old <sha> --new <sha> [--tc 40+0.4]
+[--games-per-anchor 96] [--anchors a,b,c]` measures how much stronger one build
+is than another against the CCRL anchors, with a much tighter CI than two
+independent ladders. It dispatches `ccrl-ladder.yml` twice with one shared
+`seed` input (and `engine_ref` = each sha), each on half the foreground, so
+every shard plays the same openings, colours and anchors in both runs. Each
+run's `ccrl-ladder-results` artifact carries `games.jsonl` (one line per game:
+shard, game index `<round>.<1|2>`, anchor, opening, colour, result).
+`scripts/ladder_delta.py compare` pairs the games, fails loudly if a pair's
+anchor, opening or colour differ, and reports new - old with a 95% CI from a
+bootstrap over game pairs (stratified by anchor, both ratings refitted per
+replicate; anchor CCRL errors cancel), each run's own rating, the correlation
+of paired results and the unpaired CI for comparison. Default anchors: those
+within +-120 CCRL of our ~3666 (`CURRENT_CCRL` in ladder_delta.py; update it as
+we improve). Results land in `tmp/ladder-delta/<seed>/delta.json`.
+Without `seed`/`engine_ref` the workflow behaves as before (seed = run id).
+
 ## Syzygy tablebases in CI
 
 Both measurement workflows can play with Syzygy 3-4-5 (WDL+DTZ, 290 files,

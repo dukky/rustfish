@@ -5,7 +5,10 @@ name: CCRL ladder
 # merge queue every few merges (`test_id` set): then the report job also
 # appends the result to tests/ladder-log.jsonl on main and calls the queue back.
 
-run-name: "CCRL ladder ${{ inputs.test_id }}"
+# A seeded run (ci.py ladder-delta) gets "seed <seed> <engine_ref>" in its title
+# so the two runs of a delta can be found; queue runs have no seed, so their
+# title stays "CCRL ladder <test_id>" (queue.py find_result matches it exactly).
+run-name: "CCRL ladder ${{ inputs.test_id }}${{ inputs.seed != '' && format(' seed {0} {1}', inputs.seed, inputs.engine_ref) || '' }}"
 
 on:
   workflow_dispatch:
@@ -35,6 +38,12 @@ on:
         description: "Syzygy 3-4-5 for every engine (rustfish and each anchor that has a SyzygyPath option), as CCRL plays"
         type: boolean
         default: false
+      seed:
+        description: "fastchess -srand base (each shard appends its index). Empty = the run id. Two runs with the same seed, anchors, tc and games_per_anchor play the same openings and colours per shard (scripts/ladder_delta.py)"
+        default: ""
+      engine_ref:
+        description: "Git ref or sha to build as the tested rustfish. Empty = the dispatched ref"
+        default: ""
 
 permissions:
   contents: write   # append to tests/ladder-log.jsonl when started by the queue
@@ -52,8 +61,21 @@ jobs:
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
       rounds: ${{ steps.plan.outputs.rounds }}
+      engine_sha: ${{ steps.engine.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
+      # Resolve engine_ref once, so every play job builds the same commit even
+      # if a branch moves during the run.
+      - id: engine
+        env:
+          ENGINE_REF: ${{ inputs.engine_ref }}
+        run: |
+          if [ -n "$ENGINE_REF" ]; then
+            git fetch -q --depth 1 origin "$ENGINE_REF"
+            echo "sha=$(git rev-parse FETCH_HEAD)" >> "$GITHUB_OUTPUT"
+          else
+            echo "sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          fi
       # With tb: make sure the shared tablebase cache entry exists (download
       # once, md5-verified) so the play jobs only restore it.
       - id: tbcache
@@ -111,13 +133,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: actions/checkout@v4
+        if: inputs.engine_ref != ''
+        with:
+          ref: ${{ needs.plan.outputs.engine_sha }}
+          path: engine-src
+
       - name: Build rustfish
         env:
           RUSTFLAGS: -C target-cpu=native
+          SRC: ${{ inputs.engine_ref != '' && 'engine-src' || '.' }}
         run: |
-          cargo build --release
-          printf 'uci\nisready\nposition startpos\ngo depth 4\nquit\n' | ./target/release/rustfish | tail -1
-          mkdir -p engines && cp target/release/rustfish engines/rustfish
+          (cd "$SRC" && cargo build --release)
+          printf 'uci\nisready\nposition startpos\ngo depth 4\nquit\n' | "$SRC/target/release/rustfish" | tail -1
+          mkdir -p engines && cp "$SRC/target/release/rustfish" engines/rustfish
 
       - uses: actions/setup-go@v5
         if: matrix.kind == 'go'
@@ -194,7 +223,7 @@ jobs:
           OPTIONS: ${{ matrix.options }}
           ROUNDS: ${{ needs.plan.outputs.rounds }}
           TC: ${{ inputs.tc }}
-          SEED: ${{ github.run_id }}${{ matrix.shard }}
+          SEED: ${{ inputs.seed || github.run_id }}${{ matrix.shard }}
           TB: ${{ inputs.tb }}
         run: |
           # Syzygy (input tb): both arrays stay empty when it is off.
@@ -252,7 +281,7 @@ jobs:
           if-no-files-found: warn
 
   report:
-    needs: play
+    needs: [plan, play]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -263,9 +292,12 @@ jobs:
           path: games
           merge-multiple: true
       - name: Fit rating
+        env:
+          ENGINE_SHA: ${{ needs.plan.outputs.engine_sha }}
+          SEED: ${{ inputs.seed }}
         run: |
           {
-            echo "Commit \`${GITHUB_SHA::7}\`, tc ${{ inputs.tc }}, book $BOOK."
+            echo "Commit \`${ENGINE_SHA::7}\`, tc ${{ inputs.tc }}, book $BOOK${SEED:+, seed $SEED}."
             if [ "${{ inputs.tb }}" = true ]; then
               echo
               echo "Syzygy 3-4-5 for rustfish and every anchor with a SyzygyPath option (see the play jobs' warnings for any without)."
@@ -275,12 +307,17 @@ jobs:
           python3 scripts/ccrl_ladder.py --anchors "${{ inputs.anchors_file }}" \
             --summary "$GITHUB_STEP_SUMMARY" --json results.json games/*.pgn
           cat games/*.pgn > all-games.pgn
+          # One line per game (shard, game index, anchor, opening, colour,
+          # result) for paired deltas; never fails the report.
+          python3 scripts/ladder_delta.py extract games/*.pgn > games.jsonl \
+            || echo "::warning::games.jsonl extraction failed"
       - uses: actions/upload-artifact@v4
         with:
           name: ccrl-ladder-results
           path: |
             results.json
             all-games.pgn
+            games.jsonl
       - name: Log the result and call the queue back
         if: ${{ always() && inputs.test_id != '' }}
         env:

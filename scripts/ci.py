@@ -5,6 +5,9 @@
                   every wave to a verdict, append it to tests/sprt-log.jsonl
   ladder          dispatch the CCRL ladder on main, wait, append the rating
                   to tests/ladder-log.jsonl
+  ladder-delta    play two builds through the same seeded CCRL ladder (same
+                  openings, colours and anchors per game) and report the paired
+                  Elo difference new - old (scripts/ladder_delta.py)
   status          show recent SPRT / ladder runs
 
 Examples:
@@ -17,6 +20,7 @@ Examples:
   python3 scripts/ci.py sprt my-net --nodes 200000          # DIAGNOSTIC: fixed nodes per move
   python3 scripts/ci.py sprt main --ltc --gainer --tb cand  # TB gain: main+Syzygy vs main
   python3 scripts/ci.py ladder --tb                         # ladder, Syzygy 3-4-5 for all engines
+  python3 scripts/ci.py ladder-delta --old <sha> --new <sha> --tc 40+0.4   # paired delta
   python3 scripts/ci.py sprt lazy-smp --threads 4           # SMP: both engines at Threads=4
   python3 scripts/ci.py sprt lazy-smp --base lazy-smp --threads 4 --base-threads 1  # scaling
 
@@ -246,6 +250,67 @@ def cmd_ladder(args):
           f"{res['games']} games; logged to tests/ladder-log.jsonl")
 
 
+def cmd_ladder_delta(args):
+    """Two ladder runs with one shared seed, then the paired delta."""
+    import random
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import ladder_delta
+    anchors_file = os.path.join(ROOT, LADDER_ANCHORS["anchors_file"])
+    anchors = args.anchors or ",".join(ladder_delta.delta_anchors(anchors_file))
+    print(f"anchors: {anchors}")
+    if args.games_per_anchor % 4:
+        sys.exit("--games-per-anchor must be a multiple of 4 (2 shards x 2 colours)")
+    old, new = git("rev-parse", args.old), git("rev-parse", args.new)
+    seed = args.seed or str(random.randrange(10 ** 8, 10 ** 9))
+    # Both runs at once, each on half the foreground, so together they fit
+    # beside the background lane like one ladder.
+    par = max(1, FOREGROUND // 2)
+    runs = {}
+    for name, sha in (("old", old), ("new", new)):
+        gh("workflow", "run", "ccrl-ladder.yml", "--ref", args.workflow_ref,
+           "-f", f"engine_ref={sha}", "-f", f"seed={seed}", "-f", f"tc={args.tc}",
+           "-f", f"games_per_anchor={args.games_per_anchor}", "-f", f"anchors={anchors}",
+           "-f", f"anchors_file={LADDER_ANCHORS['anchors_file']}", "-f", f"max_parallel={par}",
+           *(["-f", "tb=true"] if args.tb else []), capture=False)
+    for name, sha in (("old", old), ("new", new)):
+        title = f"seed {seed} {sha}"
+        for _ in range(20):
+            found = runs_titled("ccrl-ladder.yml", title)
+            if found:
+                runs[name] = found[0]
+                break
+            time.sleep(15)
+        else:
+            sys.exit(f"could not find the {name} run ({title})")
+        print(f"{name} {sha[:7]}: {runs[name]['url']}")
+    for name in ("old", "new"):
+        wait_for_run(runs[name]["databaseId"])
+    out_dir = os.path.join(ROOT, "tmp", "ladder-delta", seed)
+    paths = {}
+    for name in ("old", "new"):
+        d = os.path.join(out_dir, name)
+        os.makedirs(d, exist_ok=True)
+        res = subprocess.run(["gh", "run", "download", str(runs[name]["databaseId"]),
+                              "-n", "ccrl-ladder-results", "-D", d], cwd=ROOT,
+                             capture_output=True, text=True)
+        paths[name] = os.path.join(d, "games.jsonl")
+        if res.returncode != 0 or not os.path.exists(paths[name]):
+            sys.exit(f"\n{name} run has no games.jsonl: {runs[name]['url']}\n{res.stderr}")
+    with open(os.path.join(ROOT, LADDER_ANCHORS["anchors_file"])) as fh:
+        ccrl = {a["name"]: a["ccrl"] for a in json.load(fh)["anchors"]}
+    print()
+    res = ladder_delta.compare(ladder_delta.load(paths["old"]), ladder_delta.load(paths["new"]), ccrl)
+    ladder_delta.report(res)
+    res.update(old=dict(res["old"], sha=old, url=runs["old"]["url"]),
+               new=dict(res["new"], sha=new, url=runs["new"]["url"]), seed=seed, tc=args.tc,
+               anchors=anchors, games_per_anchor=args.games_per_anchor,
+               logged_at=datetime.datetime.now().strftime("%Y%m%d-%H%M%S"))
+    with open(os.path.join(out_dir, "delta.json"), "w") as fh:
+        json.dump(res, fh, indent=1, sort_keys=True)
+        fh.write("\n")
+    print(f"written to {os.path.relpath(out_dir, ROOT)}/delta.json")
+
+
 def cmd_status(_args):
     for wf in ("sprt.yml", "ccrl-ladder.yml"):
         print(f"== {wf}")
@@ -292,6 +357,18 @@ def main():
     lp.add_argument("--tc", default="120+1")
     lp.add_argument("--tb", action="store_true", help="Syzygy 3-4-5 for rustfish and every anchor")
     lp.set_defaults(func=cmd_ladder)
+
+    dp = sub.add_parser("ladder-delta", help="paired delta between two builds on one seeded ladder")
+    dp.add_argument("--old", required=True, help="baseline sha or ref (must be pushed)")
+    dp.add_argument("--new", required=True, help="candidate sha or ref (must be pushed)")
+    dp.add_argument("--tc", default="40+0.4")
+    dp.add_argument("--games-per-anchor", type=int, default=96)
+    dp.add_argument("--anchors", help="comma-separated; default: anchors within +-120 CCRL of ~3666")
+    dp.add_argument("--seed", help="fastchess seed shared by both runs (default: random)")
+    dp.add_argument("--tb", action="store_true", help="Syzygy 3-4-5 for every engine")
+    dp.add_argument("--workflow-ref", default="main",
+                    help="branch whose ccrl-ladder.yml runs (to try a workflow change before it lands)")
+    dp.set_defaults(func=cmd_ladder_delta)
 
     st = sub.add_parser("status")
     st.set_defaults(func=cmd_status)
