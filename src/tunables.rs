@@ -68,7 +68,7 @@ tunables! {
     se_min_depth, "SeMinDepth", 7, 4, 14;
     se_margin_per_depth_16, "SeMarginPerDepth16", 32, 8, 96;
     // Net eval divisor in sixteenths (32 = 2.0 = NNUE_EVAL_DIV): the search's eval scale.
-    nnue_eval_div_16, "NnueEvalDiv16", 32, 16, 64;
+    nnue_eval_div_16, "NnueEvalDiv16", 24, 16, 64;
     // ProbCut margin over beta.
     probcut_margin, "ProbcutMargin", 223, 80, 400;
     // SEE pruning: quiets below -margin * depth^2, captures below -margin * depth.
