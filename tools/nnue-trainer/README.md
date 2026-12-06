@@ -40,6 +40,23 @@ $T shuffle-check --data packed/ --shuffle-buffer 16777216           # loader spe
 
 Plain `.bin` files without `--shuffle-buffer` still use the old pool feed.
 
+## Recipe options (off by default; the CUDA trainer shares them)
+
+- `--lambda-end X`: lambda (the result weight in the target) moves linearly
+  in positions seen from `--lambda` to `X` over the run; the epoch line logs
+  the current value. Validation loss keeps using `--lambda`, so val losses
+  stay comparable across arms.
+- `--wdl-skip S`: the loader drops a position with probability
+  `min(1, S * d^3)`, `d = |result - sigmoid(score / 400)|` (how strongly the
+  game result contradicts the stored score), and refills the batch. Its own
+  RNG stream (from `--seed`), so the run is deterministic and shuffle /
+  mirror draws are unchanged; `seen` and `--epoch-size` count kept
+  positions. The epoch line logs the dropped fraction.
+- `buckets --data D... [--source LABEL] [--max-per-file N] [--wdl-skip 1,2,4]
+  [--threads N]`: the distribution over the 8 output (material) buckets per
+  file, per source and overall (the trainer's bucket function), with the
+  W/D/L mix and the expected `--wdl-skip` drop fraction per strength.
+
 ## Speed (batch kernels, `src/batch.rs`)
 
 The forward pass runs by samples over 64-float column tiles of a tile-major
