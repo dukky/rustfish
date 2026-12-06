@@ -261,6 +261,8 @@ def cmd_ladder_delta(args):
     if args.games_per_anchor % 4:
         sys.exit("--games-per-anchor must be a multiple of 4 (2 shards x 2 colours)")
     old, new = git("rev-parse", args.old), git("rev-parse", args.new)
+    if old == new:  # the two runs are told apart by their titles ("seed <seed> <sha>")
+        sys.exit("--old and --new are the same commit")
     seed = args.seed or str(random.randrange(10 ** 8, 10 ** 9))
     # Both runs at once, each on half the foreground, so together they fit
     # beside the background lane like one ladder.
