@@ -32,6 +32,8 @@ results, strength chart) is on the dashboard, **https://rustfish-dash.dev.duk.im
 
 **CI 6 Dec 13:17:** `search-behind-partial-r` LTC **H0 -3.26 [-9.26, 2.74]** (2664 g): partial-root-move change closed (its +12.9 at 50k nodes didn't survive real clocks). `trainer-speed-3` and `audit-p0-fixes` merged as speedups. **`tt-own-constants` nonreg: needs-human (rebase conflict)**: rebase after the usage reset, together with the tt.rs provenance comment. Next: `spsa1-long` LTC.
 
+**H1536 real-clock STC (laptop, 10+0.1, both engines from main 18c3fc5): H0, -0.32 +/- 8.21 (2186 g, ended ~14:00).** Same as 27 Nov: the +31.8 at 200k nodes is eaten by its ~13% NPS cost (the FT, ~38 MB, overflows L3). **Gen 16 = H1024.** H1536 reopens only with a smaller in-memory FT (i8 FT storage or similar; needs its own test) or a new GPU making it cheap to train and a long-TC case. Laptop: NMP test and recipe-games launcher resumed automatically.
+
 **Resources now** (update with every change; idle > 15 min needs a reason, `docs/standing-rules.md` Prioritisation):
 
 | Resource | Now | ETA | Next (chained) |
