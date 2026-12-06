@@ -1,6 +1,20 @@
 {
-  "pending": [],
-  "current": null,
+  "pending": [
+    {
+      "branch": "search-depth-caplmr",
+      "mode": "stcm"
+    }
+  ],
+  "current": {
+    "branch": "search-depth-histprune",
+    "mode": "stcm",
+    "test_id": "q-search-depth-histprune-1206-1945",
+    "sha": "ab480a14a5bd36d8bb4bb5b89b293308b56a194b",
+    "base_sha": "f3844951deea6129846b1ee8accbcd519497e74d",
+    "started": "2026-12-06T19:45:06Z",
+    "bench": 222103,
+    "evalhash": "248c85c4a1cc6558"
+  },
   "check_base": "169dcea743a01921d4792e76464759006fd85e8c",
   "merges_since_check": 3,
   "merges_since_ladder": 3,
