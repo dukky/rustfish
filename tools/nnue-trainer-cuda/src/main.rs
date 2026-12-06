@@ -347,10 +347,13 @@ const R: usize = 256;
 const CSRW: usize = INPUTS + R * 32 / 4;
 /// Samples per output-layer gradient chunk (kernels.cu `CH`).
 const CH: usize = 256;
+/// forward_s: staged rows per block (kernels.cu `FSM`; 64 bytes each).
+const FSM: usize = 448;
 
 struct Kernels {
     forward: Handle,
     forward_half: Handle,
+    forward_s: Handle,
     to_half: Handle,
     quant_w1: Handle,
     head_forward: Handle,
@@ -408,6 +411,11 @@ struct GpuTrainer {
     /// Pairwise heads with H % 512 == 0: head_forward_g (groups of HG
     /// samples of one output bucket); `NNUE_CUDA_NO_HG=1` keeps head_forward.
     grouped: bool,
+    /// Grouped heads with --half: forward_s (row slices staged per range in
+    /// shared memory) and its 4-column linear-output terms;
+    /// `NNUE_CUDA_NO_FS=1` keeps forward.
+    fs: bool,
+    lp: DBuf<f32>,
     /// Pairwise heads: W1 as int8 (q_w1 * 64), natural and lane-major
     /// (quant_w1, every batch).
     qw: DBuf<u8>,
@@ -478,6 +486,7 @@ impl GpuTrainer {
         let k = Kernels {
             forward: get("forward"),
             forward_half: get("forward_half"),
+            forward_s: get("forward_s"),
             to_half: get("to_half"),
             quant_w1: get("quant_w1"),
             head_forward: get("head_forward"),
@@ -500,6 +509,7 @@ impl GpuTrainer {
         let prest_stride = sh.buckets * 2 * h + 2 * h + sh.buckets;
         let nf = INPUTS * h;
         let grouped = sh.hd >= 2 && h % 512 == 0 && std::env::var_os("NNUE_CUDA_NO_HG").is_none();
+        let fs = grouped && cfg.half && std::env::var_os("NNUE_CUDA_NO_FS").is_none();
         let lazy = cfg.wd_active && std::env::var_os("NNUE_CUDA_NO_LAZY").is_none();
         let (mut stream, mut copy) = (std::ptr::null_mut(), std::ptr::null_mut());
         // CU_STREAM_NON_BLOCKING (1): no implicit sync with the null stream.
@@ -534,6 +544,8 @@ impl GpuTrainer {
             hin: DBuf::new(if sh.hd > 0 && !grouped { b * sh.head_in() } else { 0 }),
             hin8: DBuf::new(if grouped { b * sh.head_in() } else { 0 }),
             grouped,
+            fs,
+            lp: DBuf::new(if fs { b * h / 2 } else { 0 }),
             qw: DBuf::new(if sh.hd >= 2 { 2 * sh.buckets * H1 * sh.head_in() } else { 0 }),
             wf: DBuf::new(if sh.hd == 1 { 2 * sh.buckets * H1 * sh.head_in() } else { 0 }),
             phead: DBuf::new(if sh.hd > 0 { chunks * sh.buckets * sh.head_len() } else { 0 }),
@@ -861,10 +873,18 @@ impl Backend for GpuTrainer {
             let nq = sh.buckets * H1 * sh.head_in();
             launch(k.quant_w1, (nq.div_ceil(256) as u32, 1), 256, st, &[P(self.pr.ptr), P(self.qw.ptr), P(self.wf.ptr), I(hi), I(bi), I(hd)]);
         }
-        mark(1);
-        // Grouped pairwise head: forward also writes the head input bytes.
-        let fh8 = if grouped { self.hin8.ptr } else { 0 };
-        launch(fwd, (n as u32, 1), (h / 2) as u32, st, &[P(sl.ss.ptr), P(sl.order.ptr), P(wt), P(self.pr.ptr), P(self.acc.ptr), P(self.gout.ptr), P(sl.loss.ptr), I(hi), I(bi), I(hd), P(self.dacc.ptr), P(fh8)]);
+        if self.fs {
+            // The incidence lists first (forward_s reads which features each
+            // range has); counted in quant_w1's time by the profiler.
+            launch(k.plan_csr, (nr as u32, 1), 256, st, &[P(sl.ss.ptr), P(sl.pairs.ptr), P(sl.rs.ptr), P(sl.rb.ptr), P(self.csr.ptr)]);
+            mark(1);
+            launch_sh(k.forward_s, ((h / 32) as u32, nr as u32), 256, (FSM * 64) as u32, st, &[P(sl.ss.ptr), P(sl.pairs.ptr), P(sl.rs.ptr), P(self.csr.ptr), P(wt), P(self.pr.ptr), P(self.acc.ptr), P(self.lp.ptr), P(self.hin8.ptr), I(hi)]);
+        } else {
+            mark(1);
+            // Grouped pairwise head: forward also writes the head input bytes.
+            let fh8 = if grouped { self.hin8.ptr } else { 0 };
+            launch(fwd, (n as u32, 1), (h / 2) as u32, st, &[P(sl.ss.ptr), P(sl.order.ptr), P(wt), P(self.pr.ptr), P(self.acc.ptr), P(self.gout.ptr), P(sl.loss.ptr), I(hi), I(bi), I(hd), P(self.dacc.ptr), P(fh8)]);
+        }
         mark(2);
         if grouped {
             // Head forward + backward + dacc, a block per group of HG samples
@@ -876,7 +896,7 @@ impl Backend for GpuTrainer {
                 HT,
                 shmem,
                 st,
-                &[P(sl.ss.ptr), P(self.acc.ptr), P(self.pr.ptr), P(self.qw.ptr), P(self.gout.ptr), P(sl.loss.ptr), P(self.hsc.ptr), P(self.hin8.ptr), P(self.dacc.ptr), I(hi), I(bi), I(hd), F(nnue_trainer::ft_l1()), P(sl.hord.ptr), P(sl.grp.ptr)],
+                &[P(sl.ss.ptr), P(self.acc.ptr), P(self.pr.ptr), P(self.qw.ptr), P(self.gout.ptr), P(sl.loss.ptr), P(self.hsc.ptr), P(self.hin8.ptr), P(self.dacc.ptr), I(hi), I(bi), I(hd), F(nnue_trainer::ft_l1()), P(sl.hord.ptr), P(sl.grp.ptr), P(if self.fs { self.lp.ptr } else { 0 })],
             );
         } else if sh.hd > 0 {
             // Head forward + head backward + dacc, a block per sample; dynamic
@@ -892,7 +912,9 @@ impl Backend for GpuTrainer {
             );
         }
         mark(3);
-        launch(k.plan_csr, (nr as u32, 1), 256, st, &[P(sl.ss.ptr), P(sl.pairs.ptr), P(sl.rs.ptr), P(sl.rb.ptr), P(self.csr.ptr)]);
+        if !self.fs {
+            launch(k.plan_csr, (nr as u32, 1), 256, st, &[P(sl.ss.ptr), P(sl.pairs.ptr), P(sl.rs.ptr), P(sl.rb.ptr), P(self.csr.ptr)]);
+        }
         mark(4);
         launch(
             k.backward_ft,

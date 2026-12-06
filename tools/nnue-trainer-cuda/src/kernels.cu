@@ -413,7 +413,7 @@ extern "C" __global__ void __launch_bounds__(HT, HGB) head_forward_g(const GSamp
                                                                 const int8_t *qw, float *gout, float *loss,
                                                                 float *hs, uint8_t *hin8, float *dacc, int H,
                                                                 int buckets, int hd, float l1, const uint32_t *hord,
-                                                                const uint32_t *grp) {
+                                                                const uint32_t *grp, const float *lp) {
     int t = threadIdx.x, lane = t & 31, warp = t >> 5;
     const int nwarps = HT / 32;
     extern __shared__ float dsm[];
@@ -441,10 +441,27 @@ extern "C" __global__ void __launch_bounds__(HT, HGB) head_forward_g(const GSamp
             int j = hord[g0 + t];
             js[t] = j;
             tgs[t] = ss[j].target;
-            lins[t] = gout[j];
+            if (!lp) lins[t] = gout[j];
         }
     }
     __syncthreads();
+    if (lp) {
+        // forward_s's 4-column linear-output terms: forward's warp tree per
+        // H/64 warps, then their sum in warp order (forward's thread 0).
+        __shared__ float wls[HG][32];
+        for (int tr = warp; tr < cnt * (H / 64); tr += nwarps) {
+            int s = tr / (H / 64), w = tr % (H / 64);
+            float part = lp[(size_t)js[s] * (H / 2) + w * 32 + lane];
+            for (int o = 16; o; o >>= 1) part += __shfl_down_sync(0xffffffff, part, o);
+            if (lane == 0) wls[s][w] = part;
+        }
+        __syncthreads();
+        if (t < cnt) {
+            float sum = 0;
+            for (int i = 0; i < H / 64; i++) sum += wls[t][i];
+            lins[t] = sum;
+        }
+    }
     // The head inputs: forward wrote them as bytes (pw_n, an integer
     // 0..127, so the float is the same as pw_n's).
     for (int s = 0; s < cnt; s++) {
@@ -686,6 +703,140 @@ extern "C" __global__ void __launch_bounds__(256) plan_csr(const GSample *ss, co
             }
         }
         base += c[j];
+    }
+}
+
+// Grouped pairwise heads with --half: the forward per (16-column tile pair,
+// range of R pairs of one king bucket), after plan_csr. The fp16 row slices
+// (columns c0..c0+16 and their pw_n partners c0+H/2..) of the features
+// present in the range are staged in shared memory once (the first FSM in
+// feature order; any others are read from global memory), so the range's
+// ~30 x 256 row reads come from shared memory instead of L2. 8 threads per
+// pair, 4 columns each: the same sums in the sample's feature order as
+// forward, the acc store, the pw_n bytes (partner via shuffle), and the
+// linear-output term of the 4 columns into `lp` (head_forward_g runs
+// forward's warp tree and warp sum over them).
+#ifndef FSM
+#define FSM 448
+#endif
+#define FST 256
+extern "C" __global__ void __launch_bounds__(FST) forward_s(const GSample *ss, const uint32_t *pairs, const int *range_start,
+                                                         const uint32_t *csr, const __half *wt, const float *rest,
+                                                         float *acc, float *lp, uint8_t *hin8, int H) {
+    extern __shared__ uint4 fsm[];  // [FSM][4]: 32 halves per staged row
+    __shared__ uint16_t slot[INPUTS];
+    __shared__ int wsum[FST / 32];
+    __shared__ uint16_t fl[FST / 8][32];
+    __shared__ int pj[FST / 8], pside[FST / 8], pn[FST / 8], pbk[FST / 8];
+    int t = threadIdx.x, lane = t & 31, warp = t >> 5, rg = blockIdx.y;
+    int half = H / 2, c0 = blockIdx.x * 16;
+    const uint32_t *so = csr + (size_t)rg * CSRW;
+    // Slots: present features (non-empty incidence list), feature order.
+    int pres[3], cnt = 0;
+#pragma unroll
+    for (int u = 0; u < 3; u++) {
+        uint32_t oe = so[3 * t + u];
+        pres[u] = (oe >> 16) > (oe & 0xffff);
+        cnt += pres[u];
+    }
+    int x = cnt;
+#pragma unroll
+    for (int o = 1; o < 32; o <<= 1) {
+        int y = __shfl_up_sync(0xffffffff, x, o);
+        if (lane >= o) x += y;
+    }
+    if (lane == 31) wsum[warp] = x;
+    __syncthreads();
+    int base = x - cnt;
+    for (int w = 0; w < warp; w++) base += wsum[w];
+    int r0 = range_start[rg], nr = range_start[rg + 1] - r0;
+    int b = 0;
+    {
+        uint32_t pr = pairs[r0];
+        const GSample &s = ss[pr >> 1];
+        b = s.f[pr & 1][0] / INPUTS;
+    }
+#pragma unroll
+    for (int u = 0; u < 3; u++) {
+        int f = 3 * t + u;
+        slot[f] = (pres[u] && base < FSM) ? base : 0xffff;
+        base += pres[u];
+    }
+    __syncthreads();
+    // Stage: 4 threads per row (lower 16 columns = 2 x 16 B, upper 2 x 16 B).
+#pragma unroll 4
+    for (int k = t; k < INPUTS * 4; k += FST) {
+        int f = k >> 2, q = k & 3, sl = slot[f];
+        if (sl == 0xffff) continue;
+        int col = (q < 2 ? c0 : c0 + half) + (q & 1) * 8;
+        fsm[sl * 4 + q] = __ldg((const uint4 *)(wt + (size_t)(b * INPUTS + f) * H + col));
+    }
+    const int pp = t >> 3, sub = t & 7;
+    const int c = (sub < 4 ? c0 : c0 + half) + (sub & 3) * 4;
+    const float *ftb = rest, *ow = rest + H;
+    for (int p0 = 0; p0 < nr; p0 += FST / 8) {
+        int np = min(FST / 8, nr - p0);
+        __syncthreads();
+#pragma unroll 4
+        for (int k = t; k < np * 32; k += FST) {
+            int u = k >> 5, l = k & 31;
+            uint32_t pr = pairs[r0 + p0 + u];
+            const GSample &s = ss[pr >> 1];
+            // The pair's rows as staged slots (0x8000 | feature: global).
+            int lf = l < s.n ? s.f[pr & 1][l] - b * INPUTS : 0, sl = slot[lf];
+            fl[u][l] = sl != 0xffff ? sl : 0x8000 | lf;
+            if (l == 0) {
+                pj[u] = pr >> 1;
+                pside[u] = pr & 1;
+                pn[u] = s.n;
+                pbk[u] = s.bucket;
+            }
+        }
+        __syncthreads();
+        bool ok = pp < np;
+        float4 a = make_float4(0.f, 0.f, 0.f, 0.f);
+        int j = 0, side = 0;
+        if (ok) {
+            j = pj[pp];
+            side = pside[pp];
+            int n = pn[pp];
+            a = *(const float4 *)(ftb + c);
+            auto ld = [&](int code) {
+                if (code & 0x8000) return row4(wt, (size_t)(b * INPUTS + (code & 0x7fff)) * H + c);
+                uint2 u2 = ((const uint2 *)(fsm + code * 4))[sub];
+                float2 lo = __half22float2(*(const __half2 *)&u2.x), hi = __half22float2(*(const __half2 *)&u2.y);
+                return make_float4(lo.x, lo.y, hi.x, hi.y);
+            };
+            int i = 0;
+            for (; i + 4 <= n; i += 4) {
+                float4 w0 = ld(fl[pp][i]), w1 = ld(fl[pp][i + 1]), w2 = ld(fl[pp][i + 2]), w3 = ld(fl[pp][i + 3]);
+                a.x += w0.x; a.y += w0.y; a.z += w0.z; a.w += w0.w;
+                a.x += w1.x; a.y += w1.y; a.z += w1.z; a.w += w1.w;
+                a.x += w2.x; a.y += w2.y; a.z += w2.z; a.w += w2.w;
+                a.x += w3.x; a.y += w3.y; a.z += w3.z; a.w += w3.w;
+            }
+            for (; i < n; i++) {
+                float4 w = ld(fl[pp][i]);
+                a.x += w.x; a.y += w.y; a.z += w.z; a.w += w.w;
+            }
+            *(float4 *)(acc + ((size_t)j * 2 + side) * H + c) = a;
+            const float *w = ow + pbk[pp] * 2 * H + side * H + c;
+            float x0 = fminf(fmaxf(a.x, 0.f), 1.f), x1 = fminf(fmaxf(a.y, 0.f), 1.f), x2 = fminf(fmaxf(a.z, 0.f), 1.f),
+                  x3 = fminf(fmaxf(a.w, 0.f), 1.f);
+            const float wv[4] = {w[0], w[1], w[2], w[3]};
+            float part = x0 * x0 * wv[0] + x1 * x1 * wv[1] + x2 * x2 * wv[2] + x3 * x3 * wv[3];
+            lp[(size_t)j * half + side * (H / 4) + c / 4] = part;
+        }
+        float4 p;
+        p.x = __shfl_down_sync(0xffffffff, a.x, 4);
+        p.y = __shfl_down_sync(0xffffffff, a.y, 4);
+        p.z = __shfl_down_sync(0xffffffff, a.z, 4);
+        p.w = __shfl_down_sync(0xffffffff, a.w, 4);
+        if (ok && sub < 4) {
+            uchar4 o = make_uchar4((uint8_t)pw_n(a.x, p.x), (uint8_t)pw_n(a.y, p.y), (uint8_t)pw_n(a.z, p.z),
+                                   (uint8_t)pw_n(a.w, p.w));
+            *(uchar4 *)(hin8 + (size_t)j * H + side * half + c) = o;
+        }
     }
 }
 
