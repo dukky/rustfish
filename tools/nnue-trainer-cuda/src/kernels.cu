@@ -840,6 +840,34 @@ extern "C" __global__ void __launch_bounds__(256) plan_csr(const GSample *ss, co
     }
 }
 
+// Per work item: a feature order for backward_ft's warps (NNUE_CUDA_NO_BAL
+// unset). The item's incidence count per feature (from plan_csr's lists),
+// features ranked by count (descending, then index), ranks dealt to the 32
+// warps in snake order: perm[item][warp + 32 slot] = feature. Each warp
+// then gets a similar share of the item's adds (a king-square feature can
+// hold half of a range's pairs), so fewer warps idle at each range's
+// barrier. Only the feature -> (warp, slot) map changes: every feature's
+// sum is the same.
+extern "C" __global__ void __launch_bounds__(INPUTS) plan_perm(const Item *items, const uint32_t *csr, uint32_t *perm) {
+    __shared__ int cnt[INPUTS];
+    Item it = items[blockIdx.x];
+    int f = threadIdx.x, n = 0;
+    int nrg = (it.end - it.start + R - 1) / R;
+    for (int rg = it.range; rg < it.range + nrg; rg++) {
+        uint32_t oe = csr[(size_t)rg * CSRW + f];
+        n += (int)(oe >> 16) - (int)(oe & 0xffff);
+    }
+    cnt[f] = n;
+    __syncthreads();
+    int rank = 0;
+    for (int g = 0; g < INPUTS; g++) {
+        int c = cnt[g];
+        rank += (c > n) || (c == n && g < f);
+    }
+    int slot = rank / 32, pos = rank % 32, warp = (slot & 1) ? 31 - pos : pos;
+    perm[(size_t)blockIdx.x * INPUTS + warp + 32 * slot] = f;
+}
+
 // Block = (32-column tile, work item = up to WI pairs of one king bucket),
 // 1024 threads, lane = column; warp w owns the bucket's features w, w+32,
 // ..., w+736 in registers. Per range of R pairs: stage dacc[R][32] and the
@@ -852,14 +880,18 @@ extern "C" __global__ void __launch_bounds__(1024) backward_ft(const GSample *ss
                                                                const Item *items, const uint32_t *csr,
                                                                const float *acc, const float *gout,
                                                                const float *rest, float *part, int H,
-                                                               const float *hs, const float *dacc, int hd, int buckets) {
+                                                               const float *hs, const float *dacc, int hd, int buckets,
+                                                               const uint32_t *perm) {
     __shared__ float sd[R][32];
     __shared__ uint32_t so[INPUTS];
+    // plan_perm's feature order (identity without it).
+    __shared__ uint16_t pf[INPUTS];
     __shared__ uint32_t sl[LIST_WORDS];
     int t = threadIdx.x, lane = t & 31, warp = t >> 5;
     int col = blockIdx.x * 32 + lane;
     const float *ow = rest + H;
     Item it = items[blockIdx.y];
+    if (t < INPUTS) pf[t] = perm ? (uint16_t)perm[(size_t)blockIdx.y * INPUTS + t] : (uint16_t)t;
     float g[FPW];
 #pragma unroll
     for (int i = 0; i < FPW; i++) g[i] = 0.0f;
@@ -875,7 +907,7 @@ extern "C" __global__ void __launch_bounds__(1024) backward_ft(const GSample *ss
             sd[r][lane] = dacc[((size_t)j * 2 + side) * H + col];
         }
         const uint32_t *cs = csr + (size_t)rg * CSRW;
-        if (t < INPUTS) so[t] = cs[t];
+        if (t < INPUTS) so[t] = cs[pf[t]];
         int nw = ((cs[INPUTS - 1] >> 16) + 3) >> 2;
         for (int w = t; w < nw; w += 1024) sl[w] = cs[INPUTS + w];
         __syncthreads();
@@ -888,7 +920,7 @@ extern "C" __global__ void __launch_bounds__(1024) backward_ft(const GSample *ss
     }
     float *out = part + (size_t)blockIdx.y * INPUTS * H;
 #pragma unroll
-    for (int i = 0; i < FPW; i++) out[(size_t)(warp + 32 * i) * H + col] = g[i];
+    for (int i = 0; i < FPW; i++) out[(size_t)pf[warp + 32 * i] * H + col] = g[i];
 }
 
 // ---------------------------------------------------------------- rest backward

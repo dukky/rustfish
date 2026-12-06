@@ -360,6 +360,7 @@ struct Kernels {
     head_forward_g: Handle,
     backward_ft: Handle,
     plan_csr: Handle,
+    plan_perm: Handle,
     backward_rest: Handle,
     reduce_rest: Handle,
     adam_flat: Handle,
@@ -428,6 +429,8 @@ struct GpuTrainer {
     slots: [Slot; 2],
     /// Per range of R pairs: its (pair, feature) incidences by feature (plan_csr).
     csr: DBuf<u32>,
+    /// plan_perm's per-item feature order for backward_ft (None: NNUE_CUDA_NO_BAL).
+    perm: Option<DBuf<u32>>,
     slot: usize,
     /// The last batch launched whose loss `step` has not returned yet:
     /// (slot, positions).
@@ -501,6 +504,7 @@ impl GpuTrainer {
             head_forward_g: get("head_forward_g"),
             backward_ft: get("backward_ft"),
             plan_csr: get("plan_csr"),
+            plan_perm: get("plan_perm"),
             backward_rest: get("backward_rest"),
             reduce_rest: get("reduce_rest"),
             adam_flat: get("adam_flat"),
@@ -572,6 +576,7 @@ impl GpuTrainer {
             phead: DBuf::new(if sh.hd > 0 { chunks * sh.buckets * sh.head_len() } else { 0 }),
             slots: [Slot::new(b, max_items, max_ranges, sh.kb, sh.buckets, rows, hch), Slot::new(b, max_items, max_ranges, sh.kb, sh.buckets, rows, hch)],
             csr: DBuf::new(max_ranges * CSRW),
+            perm: if std::env::var_os("NNUE_CUDA_NO_BAL").is_none() { Some(DBuf::new(max_items * INPUTS)) } else { None },
             slot: 0,
             pending: None,
             stream,
@@ -966,12 +971,16 @@ impl Backend for GpuTrainer {
         };
         launch(k.plan_csr, (nr as u32, 1), 256, st, &[P(sl.ss.ptr), P(sl.pairs.ptr), P(sl.rs.ptr), P(sl.rb.ptr), P(self.csr.ptr)]);
         mark(4);
+        if let Some(pm) = self.perm.as_ref() {
+            launch(k.plan_perm, (ni as u32, 1), INPUTS as u32, st, &[P(sl.items.ptr), P(self.csr.ptr), P(pm.ptr)]);
+        }
+        let pmp = self.perm.as_ref().map_or(0, |pm| pm.ptr);
         launch(
             k.backward_ft,
             ((h / 32) as u32, ni as u32),
             1024,
             st,
-            &[P(sl.ss.ptr), P(sl.pairs.ptr), P(sl.items.ptr), P(self.csr.ptr), P(self.acc.ptr), P(self.gout.ptr), P(self.pr.ptr), P(self.part.ptr), I(hi), P(self.hsc.ptr), P(self.dacc.ptr), I(hd), I(bi)],
+            &[P(sl.ss.ptr), P(sl.pairs.ptr), P(sl.items.ptr), P(self.csr.ptr), P(self.acc.ptr), P(self.gout.ptr), P(self.pr.ptr), P(self.part.ptr), I(hi), P(self.hsc.ptr), P(self.dacc.ptr), I(hd), I(bi), P(pmp)],
         );
         mark(5);
         launch(k.backward_rest, ((2 * h).div_ceil(256) as u32, chunks as u32), 256, s2, &[P(sl.ss.ptr), P(self.acc.ptr), P(self.gout.ptr), P(self.pr.ptr), P(self.prest.ptr), I(hi), I(bi), I(nn), P(self.hsc.ptr), P(self.dacc.ptr), I(hd), I(self.runs as i32)]);
