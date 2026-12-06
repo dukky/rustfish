@@ -9,16 +9,7 @@
       "mode": "stcm"
     }
   ],
-  "current": {
-    "branch": "search-depth-histprune",
-    "mode": "stcm",
-    "test_id": "q-search-depth-histprune-1206-1945",
-    "sha": "ab480a14a5bd36d8bb4bb5b89b293308b56a194b",
-    "base_sha": "f3844951deea6129846b1ee8accbcd519497e74d",
-    "started": "2026-12-06T19:45:06Z",
-    "bench": 222103,
-    "evalhash": "248c85c4a1cc6558"
-  },
+  "current": null,
   "check_base": "169dcea743a01921d4792e76464759006fd85e8c",
   "merges_since_check": 3,
   "merges_since_ladder": 3,
@@ -108,11 +99,5 @@
     "bfbe9fdb7a8ed772220270a22f5f52154592fbac",
     "40dc25a56fa3cf737ea9ad458781e2e1aa989846",
     "2a17e0106e0a0fa6d2e06ccb230acf4968dbbf50"
-  ],
-  "cancel_sweep": [
-    {
-      "prefix": "SPRT q-search-behind-partial-r-1206-1002 ",
-      "until": "2026-12-06T22:04:13Z"
-    }
   ]
 }
