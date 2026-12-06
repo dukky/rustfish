@@ -783,3 +783,4 @@
 {"branch": "spsa2a-long", "logged_at": "2026-12-05T22:50:00Z", "mode": "ltc", "outcome": "removed", "reason": "queue.py remove"}
 {"branch": "tt-own-constants", "logged_at": "2026-12-05T22:50:00Z", "mode": "ltc", "outcome": "removed", "reason": "queue.py remove"}
 {"branch": "stack-se-cheap-lmrbase", "elo": -1.77, "elo_ci95": [-5.76, 2.22], "games": 7272, "llr": -5.151, "logged_at": "2026-12-06T01:59:23Z", "mode": "ltc", "outcome": "rejected", "sha": "6580b18febdfbb2c365f5adc3c07690e68e68367", "test_id": "q-stack-se-cheap-lmrbase-1205-1952", "verdict": "H0"}
+{"branch": "tt-own-constants", "logged_at": "2026-12-06T01:59:54Z", "mode": "nonreg", "outcome": "needs-human", "reason": "cargo test failed"}
