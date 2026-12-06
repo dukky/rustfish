@@ -76,8 +76,8 @@ struct Prof {
 }
 
 impl Prof {
-    const STAGES: [&'static str; 13] = [
-        "quant_w1", "forward", "head_forward", "plan_csr", "backward_ft", "backward_rest", "reduce_rest", "head_w1", "head_small", "reduce_head", "adam_ft", "adam_flat", "loss copy",
+    const STAGES: [&'static str; 14] = [
+        "catchup", "quant_w1", "forward", "head_forward", "plan_csr", "backward_ft", "backward_rest", "reduce_rest", "head_w1", "head_small", "reduce_head", "adam_ft", "adam_flat", "loss copy",
     ];
     fn new() -> Self {
         let mk = || {
@@ -210,6 +210,8 @@ struct Slot {
     hhord: HBuf<u32>,
     hgrp: HBuf<u32>,
     hact: HBuf<u8>,
+    /// Lazy AdamW: (row, last update) pairs for adam_catchup.
+    hcu: HBuf<u32>,
     hloss: HBuf<f32>,
     ss: DBuf<GSample>,
     order: DBuf<u32>,
@@ -224,6 +226,7 @@ struct Slot {
     hord: DBuf<u32>,
     grp: DBuf<u32>,
     active: DBuf<u8>,
+    cu: DBuf<u32>,
     loss: DBuf<f32>,
     /// Recorded on the compute stream after this slot's batch (and its loss
     /// download), and on the copy stream after its inputs are uploaded.
@@ -251,6 +254,7 @@ impl Slot {
             hhord: HBuf::new(b),
             hgrp: HBuf::new(b / HG + buckets + 1),
             hact: HBuf::new(rows),
+            hcu: HBuf::new(2 * rows),
             hloss: HBuf::new(b),
             ss: DBuf::new(b),
             order: DBuf::new(b),
@@ -264,6 +268,7 @@ impl Slot {
             hord: DBuf::new(b),
             grp: DBuf::new(b / HG + buckets + 1),
             active: DBuf::new(rows),
+            cu: DBuf::new(2 * rows),
             loss: DBuf::new(b),
             done,
             copied,
@@ -357,6 +362,7 @@ struct Kernels {
     adam_flat: Handle,
     adam_ft: Handle,
     adam_ft_s: Handle,
+    adam_catchup: Handle,
     backward_head_w1: Handle,
     backward_head_small: Handle,
     reduce_head: Handle,
@@ -421,7 +427,22 @@ struct GpuTrainer {
     /// `--wd-active-only` row flags set by the decode.
     act: Vec<AtomicU8>,
     prof: Option<Prof>,
+    /// Lazy FT AdamW (exact, kernels.cu `adam_catchup`), on with the
+    /// active-row flags; `NNUE_CUDA_NO_LAZY=1` keeps the dense update.
+    lazy: bool,
+    /// Lazy: per FT row, the last step it was updated at (host side); the
+    /// AdamW constants of the last `LAZY_CAP` steps (device) and of the last
+    /// step; the step of the last full catch-up; a full catch-up's row list.
+    last: Vec<u64>,
+    hist: DBuf<AdamC>,
+    prev_c: AdamC,
+    last_full: u64,
+    cu_full: DBuf<u32>,
 }
+
+/// Lazy AdamW: steps of constants kept (kernels.cu `hist`); every row is
+/// caught up at least once per LAZY_CAP - 8 steps (`NNUE_CUDA_LAZY_CAP`: other sizes, for tests).
+const LAZY_CAP: usize = 4096;
 
 unsafe impl Send for GpuTrainer {}
 unsafe impl Send for Slot {}
@@ -468,6 +489,7 @@ impl GpuTrainer {
             adam_flat: get("adam_flat"),
             adam_ft: get("adam_ft"),
             adam_ft_s: get("adam_ft_s"),
+            adam_catchup: get("adam_catchup"),
             backward_head_w1: get("backward_head_w1"),
             backward_head_small: get("backward_head_small"),
             reduce_head: get("reduce_head"),
@@ -478,6 +500,7 @@ impl GpuTrainer {
         let prest_stride = sh.buckets * 2 * h + 2 * h + sh.buckets;
         let nf = INPUTS * h;
         let grouped = sh.hd >= 2 && h % 512 == 0 && std::env::var_os("NNUE_CUDA_NO_HG").is_none();
+        let lazy = cfg.wd_active && std::env::var_os("NNUE_CUDA_NO_LAZY").is_none();
         let (mut stream, mut copy) = (std::ptr::null_mut(), std::ptr::null_mut());
         // CU_STREAM_NON_BLOCKING (1): no implicit sync with the null stream.
         ck(unsafe { cuStreamCreate(&mut stream, 1) }, "stream");
@@ -522,6 +545,12 @@ impl GpuTrainer {
             copy,
             act: (0..rows).map(|_| AtomicU8::new(0)).collect(),
             prof: std::env::var("NNUE_CUDA_PROF").ok().filter(|v| v != "0").map(|_| Prof::new()),
+            lazy,
+            last: vec![0; if lazy { rows } else { 0 }],
+            prev_c: AdamC { c1: 1.0, c2: 1.0, lr: 0.0, decay: 1.0, inv_batch: 0.0 },
+            cu_full: DBuf::new(if lazy { 2 * rows } else { 0 }),
+            hist: DBuf::new(if lazy { std::env::var("NNUE_CUDA_LAZY_CAP").ok().and_then(|v| v.parse().ok()).unwrap_or(LAZY_CAP).max(16) } else { 0 }),
+            last_full: 0,
         }
     }
 
@@ -567,8 +596,42 @@ impl GpuTrainer {
             launch(self.k.to_half, (n.div_ceil(256) as u32, 1), 256, std::ptr::null_mut(), &[Arg::P(self.wt.ptr), Arg::P(self.wth.ptr), Arg::I(n as i32)]);
             ck(unsafe { cuStreamSynchronize(std::ptr::null_mut()) }, "to_half");
         }
+        if self.lazy {
+            // Every row is up to date at the imported step.
+            self.last.fill(opt.step);
+            self.last_full = opt.step;
+        }
         self.live = true;
     }
+
+    /// Lazy AdamW: replays the skipped steps (up to step `t`, whose constants
+    /// are `prev_c`) of the `n` (row, last update) pairs at `list`, so those
+    /// rows read as in a dense run.
+    fn catch_up(&self, list: CuPtr, n: usize, t: u64, st: Handle) {
+        let h = self.sh.h;
+        let bs = if h % 256 == 0 { 256 } else { 64 };
+        use Arg::*;
+        let args = [
+            P(self.hist.ptr), I(self.hist.n as i32), C(self.prev_c), I(t as i32), P(list), I(n as i32),
+            P(self.pw.ptr), P(self.mw.ptr), P(self.vw.ptr), P(self.pf.ptr), P(self.wt.ptr), P(if self.half { self.wth.ptr } else { 0 }),
+            I(h as i32), I((self.fl > 0) as i32), F(0.0), F(1.0),
+        ];
+        launch(self.k.adam_catchup, ((h / bs) as u32, n.max(1) as u32), bs as u32, st, &args);
+    }
+}
+
+/// Lazy AdamW: the rows with `want` whose last update is before step `t`
+/// go to `out` as (row, last) pairs and count as up to date at `t`.
+fn lazy_list(last: &mut [u64], t: u64, out: &mut [u32], want: impl Fn(usize) -> bool) -> usize {
+    let mut n = 0;
+    for (r, l) in last.iter_mut().enumerate() {
+        if *l < t && want(r) {
+            (out[2 * n], out[2 * n + 1]) = (r as u32, *l as u32);
+            n += 1;
+            *l = t;
+        }
+    }
+    n
 }
 
 impl Backend for GpuTrainer {
@@ -713,6 +776,25 @@ impl Backend for GpuTrainer {
                 *d = a.swap(0, Ordering::Relaxed);
             }
         }
+        // Lazy AdamW: this batch's rows that earlier batches skipped, to be
+        // replayed up to the last step (t) before the forward reads them; all
+        // stale rows every hist.n - 8 steps (the replay reads hist).
+        let mut ncu = 0;
+        if self.lazy {
+            let t = opt.step;
+            let full = t - self.last_full >= (self.hist.n - 8) as u64;
+            let act = sl.hact.slice();
+            ncu = lazy_list(&mut self.last, t, sl.hcu.slice(), |r| full || act[r] != 0);
+            if full {
+                self.last_full = t;
+            }
+            // adam_ft updates this batch's rows at step t + 1.
+            for (l, &a) in self.last.iter_mut().zip(act.iter()) {
+                if a != 0 {
+                    *l = t + 1;
+                }
+            }
+        }
         let (st, cs) = (self.stream, self.copy);
         // The slot's device inputs were last read by batch k-2 (done).
         ck(unsafe { cuStreamWaitEvent(cs, sl.done, 0) }, "wait event");
@@ -734,6 +816,9 @@ impl Backend for GpuTrainer {
         if wd_active {
             sl.active.up_async(&sl.hact, sl.hact.n, cs);
         }
+        if ncu > 0 {
+            sl.cu.up_async(&sl.hcu, 2 * ncu, cs);
+        }
         ck(unsafe { cuEventRecord(sl.copied, cs) }, "event record");
         ck(unsafe { cuStreamWaitEvent(st, sl.copied, 0) }, "wait event");
 
@@ -746,6 +831,16 @@ impl Backend for GpuTrainer {
             decay: 1.0 - lr * wd,
             inv_batch: 1.0 / n as f32,
         };
+        let cu = sl.cu.ptr;
+        if let Some(p) = self.prof.as_ref() {
+            p.mark(si, 0, st);
+        }
+        if self.lazy {
+            // Also stores step t's constants (prev_c) in hist.
+            self.catch_up(cu, ncu, opt.step - 1, st);
+            self.prev_c = c;
+        }
+        let sl = &self.slots[si];
         let (hi, bi, nn) = (h as i32, sh.buckets as i32, n as i32);
         let nrest = sh.len() - sh.ft_b();
         use Arg::*;
@@ -757,7 +852,7 @@ impl Backend for GpuTrainer {
         let prof = self.prof.as_ref();
         let mark = |i: usize| {
             if let Some(p) = prof {
-                p.mark(si, i, st)
+                p.mark(si, i + 1, st)
             }
         };
         let hd = sh.hd as i32;
@@ -835,7 +930,7 @@ impl Backend for GpuTrainer {
             256,
             ash,
             st,
-            &[C(c), P(self.pw.ptr), P(self.mw.ptr), P(self.vw.ptr), P(self.pf.ptr), P(self.mf.ptr), P(self.vf.ptr), P(self.wt.ptr), P(if self.half { self.wth.ptr } else { 0 }), P(self.part.ptr), P(sl.ilo.ptr), P(act), I(hi), I(kb as i32), I((self.fl > 0) as i32)],
+            &[C(c), P(self.pw.ptr), P(self.mw.ptr), P(self.vw.ptr), P(self.pf.ptr), P(self.mf.ptr), P(self.vf.ptr), P(self.wt.ptr), P(if self.half { self.wth.ptr } else { 0 }), P(self.part.ptr), P(sl.ilo.ptr), P(act), I(hi), I(kb as i32), I((self.fl > 0) as i32), I(self.lazy as i32)],
         );
         mark(11);
         launch(k.adam_flat, (nrest.div_ceil(256) as u32, 1), 256, st, &[C(c), P(self.pr.ptr), P(self.mr.ptr), P(self.vr.ptr), P(self.gr.ptr), I(nrest as i32)]);
@@ -859,6 +954,16 @@ impl Backend for GpuTrainer {
     fn export(&mut self, p: &mut [f32], opt: &mut Adam) {
         if !self.live {
             return;
+        }
+        if self.lazy {
+            // Every row up to date before the host reads W, m and v.
+            let t = opt.step;
+            let mut list = vec![0u32; self.cu_full.n];
+            let n = lazy_list(&mut self.last, t, &mut list, |_| true);
+            self.last_full = t;
+            self.cu_full.up(&list[..2 * n]);
+            ck(unsafe { cuStreamSynchronize(std::ptr::null_mut()) }, "lazy list");
+            self.catch_up(self.cu_full.ptr, n, t, self.stream);
         }
         ck(unsafe { cuStreamSynchronize(self.stream) }, "sync");
         let (ftb, n) = (self.sh.ft_b(), self.sh.len());

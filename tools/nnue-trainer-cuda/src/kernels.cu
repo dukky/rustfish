@@ -934,12 +934,15 @@ __device__ __forceinline__ void adam_ft_impl(const AdamC &c, float *__restrict__
                                              float *__restrict__ vf, float *__restrict__ wt, __half *__restrict__ wth,
                                              const float *__restrict__ part, const int *__restrict__ ilo,
                                              const uint8_t *__restrict__ active, int H, int kb, int fac, size_t e,
-                                             float *gb) {
+                                             float *gb, int lazy) {
     size_t nf = (size_t)INPUTS * H;
     int f = e / H;
     for (int b = 0; b < kb; b++) {
         float s = 0.0f;
-        for (int k = ilo[b]; k < ilo[b + 1]; k++) s += part[(size_t)k * nf + e];
+        // Lazy: a row the batch did not touch has all-zero partials
+        // (backward_ft writes +0), so its sum is +0 without reading them.
+        if (!lazy || active[b * INPUTS + f])
+            for (int k = ilo[b]; k < ilo[b + 1]; k++) s += part[(size_t)k * nf + e];
         gb[b * GS] = s;
     }
     float fp = 0.0f;
@@ -955,6 +958,9 @@ __device__ __forceinline__ void adam_ft_impl(const AdamC &c, float *__restrict__
     }
     for (int b = 0; b < kb; b++) {
         size_t i = b * nf + e;
+        // Lazy: untouched rows are skipped here and brought up to date by
+        // adam_catchup before a forward reads them (or before an export).
+        if (lazy && !active[b * INPUTS + f]) continue;
         float decay = (active && !active[b * INPUTS + f]) ? 1.0f : c.decay;
         float pp = pw[i], mm = mw[i], vv = vw[i];
         adam1(c, decay, pp, mm, vv, gb[b * GS]);
@@ -971,22 +977,65 @@ __device__ __forceinline__ void adam_ft_impl(const AdamC &c, float *__restrict__
 
 extern "C" __global__ void adam_ft(AdamC c, float *pw, float *mw, float *vw, float *pf, float *mf, float *vf,
                                    float *wt, __half *wth, const float *part, const int *ilo,
-                                   const uint8_t *active, int H, int kb, int fac) {
+                                   const uint8_t *active, int H, int kb, int fac, int lazy) {
     size_t e = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
     if (e >= (size_t)INPUTS * H) return;
     float gb[64];
-    adam_ft_impl<1>(c, pw, mw, vw, pf, mf, vf, wt, wth, part, ilo, active, H, kb, fac, e, gb);
+    adam_ft_impl<1>(c, pw, mw, vw, pf, mf, vf, wt, wth, part, ilo, active, H, kb, fac, e, gb, lazy);
 }
 
 // The same with the bucket gradients in shared memory (kb * 256 floats of
 // dynamic shared memory; blocks of 256), not in local memory.
 extern "C" __global__ void __launch_bounds__(256) adam_ft_s(AdamC c, float *pw, float *mw, float *vw, float *pf, float *mf,
                                                           float *vf, float *wt, __half *wth, const float *part,
-                                                          const int *ilo, const uint8_t *active, int H, int kb, int fac) {
+                                                          const int *ilo, const uint8_t *active, int H, int kb, int fac,
+                                                          int lazy) {
     extern __shared__ float gbs[];
     size_t e = (size_t)blockIdx.x * 256 + threadIdx.x;
     if (e >= (size_t)INPUTS * H) return;
-    adam_ft_impl<256>(c, pw, mw, vw, pf, mf, vf, wt, wth, part, ilo, active, H, kb, fac, e, gbs + threadIdx.x);
+    adam_ft_impl<256>(c, pw, mw, vw, pf, mf, vf, wt, wth, part, ilo, active, H, kb, fac, e, gbs + threadIdx.x, lazy);
+}
+
+// Lazy AdamW of the FT rows, exact (own design; the idea of skipping rows
+// without a gradient is the standard "lazy/sparse Adam"). adam_ft skips the
+// rows a batch did not touch; this kernel replays their skipped steps when
+// they are needed. With --wd-active-only, a step of an untouched row is
+// adam1 with gradient +0 and decay 1, so replaying adam1 with each step's
+// own constants gives the dense run's bits. `gz` (0) and `one` (1) are
+// kernel arguments so that nvcc compiles the same adam1 as in adam_ft (no
+// constant folding). Rows whose moments are +0 bits are fixed points of
+// such a step up to the clip, so they skip the loop.
+// Block (x: 256 columns, y: list entry): `list` = (row, step of its last
+// update) pairs from the host; the row is replayed up to step t (constants
+// `ct`, older steps from hist[s % cap]) and its W, m, v and merged row (with
+// the current F, which adam_ft keeps dense) are written. Also stores ct as
+// hist[t % cap] for later launches.
+extern "C" __global__ void __launch_bounds__(256) adam_catchup(AdamC *hist, int cap, AdamC ct, int t,
+                                                             const uint32_t *list, int n, float *pw, float *mw,
+                                                             float *vw, const float *pf, float *wt, __half *wth, int H,
+                                                             int fac, float gz, float one) {
+    if (blockIdx.x == 0 && blockIdx.y == 0 && threadIdx.x == 0) hist[t % cap] = ct;
+    if ((int)blockIdx.y >= n) return;
+    int r = list[2 * blockIdx.y], l = list[2 * blockIdx.y + 1];
+    int col = blockIdx.x * blockDim.x + threadIdx.x;
+    size_t i = (size_t)r * H + col;
+    float pp = pw[i], mm = mw[i], vv = vw[i];
+    if (__float_as_uint(mm) == 0u && __float_as_uint(vv) == 0u) {
+        pp = fminf(fmaxf(pp, -CLIP), CLIP);
+    } else {
+        for (int s = l + 1; s <= t; s++) {
+            AdamC c = s == t ? ct : hist[s % cap];
+            adam1(c, one, pp, mm, vv, gz);
+        }
+        mw[i] = mm;
+        vw[i] = vv;
+    }
+    pw[i] = pp;
+    float w = fac ? fminf(fmaxf(pp + pf[(size_t)(r % INPUTS) * H + col], -CLIP), CLIP) : pp;
+    if (wth)
+        wth[i] = __float2half_rn(w);
+    else
+        wt[i] = w;
 }
 
 // `--half`: fp16 copy of the merged FT rows (at import).
