@@ -47,6 +47,7 @@ extern "C" {
         extra: *mut *mut c_void,
     ) -> CuResult;
     fn cuStreamCreate(stream: *mut Handle, flags: u32) -> CuResult;
+    fn cuStreamCreateWithPriority(stream: *mut Handle, flags: u32, priority: i32) -> CuResult;
     fn cuStreamSynchronize(stream: Handle) -> CuResult;
     fn cuMemcpyHtoDAsync_v2(dst: CuPtr, src: *const c_void, bytes: usize, stream: Handle) -> CuResult;
     fn cuMemcpyDtoHAsync_v2(dst: *mut c_void, src: CuPtr, bytes: usize, stream: Handle) -> CuResult;
@@ -428,6 +429,10 @@ struct GpuTrainer {
     stream: Handle,
     /// Uploads run here, overlapping the previous batch's kernels.
     copy: Handle,
+    /// The output-layer and head gradient kernels run here, next to
+    /// backward_ft (shared-memory bound) on `stream`; fork / join events.
+    /// `NNUE_CUDA_NO_S2=1`: everything on `stream`.
+    side: Option<(Handle, Handle, Handle)>,
     /// `--wd-active-only` row flags set by the decode.
     act: Vec<AtomicU8>,
     prof: Option<Prof>,
@@ -509,6 +514,15 @@ impl GpuTrainer {
         // CU_STREAM_NON_BLOCKING (1): no implicit sync with the null stream.
         ck(unsafe { cuStreamCreate(&mut stream, 1) }, "stream");
         ck(unsafe { cuStreamCreate(&mut copy, 1) }, "stream");
+        let side = std::env::var_os("NNUE_CUDA_NO_S2").is_none().then(|| {
+            // Higher priority (-1) for the side stream: measured 0.05 ms/batch better than 0.
+            let prio = std::env::var("NNUE_CUDA_S2PRIO").ok().and_then(|v| v.parse().ok()).unwrap_or(-1);
+            let (mut s2, mut fork, mut join) = (std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut());
+            ck(unsafe { cuStreamCreateWithPriority(&mut s2, 1, prio) }, "stream");
+            ck(unsafe { cuEventCreate(&mut fork, 2) }, "event");
+            ck(unsafe { cuEventCreate(&mut join, 2) }, "event");
+            (s2, fork, join)
+        });
         GpuTrainer {
             sh,
             fl: cfg.fl,
@@ -548,6 +562,7 @@ impl GpuTrainer {
             pending: None,
             stream,
             copy,
+            side,
             act: (0..rows).map(|_| AtomicU8::new(0)).collect(),
             prof: std::env::var("NNUE_CUDA_PROF").ok().filter(|v| v != "0").map(|_| Prof::new()),
             lazy,
@@ -914,6 +929,16 @@ impl Backend for GpuTrainer {
             );
         }
         mark(3);
+        // Fork: the output-layer / head gradients (DRAM bound) on the side
+        // stream while plan_csr + backward_ft run here.
+        let s2 = match self.side {
+            Some((s2, fork, _)) => {
+                ck(unsafe { cuEventRecord(fork, st) }, "event record");
+                ck(unsafe { cuStreamWaitEvent(s2, fork, 0) }, "wait event");
+                s2
+            }
+            None => st,
+        };
         launch(k.plan_csr, (nr as u32, 1), 256, st, &[P(sl.ss.ptr), P(sl.pairs.ptr), P(sl.rs.ptr), P(sl.rb.ptr), P(self.csr.ptr)]);
         mark(4);
         launch(
@@ -924,21 +949,21 @@ impl Backend for GpuTrainer {
             &[P(sl.ss.ptr), P(sl.pairs.ptr), P(sl.items.ptr), P(self.csr.ptr), P(self.acc.ptr), P(self.gout.ptr), P(self.pr.ptr), P(self.part.ptr), I(hi), P(self.hsc.ptr), P(self.dacc.ptr), I(hd), I(bi)],
         );
         mark(5);
-        launch(k.backward_rest, ((2 * h).div_ceil(256) as u32, chunks as u32), 256, st, &[P(sl.ss.ptr), P(self.acc.ptr), P(self.gout.ptr), P(self.pr.ptr), P(self.prest.ptr), I(hi), I(bi), I(nn), P(self.hsc.ptr), P(self.dacc.ptr), I(hd), I(self.runs as i32)]);
+        launch(k.backward_rest, ((2 * h).div_ceil(256) as u32, chunks as u32), 256, s2, &[P(sl.ss.ptr), P(self.acc.ptr), P(self.gout.ptr), P(self.pr.ptr), P(self.prest.ptr), I(hi), I(bi), I(nn), P(self.hsc.ptr), P(self.dacc.ptr), I(hd), I(self.runs as i32)]);
         mark(6);
-        launch(k.reduce_rest, (nrest.div_ceil(256) as u32, 1), 256, st, &[P(self.prest.ptr), P(self.gr.ptr), I(hi), I(bi), I(chunks as i32), I(hd)]);
+        launch(k.reduce_rest, (nrest.div_ceil(256) as u32, 1), 256, s2, &[P(self.prest.ptr), P(self.gr.ptr), I(hi), I(bi), I(chunks as i32), I(hd)]);
         mark(7);
         if sh.hd > 0 {
             // Head gradients: W1 per (lane, bucket, chunk), the small layers
             // per (bucket, chunk), then summed in chunk order into gr.
             let (bu, ch) = (sh.buckets as u32, chunks as u32);
-            launch(k.backward_head_w1, (sh.head_in().div_ceil(256) as u32, ch * bu), 256, st, &[P(self.hin.ptr), P(if grouped { self.hin8.ptr } else { 0 }), P(self.hsc.ptr), P(self.phead.ptr), P(sl.bidx.ptr), P(sl.bcnt.ptr), I(hi), I(bi), I(ch as i32), I(hd)]);
+            launch(k.backward_head_w1, (sh.head_in().div_ceil(256) as u32, ch * bu), 256, s2, &[P(self.hin.ptr), P(if grouped { self.hin8.ptr } else { 0 }), P(self.hsc.ptr), P(self.phead.ptr), P(sl.bidx.ptr), P(sl.bcnt.ptr), I(hi), I(bi), I(ch as i32), I(hd)]);
             mark(8);
             let small = sh.head_len() - H1 * sh.head_in();
-            launch(k.backward_head_small, (bu, ch), (small.div_ceil(32) * 32).min(1024) as u32, st, &[P(self.gout.ptr), P(self.hsc.ptr), P(self.phead.ptr), P(sl.bidx.ptr), P(sl.bcnt.ptr), I(hi), I(bi), I(ch as i32), I(hd)]);
+            launch(k.backward_head_small, (bu, ch), (small.div_ceil(32) * 32).min(1024) as u32, s2, &[P(self.gout.ptr), P(self.hsc.ptr), P(self.phead.ptr), P(sl.bidx.ptr), P(sl.bcnt.ptr), I(hi), I(bi), I(ch as i32), I(hd)]);
             mark(9);
             let nh = sh.buckets * sh.head_len();
-            launch(k.reduce_head, (nh.div_ceil(256) as u32, 1), 256, st, &[P(self.phead.ptr), P(self.gr.ptr), I(hi), I(bi), I(chunks as i32), I(hd)]);
+            launch(k.reduce_head, (nh.div_ceil(256) as u32, 1), 256, s2, &[P(self.phead.ptr), P(self.gr.ptr), I(hi), I(bi), I(chunks as i32), I(hd)]);
         }
         if sh.hd == 0 {
             mark(8);
@@ -957,6 +982,11 @@ impl Backend for GpuTrainer {
             &[C(c), P(self.pw.ptr), P(self.mw.ptr), P(self.vw.ptr), P(self.pf.ptr), P(self.mf.ptr), P(self.vf.ptr), P(self.wt.ptr), P(if self.half { self.wth.ptr } else { 0 }), P(self.part.ptr), P(sl.ilo.ptr), P(act), I(hi), I(kb as i32), I((self.fl > 0) as i32), I(self.lazy as i32)],
         );
         mark(11);
+        // Join: adam_flat needs the rest / head gradients.
+        if let Some((s2, _, join)) = self.side {
+            ck(unsafe { cuEventRecord(join, s2) }, "event record");
+            ck(unsafe { cuStreamWaitEvent(st, join, 0) }, "wait event");
+        }
         launch(k.adam_flat, (nrest.div_ceil(256) as u32, 1), 256, st, &[C(c), P(self.pr.ptr), P(self.mr.ptr), P(self.vr.ptr), P(self.gr.ptr), I(nrest as i32)]);
         mark(12);
         ck(unsafe { cuMemcpyDtoHAsync_v2(sl.hloss.ptr as *mut c_void, sl.loss.ptr, n * 4, st) }, "loss download");
