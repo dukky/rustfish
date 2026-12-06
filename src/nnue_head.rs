@@ -875,8 +875,12 @@ pub(crate) mod kernels {
         if !avx2() {
             return net.rest(b, &scalar::l1(net, b, x, nnz));
         }
-        // SAFETY: AVX2 (and, per branch, the VNNI flavour) is available.
+        // SAFETY: AVX2 (and, per branch, the VNNI flavour) is available;
+        // pw512() == 2 implies AVX512-F, BW and VNNI.
         unsafe {
+            if pw512() == 2 {
+                return l1_rest_v3(net, b, x, nnz);
+            }
             match vnni() {
                 1 => l1_rest_v1(net, b, x, nnz),
                 2 => l1_rest_v2(net, b, x, nnz),
@@ -901,6 +905,66 @@ pub(crate) mod kernels {
     unsafe fn l1_rest_v2(net: &HeadNet, b: usize, x: &[u8; N_IN], nnz: &[u16]) -> f32 {
         // SAFETY: AVX512-VNNI + VL are enabled.
         unsafe { net.rest_avx2_v(b, l1_avx2::<2>(&net.w1[b].0, x, nnz)) }
+    }
+
+    /// `l1_rest` with 512-bit AVX512-VNNI: used where the 512-bit fused
+    /// update is (`pw512() == 2`, Zen 5), so the same CPUs.
+    #[target_feature(enable = "avx2,avx512f,avx512bw,avx512vnni")]
+    unsafe fn l1_rest_v3(net: &HeadNet, b: usize, x: &[u8; N_IN], nnz: &[u16]) -> f32 {
+        // SAFETY: AVX512-VNNI (+F, BW) is enabled.
+        unsafe { net.rest_avx2_v(b, l1_avx512(&net.w1[b].0, x, nnz)) }
+    }
+
+    /// `l1_avx2` with zmm registers: a chunk's H1 * 4 weight bytes are
+    /// H1 / 16 zmm vectors (zmm q = the ymm vectors 2q and 2q + 1), four
+    /// chunks in flight. The i32 sums are exact, so the result equals
+    /// `l1_avx2`'s in any order of the additions.
+    #[inline(always)]
+    unsafe fn l1_avx512(w: &[i8; CHUNKS * H1 * 4], x: &[u8; N_IN], nnz: &[u16]) -> [__m256i; NV] {
+        const NZ: usize = NV / 2;
+        // SAFETY: every chunk index is < CHUNKS, so all loads are in bounds;
+        // callers enable AVX512-VNNI (+F, BW).
+        unsafe {
+            let mut a = [[_mm512_setzero_si512(); NZ]; 4];
+            let xp = x.as_ptr() as *const i32;
+            let wp = w.as_ptr() as *const __m512i;
+            let mut i = 0;
+            while i + 3 < nnz.len() {
+                for (k, ak) in a.iter_mut().enumerate() {
+                    let c = *nnz.get_unchecked(i + k) as usize;
+                    let xv = _mm512_set1_epi32(xp.add(c).read_unaligned());
+                    for (q, aq) in ak.iter_mut().enumerate() {
+                        *aq = _mm512_dpbusd_epi32(*aq, xv, _mm512_loadu_si512(wp.add(NZ * c + q)));
+                    }
+                }
+                i += 4;
+            }
+            while i < nnz.len() {
+                let c = *nnz.get_unchecked(i) as usize;
+                let xv = _mm512_set1_epi32(xp.add(c).read_unaligned());
+                for (q, aq) in a[0].iter_mut().enumerate() {
+                    *aq = _mm512_dpbusd_epi32(*aq, xv, _mm512_loadu_si512(wp.add(NZ * c + q)));
+                }
+                i += 1;
+            }
+            let s: [__m512i; NZ] =
+                std::array::from_fn(|q| _mm512_add_epi32(_mm512_add_epi32(a[0][q], a[1][q]), _mm512_add_epi32(a[2][q], a[3][q])));
+            std::array::from_fn(|q| {
+                let z = s[q / 2];
+                if q % 2 == 0 {
+                    _mm512_castsi512_si256(z)
+                } else {
+                    _mm512_extracti64x4_epi64::<1>(z)
+                }
+            })
+        }
+    }
+
+    #[allow(dead_code)] // tests (the engine uses l1_rest)
+    #[target_feature(enable = "avx2,avx512f,avx512bw,avx512vnni")]
+    unsafe fn l1_v3(w: &[i8; CHUNKS * H1 * 4], x: &[u8; N_IN], nnz: &[u16]) -> [i32; H1] {
+        // SAFETY: AVX512-VNNI (+F, BW) is enabled.
+        unsafe { store_z1(l1_avx512(w, x, nnz)) }
     }
 
     #[target_feature(enable = "avx2")]
@@ -1508,6 +1572,9 @@ pub(crate) mod kernels {
                 }
                 if is_x86_feature_detected!("avx512vnni") && is_x86_feature_detected!("avx512vl") {
                     v.push(l1_v2(w, x, nnz));
+                }
+                if crate::nnue::avx512::supported() && is_x86_feature_detected!("avx512vnni") {
+                    v.push(l1_v3(w, x, nnz));
                 }
             }
         }
