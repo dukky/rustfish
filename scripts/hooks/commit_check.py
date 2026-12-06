@@ -22,11 +22,11 @@ QUEUE_ADD = re.compile(r"queue\.py\s+add\s+(\S+)")
 TEST_MODES = re.compile(r":(ltc|stc|nonreg|net-gate|ltc-gainer\S*|ladder)\b")
 CI_RUN = re.compile(r"ci\.py\s+(sprt|ladder)\b")
 GH_WORKFLOW = re.compile(r"\bgh\s+workflow\s+run\b")
-TRAIN = re.compile(r"nnue-trainer\S*\s+train\b")
+TRAIN = re.compile(r"nnue-trainer\S*\s+train\b(?!\s+(-h|--help)\b)")
 GPU_JOB = re.compile(r"(tmux\s+new-session|nohup|setsid)[^\n]*(gpu-jobs/|block\d*\.sh|gen\d+\w*\.sh)")
 FASTCHESS = re.compile(r"\bfastchess\b")
 ROUNDS = re.compile(r"-rounds\s+(\d+)")
-SPSA = re.compile(r"\bspsa_local\.py\b")
+SPSA = re.compile(r"\bpython3?\s+(-\S+\s+)*\S*spsa_local\.py\b")
 
 
 def commitment(cmd):

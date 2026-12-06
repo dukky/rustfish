@@ -28,6 +28,13 @@ kept here: each machine has a gitignored `CLAUDE.local.md` for those.
   and the next job already chained behind it. A resource idle for more than
   ~15 minutes needs a stated reason (owner using the PC, nothing worth
   running), recorded in plan.md's "Resources now" table.
+  Check measured load too, not just the job list (`loadavg` vs cores,
+  `nvidia-smi`, `df -h`): a machine above ~1.2x its cores, or a disk under
+  20 GB free, is fixed or justified like idle time (6 Dec: the laptop ran three
+  game jobs at 2.6x load, and an agent filled the desktop disk).
+- **Agent briefs carry resource caps:** threads per machine, a disk budget
+  (and "delete your scratch outputs by exact name after each run"), and a
+  token cap; agents check `df` and load before starting anything long.
 - **Challenge before committing more than ~2 hours** of GPU, CI or CPU: name
   the best alternative and why this beats it. Re-test inherited assumptions
   (training recipe, gate time control, game caps, data mix) at least once per
