@@ -72,7 +72,7 @@ tunables! {
     // (depth - SeVerifyDepthOffset) / 2; the multi-cut return moves from the singular beta
     // towards beta by SeMultiCutBlend16 / 16.
     se_tt_depth_slack, "SeTtDepthSlack", 3, 0, 8;
-    se_verify_depth_offset, "SeVerifyDepthOffset", 1, -2, 6;
+    se_verify_depth_offset, "SeVerifyDepthOffset", 2, -2, 6;
     se_multicut_blend_16, "SeMultiCutBlend16", 0, 0, 16;
     // ProbCut margin over beta.
     probcut_margin, "ProbcutMargin", 223, 80, 400;
