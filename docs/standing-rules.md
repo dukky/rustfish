@@ -31,7 +31,10 @@ kept here: each machine has a gitignored `CLAUDE.local.md` for those.
 - **Challenge before committing more than ~2 hours** of GPU, CI or CPU: name
   the best alternative and why this beats it. Re-test inherited assumptions
   (training recipe, gate time control, game caps, data mix) at least once per
-  net generation instead of carrying them forward.
+  net generation instead of carrying them forward. On the owner's laptop a
+  Claude Code hook (`scripts/hooks/commit_check.py`, wired in the gitignored
+  `.claude/settings.local.json`) denies such commands until they carry a
+  `# commit-check: <value, hours, best alternative>` comment.
 - **Fastest-path timelines:** with every ETA, also give the fastest feasible
   path and its cost (power cap, rented GPU, preempting a queue item).
 - **Clearly positive results merge** (cap rule, `docs/development.md`):
