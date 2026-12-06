@@ -27,6 +27,8 @@ const IIR_MIN_DEPTH: i32 = 4;
 // Reverse futility pruning applies up to this depth; beyond the tunable d1..d3
 // margins it grows by RFP_DEEP_STEP per ply, and shrinks by a quarter when improving.
 const RFP_MAX_DEPTH: i32 = 7;
+// Null move reduces one ply less when static eval beats beta by less than this.
+const NMP_NARROW_MARGIN: i32 = 100;
 // Static-eval stack sentinel for nodes searched in check.
 const NO_EVAL: i32 = i32::MIN;
 
@@ -1784,7 +1786,13 @@ fn negamax_body(
             rep_stack.push(child_key);
             let null_idx_before = search.null_idx;
             search.null_idx = rep_stack.len() - 1;
-            let reduction = params.null_reduction_base + depth / params.null_reduction_depth_div;
+            let mut reduction = params.null_reduction_base + depth / params.null_reduction_depth_div;
+            // A static eval only just above beta passes with one ply less
+            // reduction than a comfortable one: the side to move is barely
+            // holding, where a shallow null search most often misses a threat.
+            if static_eval.is_some_and(|se| se - beta < NMP_NARROW_MARGIN) {
+                reduction -= 1;
+            }
             let score = -negamax(
                 board,
                 depth - 1 - reduction,
