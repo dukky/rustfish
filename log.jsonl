@@ -802,3 +802,4 @@
 {"branch": "tt-own-constants", "logged_at": "2026-12-06T13:17:00Z", "mode": "nonreg", "outcome": "needs-human", "reason": "rebase conflict"}
 {"base_sha": "fa17b5f5959f30e46f8cfbbb29330bacf6887771", "branch": "spsa1-long", "logged_at": "2026-12-06T13:18:03Z", "mode": "ltc", "outcome": "dispatched", "priority": {"considered": 1, "gain": 6.31, "gain_source": "base-rate", "p_accept": 0.264, "rule": "score", "runner_hours": 108.31, "samples": 15, "score": 0.0154}, "sha": "b87f36742f9ac9b009ad49153783dd934da8507f", "test_id": "q-spsa1-long-1206-1318"}
 {"branch": "se-own-values", "logged_at": "2026-12-06T14:12:24Z", "mode": "speedup", "outcome": "requeued", "reason": "speedup merge refused: main moved"}
+{"branch": "se-own-values", "logged_at": "2026-12-06T16:22:11Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "d857cefec06a29242ff39ebcbc5f9adae2430434"}
