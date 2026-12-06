@@ -283,6 +283,10 @@ const ROOT_LMR_MIN_DEPTH: i32 = 5;
 const ROOT_LMR_MIN_INDEX: usize = 4;
 const ROOT_LMR_REDUCTION: i32 = 1;
 
+// Double singular extension: margin below the singular beta, and how many per path.
+const DOUBLE_EXT_MARGIN: i32 = 24;
+const DOUBLE_EXT_BUDGET: u8 = 5;
+
 pub(crate) fn build_lmr_table() -> [[i32; LMR_MAX_MOVES]; LMR_MAX_DEPTH] {
     let mut table = [[0i32; LMR_MAX_MOVES]; LMR_MAX_DEPTH];
     for d in 1..LMR_MAX_DEPTH {
@@ -360,6 +364,8 @@ pub(crate) struct Search {
     static_evals: [i32; MAX_PLY],
     /// Move skipped by a singular-extension verification search at this ply.
     excluded: [Option<Move>; MAX_PLY],
+    /// Double singular extensions taken on the path to each ply (budgeted).
+    double_ext: [u8; MAX_PLY + 1],
     move_buf: Vec<Move>,
     /// Nodes spent under each root move (from * 64 + to) over the whole search,
     /// for node-fraction time management. Allocated by the first search_root.
@@ -403,6 +409,7 @@ impl Search {
             killers: [[None; 2]; MAX_PLY],
             static_evals: [NO_EVAL; MAX_PLY],
             excluded: [None; MAX_PLY],
+            double_ext: [0; MAX_PLY + 1],
             move_buf: Vec::with_capacity(256),
             root_nodes: Vec::new(),
             null_idx: 0,
@@ -1799,6 +1806,7 @@ fn negamax_body(
             let null_idx_before = search.null_idx;
             search.null_idx = rep_stack.len() - 1;
             let reduction = params.null_reduction_base + depth / params.null_reduction_depth_div;
+            search.double_ext[ply + 1] = search.double_ext[ply];
             let score = -negamax(
                 board,
                 depth - 1 - reduction,
@@ -1887,6 +1895,7 @@ fn negamax_body(
                     Some(mv),
                 );
                 if score >= probcut_beta && !search.stop {
+                    search.double_ext[ply + 1] = search.double_ext[ply];
                     score = -negamax(
                         board,
                         depth - 1 - PROBCUT_REDUCTION,
@@ -2001,6 +2010,15 @@ fn negamax_body(
                     if s < singular_beta {
                         diag!(SE_EXT, depth);
                         extension = 1;
+                        // Far below the singular beta at a non-PV node: the
+                        // alternatives are clearly worse, extend twice (a
+                        // limited number of times per path, so depth stays bounded).
+                        if !pv_node
+                            && s < singular_beta - DOUBLE_EXT_MARGIN
+                            && search.double_ext[ply] < DOUBLE_EXT_BUDGET
+                        {
+                            extension = 2;
+                        }
                     } else if singular_beta >= beta && beta - alpha <= 1 {
                         // Multi-cut: the TT move and at least one alternative
                         // both beat beta.
@@ -2128,6 +2146,7 @@ fn negamax_body(
         }
 
         diag!(MOVES, depth);
+        search.double_ext[ply + 1] = search.double_ext[ply] + (extension >= 2) as u8;
         if stage == Stage::Tt {
             diag!(TT_MOVE, depth);
         }
