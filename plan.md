@@ -34,6 +34,10 @@ results, strength chart) is on the dashboard, **https://rustfish-dash.dev.duk.im
 
 **H1536 real-clock STC (laptop, 10+0.1, both engines from main 18c3fc5): H0, -0.32 +/- 8.21 (2186 g, ended ~14:00).** Same as 27 Nov: the +31.8 at 200k nodes is eaten by its ~13% NPS cost (the FT, ~38 MB, overflows L3). **Gen 16 = H1024.** H1536 reopens only with a smaller in-memory FT (i8 FT storage or similar; needs its own test) or a new GPU making it cheap to train and a long-TC case. Laptop: NMP test and recipe-games launcher resumed automatically.
 
+**Gen 16 armed (6 Dec 14:15, desktop tmux `gen16`, `gpu-jobs/gen16.sh`):** gen 15's recipe (final stage only, 8 epochs from gen13/m1; recipe screen R1 = S0 on val, so early stages on own data are fine) + **T80 Oct-Dec 2023** from E: (loader 8.6M pos/s from E:, 5x what training needs; own share ~36%, was ~44%; all of 2023 would drop it to ~26%), on `nnue-trainer-cuda-speed3`. Starts when block3 ends; final-stage LR/batch from `gpu-jobs/gen16/gen16.env` if the screen picks R3/R5 (else gen 15's after 45 min). ~11.5 h -> **done ~Mon 05:00-06:00**, then val + permute + games vs g15 at 200k nodes, then the net gate. Recipe screen so far: S0 vs A +2.9 +/- 10.9 (noise floor), R1 val = S0.
+**SE measurement armed (laptop, `$CLAUDE_JOB_DIR/tmp/segrid/run.sh`):** after the laptop recipe games and the NMP test end: SeTtDepthSlack 2/4, SeVerifyDepthOffset 0/2, SeMultiCutBlend16 8/16, SeNegativeExtension 0/2, each vs main at 50k nodes, 1200 games (~4.5 h). Picks our own values for provenance item 3d (default kept if nothing beats it; then it is measured, not inherited).
+**Rename to Rustduck:** not started; needs a quiet window (no live CI run, no pending branches) and a careful split between product names (crate, binary, UCI, README, CI artifact names) and machine paths (`~/rustfish-data`, desktop `~/dev/rustfish`), which stay. Own session, after spsa1-long.
+
 **Resources now** (update with every change; idle > 15 min needs a reason, `docs/standing-rules.md` Prioritisation):
 
 | Resource | Now | ETA | Next (chained) |
