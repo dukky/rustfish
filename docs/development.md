@@ -173,7 +173,27 @@ against the current `main`, so a stale base can't happen.
   or preempted ones) run first in queue order; a `ladder` or `ltc-check` keeps
   its place, so nothing queued behind it jumps ahead; an item jumped over
   max(3, number of items waiting) times goes next, so a costly ltc-gainer
-  can't starve behind cheap STCs.
+  can't starve behind cheap STCs. `verify` items (below) go after any waiting
+  `stcm` items and before every other mode, oldest first (pick rule
+  `verify`); each stcm pick that passes a verify over counts towards that
+  starvation guard.
+- **Merge on STC, verify at LTC (`stcm` + `verify`, owner 6 Dec 2026).**
+  `stcm` runs exactly the `stc` test (10+0.1, `[0, 5]`) and merges on H1 the
+  same way. After the merge the queue appends `<branch>:verify` itself: an
+  LTC SPRT (60+0.6) with bounds **`[-3, +1]`** of the merged commit against
+  the `main` just before the merge (its first parent for a one-commit merge;
+  the queue records the pre-merge `main` when it pushes), never current
+  `main`. H1 (not harmful) logs `verified`; H0 (likely harmful) logs
+  `needs-human` with reason `LTC verify H0: revert <sha>` and the coordinator
+  reverts by hand (no auto-revert: `main` may have moved on); no decision at
+  the cap logs `verify-inconclusive` and keeps the merge. The cap rule never
+  applies to `stcm` or `verify`, and `verify` can't be added by hand.
+  Rationale: most ideas decide in about an hour at STC instead of about four
+  at LTC, so the queue merges faster, while LTC still guards against harm at
+  the time control that matters, and asymmetric bounds make it cheap for the
+  usual case (a real STC gain is rarely an LTC loss). Depth-scaling ideas
+  that look flat at STC (pruning/extension margins, time management) can
+  still go straight to `ltc` or `ltc-gainer`.
   The `dispatched` log row carries a `priority` field with the score and its
   inputs. `python3 scripts/queue.py rates` prints the base rates and the pick
   order for the live queue without changing anything.
@@ -369,5 +389,5 @@ with the shards.
 
 An SPRT that ends **inconclusive at the game cap** still merges when the gain is clear: mean >= +2 Elo and the 95%
 confidence interval's lower bound above 0 (`cap_rule` in `scripts/queue-settings.json`, modes `ltc` and `stc`; the queue
-applies it in `finish()`; net gates too since 6 Dec, owner OK). Results at the cap that are positive but borderline (lower bound <= 0) are not retested
+applies it in `finish()`; net gates too since 6 Dec, owner OK; never `stcm` or `verify`). Results at the cap that are positive but borderline (lower bound <= 0) are not retested
 alone: they go into the next stack of small positives. LTC checks are unaffected.
