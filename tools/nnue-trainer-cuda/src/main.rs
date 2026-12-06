@@ -391,6 +391,10 @@ struct GpuTrainer {
     wth: DBuf<u16>,
     half: bool,
     part: DBuf<f32>,
+    /// Per work item and feature: occurs in the item (backward_ft only
+    /// writes those partials; adam_ft only reads them). `NNUE_CUDA_NO_PRES=1`:
+    /// all partials, as before.
+    pres: DBuf<u8>,
     prest: DBuf<f32>,
     acc: DBuf<f32>,
     gout: DBuf<f32>,
@@ -530,6 +534,7 @@ impl GpuTrainer {
             wth: DBuf::new(if cfg.half { rows * h } else { 0 }),
             half: cfg.half,
             part: DBuf::new(max_items * nf),
+            pres: DBuf::new(if std::env::var_os("NNUE_CUDA_NO_PRES").is_none() { max_items * INPUTS } else { 0 }),
             prest: DBuf::new(chunks * prest_stride),
             acc: DBuf::new(b * 2 * h),
             gout: DBuf::new(b),
@@ -921,7 +926,7 @@ impl Backend for GpuTrainer {
             ((h / 32) as u32, ni as u32),
             1024,
             st,
-            &[P(sl.ss.ptr), P(sl.pairs.ptr), P(sl.items.ptr), P(self.csr.ptr), P(self.acc.ptr), P(self.gout.ptr), P(self.pr.ptr), P(self.part.ptr), I(hi), P(self.hsc.ptr), P(self.dacc.ptr), I(hd), I(bi)],
+            &[P(sl.ss.ptr), P(sl.pairs.ptr), P(sl.items.ptr), P(self.csr.ptr), P(self.acc.ptr), P(self.gout.ptr), P(self.pr.ptr), P(self.part.ptr), I(hi), P(self.hsc.ptr), P(self.dacc.ptr), I(hd), I(bi), P(if self.pres.n > 0 { self.pres.ptr } else { 0 })],
         );
         mark(5);
         launch(k.backward_rest, ((2 * h).div_ceil(256) as u32, chunks as u32), 256, st, &[P(sl.ss.ptr), P(self.acc.ptr), P(self.gout.ptr), P(self.pr.ptr), P(self.prest.ptr), I(hi), I(bi), I(nn), P(self.hsc.ptr), P(self.dacc.ptr), I(hd), I(self.runs as i32)]);
@@ -954,7 +959,7 @@ impl Backend for GpuTrainer {
             256,
             ash,
             st,
-            &[C(c), P(self.pw.ptr), P(self.mw.ptr), P(self.vw.ptr), P(self.pf.ptr), P(self.mf.ptr), P(self.vf.ptr), P(self.wt.ptr), P(if self.half { self.wth.ptr } else { 0 }), P(self.part.ptr), P(sl.ilo.ptr), P(act), I(hi), I(kb as i32), I((self.fl > 0) as i32), I(self.lazy as i32)],
+            &[C(c), P(self.pw.ptr), P(self.mw.ptr), P(self.vw.ptr), P(self.pf.ptr), P(self.mf.ptr), P(self.vf.ptr), P(self.wt.ptr), P(if self.half { self.wth.ptr } else { 0 }), P(self.part.ptr), P(sl.ilo.ptr), P(act), I(hi), I(kb as i32), I((self.fl > 0) as i32), I(self.lazy as i32), P(if self.pres.n > 0 { self.pres.ptr } else { 0 })],
         );
         mark(11);
         launch(k.adam_flat, (nrest.div_ceil(256) as u32, 1), 256, st, &[C(c), P(self.pr.ptr), P(self.mr.ptr), P(self.vr.ptr), P(self.gr.ptr), I(nrest as i32)]);
