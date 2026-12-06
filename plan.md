@@ -26,6 +26,8 @@ results, strength chart) is on the dashboard, **https://rustfish-dash.dev.duk.im
 
 **Trainer speed 3 (agent, done 11:50): `trainer-speed-3` 1ce1c47, -5.8% ms/batch at H1536 (13.47 -> 12.66; head_forward_g shared memory 34.9 -> 30.8 KB so 3 blocks/SM fit), -1.6% at H1024 (forward2), byte-identical nets/checkpoints/losses vs main; queued :speedup. Binary `~/rustfish-data/bin/nnue-trainer-cuda-speed3` for gen 16.** Remaining exact gains look <= 1-2% (backward_ft shared-memory bound, forward row gathers, adam_ft ~85% of DRAM bandwidth); next levers change the maths (fp16 acc/dacc storage, batch 32768) and need a loss A/B. Recipe screen resumed 11:51 (R1-R5 on speed2; identical maths).
 
+**Engine speed r5 (agent, done ~12:00): no measurable exact speedup.** Branch `engine-speed-r5` (not queued): 93c9f35 AVX512-VNNI zmm head L1 (H1536 +1.6 to +2.9% on Zen 5, inside the desktop's ~2-3% A/A noise; H1024 0), 82998b4 skip HCE eval_acc under NNUE (~0). Revisit only if H1536 ships. Key finding: **the kb16m H1536 FT is ~37.7 MB, more than the desktop's 32 MB L3, so the fused update is memory-bound**; that, not arithmetic, is H1536's NPS cost (and rating-list machines often have less L3). Lever if H1536 wins on games: smaller FT weights in memory (i8 FT storage, fewer king buckets in use, or a factorised-at-inference layout); those change the maths and need their own test. PEXT, prefetch depth and lazy threat maps: no gain or not small.
+
 **Resources now** (update with every change; idle > 15 min needs a reason, `docs/standing-rules.md` Prioritisation):
 
 | Resource | Now | ETA | Next (chained) |
