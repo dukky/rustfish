@@ -347,6 +347,9 @@ const R: usize = 256;
 const CSRW: usize = INPUTS + R * 32 / 4;
 /// Samples per output-layer gradient chunk (kernels.cu `CH`).
 const CH: usize = 256;
+/// backward_head_w1r: lanes and W1 rows per block (kernels.cu `W1T`, `W1Q`).
+const W1T: usize = 128;
+const W1Q: usize = 8;
 
 struct Kernels {
     forward: Handle,
@@ -366,6 +369,8 @@ struct Kernels {
     backward_head_w1: Handle,
     backward_head_small: Handle,
     reduce_head: Handle,
+    backward_head_w1r: Handle,
+    reduce_head_small: Handle,
 }
 
 struct GpuTrainer {
@@ -493,6 +498,8 @@ impl GpuTrainer {
             backward_head_w1: get("backward_head_w1"),
             backward_head_small: get("backward_head_small"),
             reduce_head: get("reduce_head"),
+            backward_head_w1r: get("backward_head_w1r"),
+            reduce_head_small: get("reduce_head_small"),
         };
         let max_items = (2 * b).div_ceil(WI) + sh.kb;
         let max_ranges = (2 * b).div_ceil(R) + max_items;
@@ -910,13 +917,25 @@ impl Backend for GpuTrainer {
             // Head gradients: W1 per (lane, bucket, chunk), the small layers
             // per (bucket, chunk), then summed in chunk order into gr.
             let (bu, ch) = (sh.buckets as u32, chunks as u32);
-            launch(k.backward_head_w1, (sh.head_in().div_ceil(256) as u32, ch * bu), 256, st, &[P(self.hin.ptr), P(if grouped { self.hin8.ptr } else { 0 }), P(self.hsc.ptr), P(self.phead.ptr), P(sl.bidx.ptr), P(sl.bcnt.ptr), I(hi), I(bi), I(ch as i32), I(hd)]);
+            if grouped {
+                // W1's gradient summed over the chunks in order, in one kernel
+                // (no per-chunk W1 partials); the small params below as before.
+                let blocks = (sh.head_in() / W1T * (H1 / W1Q)) as u32;
+                launch(k.backward_head_w1r, (blocks, bu), W1T as u32, st, &[P(self.hin8.ptr), P(self.hsc.ptr), P(self.gr.ptr), P(sl.bidx.ptr), P(sl.bcnt.ptr), I(hi), I(bi), I(ch as i32), I(hd)]);
+            } else {
+                launch(k.backward_head_w1, (sh.head_in().div_ceil(256) as u32, ch * bu), 256, st, &[P(self.hin.ptr), P(0), P(self.hsc.ptr), P(self.phead.ptr), P(sl.bidx.ptr), P(sl.bcnt.ptr), I(hi), I(bi), I(ch as i32), I(hd)]);
+            }
             mark(8);
             let small = sh.head_len() - H1 * sh.head_in();
             launch(k.backward_head_small, (bu, ch), (small.div_ceil(32) * 32).min(1024) as u32, st, &[P(self.gout.ptr), P(self.hsc.ptr), P(self.phead.ptr), P(sl.bidx.ptr), P(sl.bcnt.ptr), I(hi), I(bi), I(ch as i32), I(hd)]);
             mark(9);
-            let nh = sh.buckets * sh.head_len();
-            launch(k.reduce_head, (nh.div_ceil(256) as u32, 1), 256, st, &[P(self.phead.ptr), P(self.gr.ptr), I(hi), I(bi), I(chunks as i32), I(hd)]);
+            if grouped {
+                let ns = sh.buckets * (sh.head_len() - H1 * sh.head_in());
+                launch(k.reduce_head_small, (ns.div_ceil(256) as u32, 1), 256, st, &[P(self.phead.ptr), P(self.gr.ptr), I(hi), I(bi), I(chunks as i32), I(hd)]);
+            } else {
+                let nh = sh.buckets * sh.head_len();
+                launch(k.reduce_head, (nh.div_ceil(256) as u32, 1), 256, st, &[P(self.phead.ptr), P(self.gr.ptr), I(hi), I(bi), I(chunks as i32), I(hd)]);
+            }
         }
         if sh.hd == 0 {
             mark(8);
