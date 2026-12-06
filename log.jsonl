@@ -798,3 +798,4 @@
 {"branch": "trainer-speed-3", "logged_at": "2026-12-06T11:53:31Z", "mode": "speedup", "outcome": "requeued", "reason": "speedup merge refused: main moved"}
 {"branch": "trainer-speed-3", "logged_at": "2026-12-06T12:55:19Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "05228d8ab71adcdc962703c81b370d15698b2ae4"}
 {"branch": "audit-p0-fixes", "logged_at": "2026-12-06T12:56:23Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "fa17b5f5959f30e46f8cfbbb29330bacf6887771"}
+{"branch": "search-behind-partial-r", "elo": -3.26, "elo_ci95": [-9.26, 2.74], "games": 2664, "llr": -3.076, "logged_at": "2026-12-06T13:16:56Z", "mode": "ltc", "outcome": "rejected", "sha": "c67b57ef30944cce7b7255da00b30fc336cc8ebd", "test_id": "q-search-behind-partial-r-1206-1019", "verdict": "H0"}

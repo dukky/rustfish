@@ -9,17 +9,7 @@
       "mode": "ltc"
     }
   ],
-  "current": {
-    "branch": "search-behind-partial-r",
-    "mode": "ltc",
-    "front": true,
-    "test_id": "q-search-behind-partial-r-1206-1019",
-    "sha": "c67b57ef30944cce7b7255da00b30fc336cc8ebd",
-    "base_sha": "18c3fc5b67e4e2280641a35c14f136cb158b8400",
-    "started": "2026-12-06T10:19:08Z",
-    "bench": 220484,
-    "evalhash": "248c85c4a1cc6558"
-  },
+  "current": null,
   "check_base": "169dcea743a01921d4792e76464759006fd85e8c",
   "merges_since_check": 3,
   "merges_since_ladder": 3,
