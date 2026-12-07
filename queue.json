@@ -1,5 +1,11 @@
 {
-  "pending": [],
+  "pending": [
+    {
+      "branch": "nnue-kb8m-merge",
+      "mode": "stc",
+      "front": true
+    }
+  ],
   "current": {
     "branch": "se-verify-offset2",
     "mode": "verify",
