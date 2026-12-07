@@ -1,6 +1,15 @@
 {
   "pending": [],
-  "current": null,
+  "current": {
+    "branch": "nnue-g16h1024kb16mh32pw-t80",
+    "mode": "stcm",
+    "test_id": "q-nnue-g16h1024kb16mh32pw-t80-1207-0651",
+    "sha": "13138bb4b431cf1842ffe9cade89bbeebce4d003",
+    "base_sha": "fdbaf81a24134abdfc79222bb13a7814fc6318d0",
+    "started": "2026-12-07T06:51:12Z",
+    "bench": 232507,
+    "evalhash": "248c85c4a1cc6558"
+  },
   "check_base": "169dcea743a01921d4792e76464759006fd85e8c",
   "merges_since_check": 4,
   "merges_since_ladder": 4,
