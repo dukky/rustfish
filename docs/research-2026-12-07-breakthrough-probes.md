@@ -79,12 +79,12 @@ The H1024 OOM also took the Hermes gateway down with it; do not run large traine
 
 Historical equal-time evidence (from the net experiments):
 
-- H512 vs H1024: **−17.3 STC / −36.9 fixed nodes**. H512 is close but not equal.
-- H512 with a pairwise head: **−69.1 STC / +24.8 fixed nodes** — the head's eval gain is real, but the NPS cost dominates.
-- H1024 with a head: **−79.2 STC / +25.4 fixed nodes** — same lesson.
+- H512 vs H1024 **without a head**: **−17.3 STC / −36.9 fixed nodes**. H512 is close but not equal.
+- The earlier **dense-head** experiments (before the current pairwise H1 32 head was working) gave H512+head **−69.1 STC / +24.8 fixed nodes**, and H1024+head **−79.2 STC / +25.4 fixed nodes**. Those were not the current pairwise head; the head's eval gain was real, but its NPS cost dominated at that stage.
+- The current **pairwise head H1 32 is on main** (gen 13 onward): head L1 32 was +15.9 at 200k nodes versus the control, and kb16m added +5.8; both are in the current H1024 net. It is not an experiment to add.
 - H1536: **+32 at equal nodes, 0 at 10+0.1** — extra capacity did not survive real clocks.
 
-So a “really fast H256” is not expected to match H1024 at equal nodes; it can only match at equal **time**, and the historical H512 result says the speed gain is not enough by itself. H512 is the plausible distillation target; H256 is a capacity probe.
+So a “really fast H256” is not expected to match H1024 at equal nodes; it can only match at equal **time**, and the historical H512 result says the speed gain is not enough by itself. H512 is the plausible distillation target; H256 is a capacity probe. We do not have an H512 + current pairwise-head measurement; do not quote the old dense-head number as if it were one.
 
 Arithmetic for the CPU/GPU question: H256 is **1/4** of H1024's width, H512 is **1/2**. If the 9600X is 1/3 of the 1080 Ti for the same net, H256 on CPU is about **1/12** of H1024 on GPU, not 1/24; H512 is 1/6. The measured 2-core gateway trainer is far slower than that (H256 ~18k pos/s; the 1080 Ti runs the full H1024 recipe at ~1.6M pos/s), so measure on the 9600X before using any ratio. Full-pool training on CPU is still days-to-weeks; use CPU for short probes and the desktop GPU for a real recipe.
 
