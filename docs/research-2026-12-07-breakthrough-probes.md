@@ -77,6 +77,28 @@ What they imply:
 
 The H1024 OOM also took the Hermes gateway down with it; do not run large trainer shapes on the gateway host.
 
+Historical equal-time evidence (from the net experiments):
+
+- H512 vs H1024: **−17.3 STC / −36.9 fixed nodes**. H512 is close but not equal.
+- H512 with a pairwise head: **−69.1 STC / +24.8 fixed nodes** — the head's eval gain is real, but the NPS cost dominates.
+- H1024 with a head: **−79.2 STC / +25.4 fixed nodes** — same lesson.
+- H1536: **+32 at equal nodes, 0 at 10+0.1** — extra capacity did not survive real clocks.
+
+So a “really fast H256” is not expected to match H1024 at equal nodes; it can only match at equal **time**, and the historical H512 result says the speed gain is not enough by itself. H512 is the plausible distillation target; H256 is a capacity probe.
+
+Arithmetic for the CPU/GPU question: H256 is **1/4** of H1024's width, H512 is **1/2**. If the 9600X is 1/3 of the 1080 Ti for the same net, H256 on CPU is about **1/12** of H1024 on GPU, not 1/24; H512 is 1/6. The measured 2-core gateway trainer is far slower than that (H256 ~18k pos/s; the 1080 Ti runs the full H1024 recipe at ~1.6M pos/s), so measure on the 9600X before using any ratio. Full-pool training on CPU is still days-to-weeks; use CPU for short probes and the desktop GPU for a real recipe.
+
+### Teacher-eval distillation smoke test
+
+A first pipeline test, not a strength result:
+
+- Teacher: current H1024 `net/nnue.bin`.
+- Data: 4,999 three-to-five-piece endgame FENs from `tests/data/syzygy_oracle.txt`, split 4,500 train / 499 val.
+- Student: H256, 8 output buckets, kb16m, pairwise head, trained from scratch for 5 epochs on teacher eval labels only (`lambda=0`).
+- Val loss fell 0.1656 → 0.0802; but `scalecheck` on the held-out set gave **slope 3.17, r 0.725**, mean teacher score 1,389 cp versus mean student eval 394 cp.
+
+The pipeline works; the sample is far too small and the student underfits the teacher scale. It is not evidence for or against distillation. The next step is a real teacher relabel of a large sample (desktop GPU), an H512 student, and an equal-time gate — not a claim from this smoke test.
+
 ---
 
 ## 4. Distillation ideas
