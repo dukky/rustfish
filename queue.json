@@ -1,15 +1,6 @@
 {
   "pending": [],
-  "current": {
-    "branch": "nnue-g16h1024kb16mh32pw-t80",
-    "mode": "net-gate",
-    "test_id": "q-nnue-g16h1024kb16mh32pw-t80-1207-0635",
-    "sha": "3b0b003e4507c082110873d0ded36b72c81fe05a",
-    "base_sha": "7a4a78bb27e8d1a04b7fa9c25dbeef93aa4160bf",
-    "started": "2026-12-07T06:35:39Z",
-    "bench": 232507,
-    "evalhash": "248c85c4a1cc6558"
-  },
+  "current": null,
   "check_base": "169dcea743a01921d4792e76464759006fd85e8c",
   "merges_since_check": 4,
   "merges_since_ladder": 4,
