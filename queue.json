@@ -1,18 +1,25 @@
 {
-  "pending": [],
-  "current": {
-    "branch": "se-verify-offset2",
-    "mode": "stcm",
-    "test_id": "q-se-verify-offset2-1207-1225",
-    "sha": "895f2416136fe9d3f8e6ebc9ee2a3e5a3e74c575",
-    "base_sha": "be2f07f8e9c7f1ea2afd66e7d798cc60b59197b8",
-    "started": "2026-12-07T12:25:38Z",
-    "bench": 236971,
-    "evalhash": "248c85c4a1cc6558"
-  },
-  "check_base": "169dcea743a01921d4792e76464759006fd85e8c",
-  "merges_since_check": 4,
-  "merges_since_ladder": 4,
+  "pending": [
+    {
+      "branch": "main",
+      "mode": "ltc-check",
+      "base": "169dcea743a01921d4792e76464759006fd85e8c"
+    },
+    {
+      "branch": "main",
+      "mode": "ladder"
+    },
+    {
+      "branch": "se-verify-offset2",
+      "mode": "verify",
+      "sha": "81d45b8f674d77e1e50d3f8d29d8462f25043ab8",
+      "base": "819b3d28ab44f4fe5d40102e9e78851c0571578b"
+    }
+  ],
+  "current": null,
+  "check_base": "81d45b8f674d77e1e50d3f8d29d8462f25043ab8",
+  "merges_since_check": 0,
+  "merges_since_ladder": 0,
   "next_seed": 433,
   "consecutive_bursts": 0,
   "identical_merges": [
