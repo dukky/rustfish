@@ -45,6 +45,17 @@ Next measurement should use the 962-position suite or a representative opening s
 
 ---
 
+## 2b. Clover peer match, fixed nodes (result)
+
+`peer-match` on `main` vs Clover 9.1 at **200k nodes**, 792 games, 6 shards:
+
+- **−94.85 Elo** [−109.06, −80.94], pentanomial `[24, 203, 131, 36, 2]`.
+- Previous gauge: −115; the engine has gained roughly 20 Elo at fixed nodes since then.
+- NPS/nodes-to-depth on the same runner: rustfish **1.79M NPS**, Clover **2.02M**; to depth 12 rustfish used **4.38M nodes / 2.44 s**, Clover **2.25M / 1.11 s**.
+- So at fixed nodes the deficit is now ~95, and at fixed time Clover is also faster and needs fewer nodes. The fixed-time match is still queued.
+
+This does not change the coupling conclusion: the remaining gap is node economy and search quality, not a single missing switch.
+
 ## 3. H256 / H512 CPU net feasibility
 
 Measured on the 2-core, 3.7 GB gateway host with the std CPU trainer, 55.1M-position `.rfp`, 8 output buckets, kb16m, pairwise head, 50 batches (819k positions), 2 threads:
@@ -75,6 +86,27 @@ The H1024 OOM also took the Hermes gateway down with it; do not run large traine
 **Opening-book distillation — not a strength lever.** A book is already a compressed lookup; a neural policy at the root adds no NPS cost and little Elo. Useful for variety/anti-book play, not for 3750→Stockfish. Data provenance is an additional cost.
 
 **Large-to-small distillation — T80 is already data-level distillation.** Lc0 is the large teacher; our net learns scalar eval/results, not logits or policy. True model distillation would require a Rustfish teacher (e.g. H1536) and soft-target training of an H1024 student; that is a separate, modest experiment (likely +5–15), not what T80 does.
+
+### Is an endgame net "cheating"?
+
+No, not in the normal engine sense. A net trained on sampled tablebase positions is a **learned endgame evaluator**, not a tablebase: it can be wrong, and it is used as a prior/eval term rather than a proof. That is the same category as training on any public game data, and it is legitimate provided:
+
+- the event does not forbid **runtime** tablebase access and the engine does not secretly call TB files when they are absent;
+- the training data's licence is acceptable;
+- it is not presented as exact WDL/DTZ.
+
+It becomes a problem only if an event bans TB-derived knowledge (rare), or if the "net" is really a compressed lookup of the exact positions being tested. For CCRL-style engine rating, this is distillation, not cheating. Check the specific bot/event rules before shipping.
+
+A sensible design is a small **endgame/phase net** used as a fallback or ordering signal when exact TBs are unavailable; exact TBs remain authoritative when present. Expected +5–15, not a step change.
+
+### Hash-limited operation
+
+The same idea is more interesting when the hash table is small. Endgames are where deep search and TT pressure are worst, so an endgame net buys knowledge that does not depend on TT capacity. Two cheap, testable directions:
+
+- **Depth-gated TT admission:** the node-sink data shows 74% of nodes are depth 1–2 and TT moves are used at only 1–4% of nodes. Do not let shallow nodes evict deep entries; test at Hash 16/64/256. This is a bench/speed experiment first, then a low-hash match.
+- **Phase-aware eval:** use the endgame net only below a material/phase threshold, so normal middlegame eval and NPS are untouched. Measure the gain at Hash 16/64/256; if it only helps at tiny hash, it is still relevant to the 1CPU bot but not a CCRL story.
+
+Do not build a learned TT replacement policy yet: the hot-path cost is likely to repeat the policy-order failure. Start with admission rules and phase gating.
 
 ---
 
