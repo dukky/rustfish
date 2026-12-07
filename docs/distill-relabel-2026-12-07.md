@@ -36,6 +36,9 @@ on teacher eval instead of the original game score.
   (train 0.0052, val 0.0664);
 - held-out `scalecheck`: slope 0.973, r 0.4185; mean teacher score 506 cp,
   mean student eval 235 cp.
+- H768 on the same sample, 3 epochs: best val 0.0675, slope 0.9495, r 0.4040.
+  The wider student did not help at 90k training positions; both are
+  sample-limited.
 
 The slope is near 1 on the real sample, which is the useful part: the teacher
 labels have the right scale. Correlation and absolute eval are still poor with
