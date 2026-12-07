@@ -5,16 +5,7 @@
       "mode": "stcm"
     }
   ],
-  "current": {
-    "branch": "search-depth-histprune",
-    "mode": "stcm",
-    "test_id": "q-search-depth-histprune-1207-0844",
-    "sha": "3db8fbafdeea93674ab0e5cf12e7375c73ae7917",
-    "base_sha": "7b326cb52bfbe6fde0d52a49c53e5e653a159f5b",
-    "started": "2026-12-07T08:44:15Z",
-    "bench": 222103,
-    "evalhash": "248c85c4a1cc6558"
-  },
+  "current": null,
   "check_base": "169dcea743a01921d4792e76464759006fd85e8c",
   "merges_since_check": 4,
   "merges_since_ladder": 4,
