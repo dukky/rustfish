@@ -1,17 +1,20 @@
 {
   "pending": [
     {
-      "branch": "main",
-      "mode": "ladder"
-    },
-    {
       "branch": "se-verify-offset2",
       "mode": "verify",
       "sha": "81d45b8f674d77e1e50d3f8d29d8462f25043ab8",
       "base": "819b3d28ab44f4fe5d40102e9e78851c0571578b"
     }
   ],
-  "current": null,
+  "current": {
+    "branch": "main",
+    "mode": "ladder",
+    "test_id": "q-ladder-1207-1415",
+    "sha": "cb856fa343ff744cafde0e0b9cce587067158b4a",
+    "base_sha": "cb856fa343ff744cafde0e0b9cce587067158b4a",
+    "started": "2026-12-07T14:15:25Z"
+  },
   "check_base": "81d45b8f674d77e1e50d3f8d29d8462f25043ab8",
   "merges_since_check": 0,
   "merges_since_ladder": 0,
