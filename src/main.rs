@@ -1292,6 +1292,7 @@ fn uci_main() {
             println!("option name UseNNUE type check default true");
             println!("option name SyzygyPath type string default <empty>");
             println!("option name SyzygyProbeLimit type spin default 5 min 0 max 7");
+            println!("option name TTMinDepth type spin default 0 min 0 max 8");
             // Search and time-management tuning: listed only in SPSA builds
             // (`--features tune`) so GUI users do not change them; `setoption`
             // still accepts them in every build (scripts, tests).

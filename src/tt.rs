@@ -1,6 +1,6 @@
 use super::*;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU64, AtomicU8, Ordering};
 
 #[derive(Copy, Clone, Eq, PartialEq)]
 pub(crate) enum Bound {
@@ -75,6 +75,8 @@ struct TransTableInner {
     buckets: crate::hugemem::HugeBuf<Bucket>,
     mask: usize,
     current_age: AtomicU8,
+    /// Experimental admission gate: entries shallower than this are not stored.
+    min_store_depth: AtomicI32,
 }
 
 #[derive(Clone)]
@@ -191,6 +193,7 @@ impl TransTable {
                 buckets: unsafe { crate::hugemem::HugeBuf::zeroed(n) },
                 mask: n - 1,
                 current_age: AtomicU8::new(0),
+                min_store_depth: AtomicI32::new(0),
             }),
         }
     }
@@ -250,6 +253,10 @@ impl TransTable {
         None
     }
 
+    pub(crate) fn set_min_store_depth(&self, depth: i32) {
+        self.inner.min_store_depth.store(depth.max(0), Ordering::Relaxed);
+    }
+
     pub(crate) fn store(
         &self,
         key: u64,
@@ -259,6 +266,9 @@ impl TransTable {
         bound: Bound,
         best: Option<Move>,
     ) {
+        if depth < self.inner.min_store_depth.load(Ordering::Relaxed) {
+            return;
+        }
         let current_age = self.inner.current_age.load(Ordering::Relaxed);
         let bucket = self.bucket(key);
 

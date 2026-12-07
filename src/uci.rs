@@ -93,6 +93,12 @@ pub(crate) fn handle_setoption(cmd: &str, engine: &mut EngineState) {
         }
         return;
     }
+    if n == "ttmindepth" {
+        if let Ok(v) = value.trim().parse::<i32>() {
+            engine.tt.set_min_store_depth(v);
+        }
+        return;
+    }
     if n == "move overhead" {
         if let Ok(ms) = value.trim().parse::<u64>() {
             engine.move_overhead = ms.min(5000);
