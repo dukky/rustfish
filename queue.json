@@ -1,5 +1,11 @@
 {
-  "pending": [],
+  "pending": [
+    {
+      "branch": "tt-comment-age10",
+      "mode": "speedup",
+      "front": true
+    }
+  ],
   "current": null,
   "check_base": "169dcea743a01921d4792e76464759006fd85e8c",
   "merges_since_check": 4,
