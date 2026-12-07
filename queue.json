@@ -2,11 +2,6 @@
   "pending": [
     {
       "branch": "main",
-      "mode": "ltc-check",
-      "base": "169dcea743a01921d4792e76464759006fd85e8c"
-    },
-    {
-      "branch": "main",
       "mode": "ladder"
     },
     {
@@ -16,7 +11,15 @@
       "base": "819b3d28ab44f4fe5d40102e9e78851c0571578b"
     }
   ],
-  "current": null,
+  "current": {
+    "branch": "main",
+    "mode": "ltc-check",
+    "base": "169dcea743a01921d4792e76464759006fd85e8c",
+    "test_id": "q-main-ltc-check-1207-1337",
+    "sha": "81d45b8f674d77e1e50d3f8d29d8462f25043ab8",
+    "base_sha": "169dcea743a01921d4792e76464759006fd85e8c",
+    "started": "2026-12-07T13:37:43Z"
+  },
   "check_base": "81d45b8f674d77e1e50d3f8d29d8462f25043ab8",
   "merges_since_check": 0,
   "merges_since_ladder": 0,
