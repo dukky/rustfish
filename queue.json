@@ -1,11 +1,5 @@
 {
-  "pending": [
-    {
-      "branch": "tt-comment-age10",
-      "mode": "speedup",
-      "front": true
-    }
-  ],
+  "pending": [],
   "current": null,
   "check_base": "169dcea743a01921d4792e76464759006fd85e8c",
   "merges_since_check": 4,
@@ -95,6 +89,7 @@
     "d857cefec06a29242ff39ebcbc5f9adae2430434",
     "bfbe9fdb7a8ed772220270a22f5f52154592fbac",
     "40dc25a56fa3cf737ea9ad458781e2e1aa989846",
-    "2a17e0106e0a0fa6d2e06ccb230acf4968dbbf50"
+    "2a17e0106e0a0fa6d2e06ccb230acf4968dbbf50",
+    "7d8e6f3eaba0ee1543d8109ce4a37ab83a010cc7"
   ]
 }
