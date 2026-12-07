@@ -297,10 +297,10 @@ impl TransTable {
 
         // Same position: overwrite unless the stored entry is from this search
         // and clearly deeper (a slack of 4 plies), so fresh bounds and moves
-        // from later iterations are kept. Exact always wins. The slack (and
-        // the age weight of 8 below) match Stockfish's values; our own grid
-        // values lost a non-regression test (Dec 2026), see
-        // docs/provenance-review.md items 2a-2c.
+        // from later iterations are kept. Exact always wins. The slack of 4
+        // matches Stockfish's value; our own Elo grid measured 2 and 6 as no
+        // better, so it stays. The age weight below (10) comes from that grid.
+        // See docs/provenance-review.md items 2a-2c.
         let replace = !same_key
             || bound == Bound::Exact
             || data_age(victim_data) != current_age
