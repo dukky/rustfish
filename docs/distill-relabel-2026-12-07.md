@@ -40,9 +40,23 @@ on teacher eval instead of the original game score.
   The wider student did not help at 90k training positions; both are
   sample-limited.
 
+**500k real sample:** first 550k positions from `out-12345.rfp` teacher-labelled,
+500k train / 50k val. H512 student, 8 epochs, `lambda=0.5` (teacher score +
+original WDL):
+
+- best val loss 0.0688 (epoch 7), start 0.0920;
+- held-out `scalecheck`: slope 0.892, r 0.601;
+- equal-node diagnostic vs the current H1024 champion at 20k nodes:
+  **the H512 student lost all 80 games**. That is not a borderline result —
+  the student is not a candidate, regardless of its validation loss.
+
+The 500k student improved correlation over the 90k run but is still far from
+usable in play. The train loss collapsed to 0.0008 while val stayed at 0.069,
+so it is memorising the sample rather than learning a general evaluator.
+
 The slope is near 1 on the real sample, which is the useful part: the teacher
 labels have the right scale. Correlation and absolute eval are still poor with
-90k positions and a short CPU recipe.
+500k positions and a short CPU recipe.
 
 ## What this does not show
 
