@@ -1,12 +1,16 @@
 {
-  "pending": [
-    {
-      "branch": "nnue-kb8m-merge",
-      "mode": "stc",
-      "front": true
-    }
-  ],
-  "current": null,
+  "pending": [],
+  "current": {
+    "branch": "nnue-kb8m-merge",
+    "mode": "stc",
+    "front": true,
+    "test_id": "q-nnue-kb8m-merge-1207-2345",
+    "sha": "961aeccac786f40bdd42ef94f7a198fb884abccb",
+    "base_sha": "6ad06fd27af1138d3581caf0d4f67ed2b8163e47",
+    "started": "2026-12-07T23:45:07Z",
+    "bench": 213288,
+    "evalhash": "248c85c4a1cc6558"
+  },
   "check_base": "81d45b8f674d77e1e50d3f8d29d8462f25043ab8",
   "merges_since_check": 0,
   "merges_since_ladder": 0,
