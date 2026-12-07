@@ -287,7 +287,7 @@ impl TransTable {
                 break;
             }
             let rel_age = (current_age.wrapping_sub(data_age(data)) & AGE_MASK) as i32;
-            let value = depth_i - 8 * rel_age;
+            let value = depth_i - 10 * rel_age; // age weight 10: our own grid (provenance-review 2a)
             if value < victim_value {
                 victim = i;
                 victim_data = data;
