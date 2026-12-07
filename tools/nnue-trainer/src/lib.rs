@@ -833,6 +833,49 @@ fn add_head(p: &[f32], plain: Shape, hd: usize, rng: &mut Rng) -> Vec<f32> {
     out
 }
 
+/// `relabel --net TEACHER [--buckets B] [--king-buckets L] --data IN --out OUT [--n N]`:
+/// replace each record's score with the teacher net's eval (White POV, cp),
+/// keeping the original result and side to move. This is the first stage of
+/// teacher-student distillation: the student trains on the teacher's eval
+/// labels rather than the game score. Output is a 32-byte `.bin`; pack it if
+/// the streaming loader is wanted.
+fn cmd_relabel(args: &[String]) {
+    let (mut net, mut data, mut out, mut buckets, mut kl, mut n) = (None, None, None, 1usize, NO_BUCKETS, 0usize);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--net" => net = Some(PathBuf::from(it.next().unwrap())),
+            "--data" => data = Some(PathBuf::from(it.next().unwrap())),
+            "--out" => out = Some(PathBuf::from(it.next().unwrap())),
+            "--buckets" => buckets = it.next().unwrap().parse().unwrap(),
+            "--king-buckets" => kl = KingLayout::by_name(it.next().unwrap()),
+            "--n" => n = it.next().unwrap().parse().unwrap(),
+            other => panic!("unknown option {other}"),
+        }
+    }
+    let (p, sh) = load_net(&net.expect("--net"), buckets, kl.kb());
+    let data = data.expect("--data");
+    let out = out.expect("--out");
+    let mut w = BufWriter::with_capacity(1 << 22, File::create(&out).unwrap());
+    let mut acc = vec![0.0f32; 2 * sh.h];
+    let mut seen = 0usize;
+    packed::for_each_record(data.to_str().unwrap(), |r| {
+        if n != 0 && seen >= n {
+            return;
+        }
+        let s = decode(r, 0.0, sh.buckets, false, kl);
+        let cp = (forward(&p, sh, &s, &mut acc) * SCALE).round() as i32;
+        // `forward` is side-to-move POV; records store White POV.
+        let cp = if r[27] == 1 { -cp } else { cp };
+        let mut rr = *r;
+        rr[24..26].copy_from_slice(&(cp.clamp(-32000, 32000) as i16).to_le_bytes());
+        w.write_all(&rr).unwrap();
+        seen += 1;
+    });
+    w.flush().unwrap();
+    println!("relabel {} positions from {} -> {}", seen, data.display(), out.display());
+}
+
 /// `fen-eval --net N [--buckets B] [--king-buckets L] --fens FILE`: the
 /// float forward (the net file dequantised, as `eval`) of each FEN line, in
 /// centipawns from the side to move (= 400 * out). For checking engine
@@ -2458,7 +2501,7 @@ fn head_args(args: Vec<String>) -> Vec<String> {
 
 pub fn cli(gpu: Option<&MakeBackend>) {
     let args = head_args(std::env::args().skip(1).collect());
-    let usage = "usage: nnue-trainer <convert|shuffle|train|eval|fen-eval|permute|scalecheck|rescale|pack|unpack|stream|shuffle-check> ... (see the module docs)";
+    let usage = "usage: nnue-trainer <convert|shuffle|train|eval|fen-eval|relabel|permute|scalecheck|rescale|pack|unpack|stream|shuffle-check> ... (see the module docs)";
     let (cmd, rest) = args.split_first().unwrap_or_else(|| panic!("{usage}"));
     match cmd.as_str() {
         "convert" => cmd_convert(rest),
@@ -2466,6 +2509,7 @@ pub fn cli(gpu: Option<&MakeBackend>) {
         "train" => cmd_train(rest, gpu),
         "eval" => cmd_eval(rest),
         "fen-eval" => cmd_fen_eval(rest),
+        "relabel" => cmd_relabel(rest),
         "permute" => cmd_permute(rest),
         "pair-order" => cmd_pair_order(rest),
         "scalecheck" => cmd_scalecheck(rest),
