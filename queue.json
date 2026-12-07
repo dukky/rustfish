@@ -1,18 +1,9 @@
 {
   "pending": [],
-  "current": {
-    "branch": "tt-age-weight-10",
-    "mode": "nonreg",
-    "test_id": "q-tt-age-weight-10-1207-0551",
-    "sha": "fec8a617efe856d6fa2a56539ecd4c1bc8340055",
-    "base_sha": "a9048cc873b50180c0e849c015e89fdb08c26ab8",
-    "started": "2026-12-07T05:51:24Z",
-    "bench": 220484,
-    "evalhash": "248c85c4a1cc6558"
-  },
+  "current": null,
   "check_base": "169dcea743a01921d4792e76464759006fd85e8c",
-  "merges_since_check": 3,
-  "merges_since_ladder": 3,
+  "merges_since_check": 4,
+  "merges_since_ladder": 4,
   "next_seed": 424,
   "consecutive_bursts": 0,
   "identical_merges": [
