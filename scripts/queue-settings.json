@@ -43,7 +43,7 @@
       "tc": "60+0.6",
       "hash": 64,
       "elo0": 0,
-      "elo1": 5,
+      "elo1": 3,
       "shards": 18,
       "rounds_per_shard": 6,
       "max_rounds_per_shard": 32,

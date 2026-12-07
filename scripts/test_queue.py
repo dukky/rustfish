@@ -1162,7 +1162,7 @@ class FastLanes(GitRepo):
             self.assertIn(f"base={base}", runs[0])
             self.assertEqual(launched["base_sha"], base)
             settings = json.loads(next(a for a in runs[0] if a.startswith("settings="))[9:])
-            self.assertEqual((settings["elo0"], settings["elo1"], settings["tc"]), (0, 5, "60+0.6"))
+            self.assertEqual((settings["elo0"], settings["elo1"], settings["tc"]), (0, 3, "60+0.6"))
 
     def test_verify_cannot_be_added_by_hand(self):
         with self.assertRaises(SystemExit):

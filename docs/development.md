@@ -181,8 +181,8 @@ against the current `main`, so a stale base can't happen.
   `stcm` runs the `stc` test at 10+0.1 with bounds **`[0, 3]`** and a cap of
   24 waves (since 7 Dec: our remaining search gains are about +2, which
   `[0, 5]` rejects at its 20k-game cap) and merges on H1 the same way. After the merge the queue appends `<branch>:verify` itself: an
-  LTC SPRT (60+0.6) with bounds **`[0, 5]`** (the full LTC gainer test; was
-  `[-3, +1]` until 6 Dec evening) of the merged commit against
+  LTC SPRT (60+0.6) with bounds **`[0, 3]`** (matching the STC bounds since
+  7 Dec; `[0, 5]` on 6 Dec evening, `[-3, +1]` before) of the merged commit against
   the `main` just before the merge (its first parent for a one-commit merge;
   the queue records the pre-merge `main` when it pushes), never current
   `main`. H1 (LTC gain confirmed) logs `verified`; H0 (no LTC gain) logs
