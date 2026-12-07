@@ -2,7 +2,7 @@
 
 This is the public record of where rustfish's search code and constants come from: what was checked,
 what was found, what changed and what is still open. It summarises the internal review of 4 Dec 2026
-(kept in full on branch `provenance-review`) and is updated as items close. Last update: 6 Dec 2026 (evening: TT result).
+(kept in full on branch `provenance-review`) and is updated as items close. Last update: 7 Dec 2026.
 
 ## What was checked and how
 
@@ -22,9 +22,9 @@ descriptions (Chess Programming Wiki, papers) and with well-known public engines
 
 | # | Item | Finding | Status |
 |---|---|---|---|
-| 2a | TT victim choice (depth minus a per-search age penalty) | Textbook structure (Chess Programming Wiki, "Replacement Strategies"). The age weight of 8 plies per search matched Stockfish's value and was not derived here. | **Open.** Our grid (300 positions, depths 8-16, 1 and 4 MB hash) picked an age weight of 4 and, with 2b, cut nodes ~3%; as a pair they lost a non-regression test at STC (-3.8 Elo [-6.7, -1.0], 15,552 games, 6 Dec 2026), so the original value is kept for now. Next: an Elo grid of our own around both values; its pick is kept and recorded here, even if it is the original value. |
-| 2b | TT same-key overwrite slack | Textbook rule ("keep a clearly deeper entry from this search"); the slack of 4 plies matched Stockfish's value. | **Open**, as 2a: our grid's value (8) lost as part of the pair; the original is kept until our own Elo grid decides. |
-| 2c | A comment in `src/tt.rs` described the slack as "Stockfish-style" | The comment was accurate about where the value came from. | Being rewritten to state where the value came from and what we measured. |
+| 2a | TT victim choice (depth minus a per-search age penalty) | Textbook structure (Chess Programming Wiki, "Replacement Strategies"). The age weight of 8 plies per search matched Stockfish's value and was not derived here. | **Replaced by our own value: 10.** A node-count grid's pair (age 4, slack 8) lost a non-regression test (-3.8 Elo [-6.7, -1.0], 15,552 games). An Elo grid followed (200k nodes, 2 MB hash, 1,200 games per value, one value changed): age 6 -4.3 +/- 10.5, age 10 +9.0 +/- 9.9 against 8. Age 10 passed a non-regression test (+1.7 [-3.5, +6.9], 4,032 games) and is on main since 7 Dec 2026. |
+| 2b | TT same-key overwrite slack | Textbook rule ("keep a clearly deeper entry from this search"); the slack of 4 plies matched Stockfish's value. | **Kept after our own measurement.** In the same Elo grid, slacks of 2 and 6 measured -0.9 +/- 10.6 and +2.3 +/- 10.6 against 4: no better, so 4 stays. |
+| 2c | A comment in `src/tt.rs` described the slack as "Stockfish-style" | The comment was accurate about where the value came from. | Rewritten to state the history: the slack matches Stockfish's value and was kept after our own grid; the age weight comes from our grid. |
 | 3a | Quiet history indexed by whether the from- and to-squares are attacked | A published idea used by several open-source engines; we have not established who first published it. Our table layout, encoding and update are our own. | **Keep.** Credited in `CREDITS.md`. |
 | 3b | History "gravity" update (bounded, self-correcting increments) | Published idea, standard form. | **Keep.** Credited. Moving the bound (15000 vs 16384) measured the same. |
 | 3c | History bonus, malus, decay, and how search reads history | Our own design and values (SPSA-tuned). | **Keep.** |

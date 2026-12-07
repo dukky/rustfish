@@ -16,9 +16,9 @@ If you believe something is missing or wrong, please open an issue.
   attacked) and the bounded "gravity" history update: published ideas used by several open-source engines
   (we have not established who first published the threat-indexed form; corrections welcome). Our tables,
   update rule and the way search reads them are our own (see `docs/provenance-review.md`).
-- **Transposition-table replacement**: the age-penalised, depth-preferred scheme is textbook. Its two constants (an age weight of 8 plies per search and a same-key slack of 4 plies) match Stockfish's
-  values. Our own replacement values, from a node-count grid, lost a non-regression test in December 2026,
-  so the original values stay while we run an Elo grid of our own (see `docs/provenance-review.md`, items 2a-2c).
+- **Transposition-table replacement**: the age-penalised, depth-preferred scheme is textbook. Its same-key slack of 4 plies
+  matches Stockfish's value and was kept after our own Elo grid found 2 and 6 no better; its age weight
+  (10) comes from that grid (see `docs/provenance-review.md`, items 2a-2c).
 - **Singular extension parameters**: the technique is textbook (see above). Its margin and minimum depth are
   tuned by our own SPSA; its TT-depth requirement, verification depth, multi-cut return and negative
   extension still have values that match one public engine's code of about 2020 and are being measured
