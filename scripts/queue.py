@@ -845,6 +845,12 @@ def other_runners():
             title = r.get("displayTitle") or ""
             if r["status"] == "completed" or title.startswith(QUEUE_TITLES):
                 continue
+            # A workflow_dispatch that GitHub never assigned a job to can sit
+            # in "queued" with the bare run-name ("SPRT") and no test id. It
+            # holds no runners and must not starve the background lane; the
+            # dashboard/queue recovery uses the test-id title.
+            if title in ("SPRT", "CCRL ladder") and r["status"] == "queued":
+                continue
             used += width
             who.append(title or wf)
     return used, who
