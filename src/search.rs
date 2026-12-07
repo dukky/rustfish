@@ -2040,11 +2040,16 @@ fn negamax_body(
             && depth <= 3
             && best > -(MATE_SCORE - 1000)
         {
-            let limit = match depth {
+            let mut limit = match depth {
                 1 => params.lmp_limit_d1,
                 2 => params.lmp_limit_d2,
                 _ => params.lmp_limit_d3,
             };
+            // History coupling: a move with good quiet history is allowed
+            // through the move-count gate; bad history is pruned sooner.
+            if params.lmp_history_div > 0 {
+                limit = (limit as i32 + quiet_history / params.lmp_history_div).max(1) as usize;
+            }
             // `max(1)`: LmpLimit* = 0 (allowed by the UCI option) would also
             // prune the first move, and a node with every move pruned returns
             // -INF to its parent.
@@ -2064,7 +2069,14 @@ fn negamax_body(
             && depth <= 8
             && idx > 0
         {
-            let futility_value = static_eval.map_or(i32::MAX, |se| se + params.futility_margin_d1 * depth / 2);
+            let history_term = if params.futility_history_div > 0 {
+                quiet_history / params.futility_history_div
+            } else {
+                0
+            };
+            let futility_value = static_eval.map_or(i32::MAX, |se| {
+                se + params.futility_margin_d1 * depth / 2 - history_term
+            });
             if futility_value <= alpha {
                 let ci = check_info.get_or_insert_with(|| CheckInfo::new(board));
                 if !ci.gives_check(board, mv) {
@@ -2075,7 +2087,8 @@ fn negamax_body(
         }
 
         // Quiet SEE pruning: skip late, unremarkable quiets that hang material
-        // by more than a depth-scaled margin.
+        // by more than a depth-scaled margin. A positive history score raises
+        // the threshold (harder to prune); a negative one lowers it.
         if quiet
             && !prune_exempt
             && !in_check
@@ -2083,9 +2096,16 @@ fn negamax_body(
             && idx > 0
             && depth <= SEE_QUIET_MAX_DEPTH
             && best > -(MATE_SCORE - 1000)
-            && !see_ge(board, mv, -crate::tunables::see_quiet_margin() * depth * depth)
         {
-            continue;
+            let history_shift = if params.see_history_div > 0 {
+                quiet_history / params.see_history_div
+            } else {
+                0
+            };
+            let see_margin = crate::tunables::see_quiet_margin() * depth * depth - history_shift;
+            if !see_ge(board, mv, -see_margin) {
+                continue;
+            }
         }
 
         // A rook taking a knight or bishop (the exchange sacrifice) is kept
@@ -2183,6 +2203,11 @@ fn negamax_body(
                     && -engine.eval_cache.eval(board, child_key) > alpha - crate::tunables::lmr_child_eval_margin()
                 {
                     r -= crate::tunables::lmr_child_eval_1024();
+                }
+                // Experimental continuous quiet-history term: good history
+                // reduces less, bad history reduces more. Off by default.
+                if params.lmr_history_div > 0 {
+                    r -= quiet_history * crate::tunables::LMR_ONE / params.lmr_history_div;
                 }
                 // Round once; with whole-ply terms any offset in 0..1024 is exact.
                 let r = (r + crate::tunables::lmr_round_1024()).div_euclid(crate::tunables::LMR_ONE);

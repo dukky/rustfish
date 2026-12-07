@@ -993,6 +993,12 @@ struct SearchParams {
     node_tm_scale: u64,
     // Static eval * (rule50_div - halfmove clock) / rule50_div (search.rs scale_static_eval).
     rule50_div: i32,
+    // Experimental history coupling: 0 = off. A positive divisor adds the
+    // quiet-history score to the pruning/reduction decision; see search.rs.
+    see_history_div: i32,
+    futility_history_div: i32,
+    lmp_history_div: i32,
+    lmr_history_div: i32,
 }
 
 impl Default for SearchParams {
@@ -1021,6 +1027,10 @@ impl Default for SearchParams {
             node_tm_base: 175,
             node_tm_scale: 75,
             rule50_div: 180,
+            see_history_div: 0,
+            futility_history_div: 0,
+            lmp_history_div: 0,
+            lmr_history_div: 0,
         }
     }
 }
