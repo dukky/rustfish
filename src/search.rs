@@ -547,6 +547,9 @@ fn continuation_history_score(
 
 /// Bound on |history| and |continuation history| under the gravity update.
 const HISTORY_MAX: i32 = 16_384;
+/// Unit of the history-coupling coefficients (src/tunables.rs *HistMul*): the
+/// per-table bound; main + continuation history can reach twice this.
+const HIST_UNIT: i32 = HISTORY_MAX;
 // The tables store i16 (see `HistoryTable`).
 const _: () = assert!(HISTORY_MAX <= i16::MAX as i32);
 /// Cap on a single history bonus/malus (reached at depth 10), so one deep
@@ -2027,16 +2030,17 @@ fn negamax_body(
         } else {
             0
         };
-        let priority_quiet = quiet
-            && (Some(mv) == killers[0]
-                || Some(mv) == killers[1]
-                || Some(mv) == counter_move
-                || quiet_history > 0
-                || quiet_continuation > 0);
         // Only killers and the counter-move are exempt from the move-count,
         // futility and SEE prunes; a merely positive history is not.
         let prune_exempt = quiet
             && (Some(mv) == killers[0] || Some(mv) == killers[1] || Some(mv) == counter_move);
+        // History coupling (search-coupling programme): one quiet-history
+        // signal, main + continuation history (each within +-HISTORY_MAX), for
+        // the LMP, futility, quiet SEE and LMR terms below. The prune terms are
+        // linear coefficients, 0 (off) by default; a positive coefficient makes
+        // a prune harder for good history and easier for bad history.
+        // HIST_UNIT = the per-table history bound, the unit of the coefficients.
+        let coupled_history = quiet_history + quiet_continuation;
 
         // Not while every move searched so far is mated (as for the SEE
         // prunes below): the fail-soft upper bound would then be a mate
@@ -2048,11 +2052,17 @@ fn negamax_body(
             && depth <= 3
             && best > -(MATE_SCORE - 1000)
         {
-            let limit = match depth {
+            let mut limit = match depth {
                 1 => params.lmp_limit_d1,
                 2 => params.lmp_limit_d2,
                 _ => params.lmp_limit_d3,
             };
+            // Good history lets a quiet through the move-count gate later, bad
+            // history closes it sooner: LmpHistMul16 / 16 moves per HIST_UNIT.
+            if crate::tunables::lmp_hist_mul_16() != 0 {
+                let shift = coupled_history * crate::tunables::lmp_hist_mul_16() / (16 * HIST_UNIT);
+                limit = (limit as i32 + shift).max(1) as usize;
+            }
             // `max(1)`: LmpLimit* = 0 (allowed by the UCI option) would also
             // prune the first move, and a node with every move pruned returns
             // -INF to its parent.
@@ -2072,8 +2082,15 @@ fn negamax_body(
             && depth <= crate::tunables::futility_max_depth()
             && idx > 0
         {
+            // Good history widens the margin (harder to prune), bad history narrows it.
+            // FutilityHistMul cp per HIST_UNIT.
+            let history_margin = if crate::tunables::futility_hist_mul() != 0 {
+                coupled_history * crate::tunables::futility_hist_mul() / HIST_UNIT
+            } else {
+                0
+            };
             let futility_value = static_eval.map_or(i32::MAX, |se| {
-                se + crate::tunables::futility_base() + params.futility_margin_d1 * depth / 2
+                se + crate::tunables::futility_base() + params.futility_margin_d1 * depth / 2 + history_margin
             });
             if futility_value <= alpha {
                 let ci = check_info.get_or_insert_with(|| CheckInfo::new(board));
@@ -2085,7 +2102,9 @@ fn negamax_body(
         }
 
         // Quiet SEE pruning: skip late, unremarkable quiets that hang material
-        // by more than a depth-scaled margin.
+        // by more than a depth-scaled margin. Good history lets a quiet lose
+        // more material before it is pruned, bad history less (SeeQuietHistMul
+        // cp per HIST_UNIT).
         if quiet
             && !prune_exempt
             && !in_check
@@ -2093,9 +2112,15 @@ fn negamax_body(
             && idx > 0
             && depth <= crate::tunables::see_quiet_max_depth()
             && best > -(MATE_SCORE - 1000)
-            && !see_ge(board, mv, -crate::tunables::see_quiet_margin() * depth * depth)
         {
-            continue;
+            let history_margin = if crate::tunables::see_quiet_hist_mul() != 0 {
+                coupled_history * crate::tunables::see_quiet_hist_mul() / HIST_UNIT
+            } else {
+                0
+            };
+            if !see_ge(board, mv, -(crate::tunables::see_quiet_margin() * depth * depth + history_margin)) {
+                continue;
+            }
         }
 
         // A rook taking a knight or bishop (the exchange sacrifice) is kept
@@ -2171,8 +2196,24 @@ fn negamax_body(
                 if gives_check {
                     r -= crate::tunables::lmr_check_1024();
                 }
-                // Killers, counter-moves and positive-history quiets reduce one ply less.
-                if priority_quiet {
+                // Killers and the counter-move reduce LmrPriority1024 less, as
+                // before. Every other quiet gets a continuous history term in
+                // place of the old step (LmrPriority1024 off when main or
+                // continuation history was > 0): r -= LmrHistOffset1024 +
+                // (main + cont history) * LmrHistMul1024 / HIST_UNIT. The
+                // defaults are an OLS fit of that step on the history sum over
+                // 935k LMR'd non-killer quiets (bench at depth 15: mean step
+                // 172/1024, offset 293, slope 1067 per HIST_UNIT; rounded to
+                // 288 and 1024), so the mean reduction matches the old step at
+                // depth ~15; shallower searches (smaller histories) reduce
+                // somewhat less on average. LmrHistContinuous = 0 restores the
+                // old step exactly.
+                if prune_exempt {
+                    r -= crate::tunables::lmr_priority_1024();
+                } else if crate::tunables::lmr_hist_continuous() != 0 {
+                    r -= crate::tunables::lmr_hist_offset_1024()
+                        + coupled_history * crate::tunables::lmr_hist_mul_1024() / HIST_UNIT;
+                } else if quiet_history > 0 || quiet_continuation > 0 {
                     r -= crate::tunables::lmr_priority_1024();
                 }
                 // Node type: expected cut nodes reduce more, PV nodes less.
