@@ -9,16 +9,7 @@
       "mode": "nonreg"
     }
   ],
-  "current": {
-    "branch": "nnue-g18-wdlskip4",
-    "mode": "net-gate",
-    "test_id": "q-nnue-g18-wdlskip4-1210-1023",
-    "sha": "bed0b99c687fc1206ac5f7568d5ca1ee1ddace85",
-    "base_sha": "0dfd05942f6a82afe872a527c8717392d852d7e8",
-    "started": "2026-12-10T10:23:46Z",
-    "bench": 194534,
-    "evalhash": "248c85c4a1cc6558"
-  },
+  "current": null,
   "check_base": "81d45b8f674d77e1e50d3f8d29d8462f25043ab8",
   "merges_since_check": 0,
   "merges_since_ladder": 0,
