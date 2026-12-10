@@ -1,24 +1,29 @@
 {
   "pending": [
     {
-      "branch": "nnue-g18-wdlskip4",
-      "mode": "stc",
+      "branch": "bot-time-fix",
+      "mode": "nonreg",
       "front": true
     },
     {
       "branch": "search-coupling-history",
       "mode": "stcm",
       "passed_over": 1
+    },
+    {
+      "branch": "engine-ft-i8-auto",
+      "mode": "nonreg"
     }
   ],
   "current": {
-    "branch": "bot-time-fix",
-    "mode": "nonreg",
-    "test_id": "q-bot-time-fix-1210-1046",
-    "sha": "47faccdc7e2248bffeaa313b88ba210c8ec8d4c9",
-    "base_sha": "b4dd3709ae36df451550ac8d21f93e974331a5ee",
-    "started": "2026-12-10T10:46:17Z",
-    "bench": 236971,
+    "branch": "nnue-g18-wdlskip4",
+    "mode": "stc",
+    "front": true,
+    "test_id": "q-nnue-g18-wdlskip4-1210-1507",
+    "sha": "cb600dc990e516a0a6ef6e9b4241e6a76b285ab8",
+    "base_sha": "434de601c9b417e68632bd531728ec536aa17fbc",
+    "started": "2026-12-10T15:08:02Z",
+    "bench": 194534,
     "evalhash": "248c85c4a1cc6558"
   },
   "check_base": "81d45b8f674d77e1e50d3f8d29d8462f25043ab8",
@@ -112,5 +117,11 @@
     "2a17e0106e0a0fa6d2e06ccb230acf4968dbbf50",
     "7d8e6f3eaba0ee1543d8109ce4a37ab83a010cc7",
     "c34be715bf041e2c34d8e4764019c3def70c83f6"
+  ],
+  "cancel_sweep": [
+    {
+      "prefix": "SPRT q-bot-time-fix-1210-1046 ",
+      "until": "2026-12-11T03:06:31Z"
+    }
   ]
 }
