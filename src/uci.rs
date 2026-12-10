@@ -5,12 +5,14 @@ use std::sync::mpsc;
 
 /// Bring the loaded net's feature-weight storage in line with `FtStore`
 /// (evaluation is identical for every layout; only memory use changes).
+/// Nets load in the auto layout, so the default changes nothing.
 fn apply_ft_store(engine: &mut EngineState) {
     let Some(net) = engine.nnue_net.as_ref() else { return };
-    if net.ft_kind() == engine.ft_store {
+    let kind = net.ft_kind_for(engine.ft_store);
+    if net.ft_kind() == kind {
         return;
     }
-    match net.with_ft_kind(engine.ft_store) {
+    match net.with_ft_kind(kind) {
         Ok(n) => {
             println!("info string FtStore: feature weights {:.1} MB", n.ft_bytes() as f64 / 1e6);
             engine.nnue_net = Some(std::sync::Arc::new(n));
@@ -157,9 +159,9 @@ pub(crate) fn handle_setoption(cmd: &str, engine: &mut EngineState) {
 
     if n == "ftstore" {
         engine.ft_store = match value.trim().to_ascii_lowercase().as_str() {
-            "pack" => crate::nnue::ROW_PACKED,
+            "i16" => crate::nnue::ROW_I16,
             "i8" => crate::nnue::ROW_I8,
-            _ => crate::nnue::ROW_I16,
+            _ => crate::nnue::FT_AUTO,
         };
         apply_ft_store(engine);
         engine.eval_cache.clear();
@@ -179,8 +181,9 @@ pub(crate) fn handle_setoption(cmd: &str, engine: &mut EngineState) {
         } else {
             match crate::nnue::Network::load(path) {
                 Ok(net) => {
+                    let ft = if net.ft_kind() == crate::nnue::ROW_I8 { "i8" } else { "i16" };
                     engine.nnue_net = Some(std::sync::Arc::new(net));
-                    println!("info string loaded NNUE {path}");
+                    println!("info string loaded NNUE {path} (feature weights {ft})");
                 }
                 Err(e) => {
                     engine.nnue_net = embedded();
