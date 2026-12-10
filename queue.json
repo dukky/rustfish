@@ -3,6 +3,10 @@
     {
       "branch": "search-coupling-history",
       "mode": "stcm"
+    },
+    {
+      "branch": "bot-time-fix",
+      "mode": "nonreg"
     }
   ],
   "current": {
