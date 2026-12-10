@@ -289,6 +289,56 @@ const ROOT_LMR_MIN_DEPTH: i32 = 5;
 const ROOT_LMR_MIN_INDEX: usize = 4;
 const ROOT_LMR_REDUCTION: i32 = 1;
 
+/// Research instrumentation (feature `lmrlog`): samples reduced quiets in
+/// non-PV nodes, logs decision-time features and whether the move beats alpha
+/// at full depth (re-search, or an extra labelling-only search). Env:
+/// RUSTFISH_LMRLOG=<file>, RUSTFISH_LMRLOG_RATE=<1 in N> (default 20).
+#[cfg(feature = "lmrlog")]
+pub(crate) mod lmrlog {
+    use std::cell::{Cell, RefCell};
+    use std::io::Write;
+    thread_local! {
+        static RNG: Cell<u64> = Cell::new(0x9E3779B97F4A7C15);
+        static OUT: RefCell<Option<std::io::BufWriter<std::fs::File>>> = RefCell::new(
+            std::env::var("RUSTFISH_LMRLOG").ok().map(|p| {
+                std::io::BufWriter::new(std::fs::OpenOptions::new().create(true).append(true).open(p).unwrap())
+            })
+        );
+        static RATE: u64 = std::env::var("RUSTFISH_LMRLOG_RATE").ok().and_then(|v| v.parse().ok()).unwrap_or(20);
+    }
+    pub fn enabled() -> bool {
+        OUT.with(|o| o.borrow().is_some())
+    }
+    pub fn sample() -> bool {
+        if !enabled() {
+            return false;
+        }
+        let rate = RATE.with(|r| *r);
+        RNG.with(|c| {
+            let mut x = c.get();
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            c.set(x);
+            x % rate == 0
+        })
+    }
+    pub fn write(line: &str) {
+        OUT.with(|o| {
+            if let Some(w) = o.borrow_mut().as_mut() {
+                let _ = writeln!(w, "{}", line);
+            }
+        })
+    }
+    pub fn flush() {
+        OUT.with(|o| {
+            if let Some(w) = o.borrow_mut().as_mut() {
+                let _ = w.flush();
+            }
+        })
+    }
+}
+
 pub(crate) fn build_lmr_table() -> [[i32; LMR_MAX_MOVES]; LMR_MAX_DEPTH] {
     let mut table = [[0i32; LMR_MAX_MOVES]; LMR_MAX_DEPTH];
     for d in 1..LMR_MAX_DEPTH {
@@ -2126,6 +2176,16 @@ fn negamax_body(
             captures_tried.push(mv);
         }
 
+        // (see_ge0, piece kind) of a sampled LMR candidate, before make_move.
+        #[cfg(feature = "lmrlog")]
+        let lmr_dbg_pre = if quiet && !in_check && !pv_node && idx > 0 && crate::search::lmrlog::sample() {
+            Some((
+                see_ge(board, mv, 0) as i32,
+                board.squares[mv.from as usize].map_or(-1, |p| p.kind as i32),
+            ))
+        } else {
+            None
+        };
         let undo = board.make_move(mv);
         let child_key = child_hash(key, board, mv, undo, &engine.zobrist);
         engine.tt.prefetch(child_key);
@@ -2154,6 +2214,8 @@ fn negamax_body(
                 !pv_node && !cut_node,
             );
         } else {
+            #[cfg(feature = "lmrlog")]
+            let mut lmr_dbg_rf = 0;
             let reduction = if quiet
                 && !in_check
                 && depth >= params.lmr_min_depth
@@ -2194,6 +2256,10 @@ fn negamax_body(
                 {
                     r -= crate::tunables::lmr_child_eval_1024();
                 }
+                #[cfg(feature = "lmrlog")]
+                {
+                    lmr_dbg_rf = r;
+                }
                 // Round once; with whole-ply terms any offset in 0..1024 is exact.
                 let r = (r + crate::tunables::lmr_round_1024()).div_euclid(crate::tunables::LMR_ONE);
                 // `max(0)`: with LmrMinDepth = 1 (inside the UCI and SPSA
@@ -2221,6 +2287,8 @@ fn negamax_body(
                 reduced || !cut_node,
             );
 
+            #[cfg(feature = "lmrlog")]
+            let lmr_dbg_fh = reduced && score > alpha;
             if reduced && score > alpha {
                 score = -negamax(
                     board,
@@ -2237,6 +2305,54 @@ fn negamax_body(
                     Some(gives_check),
                     !cut_node,
                 );
+            }
+
+            #[cfg(feature = "lmrlog")]
+            if reduced && !search.stop {
+                if let Some((see0, piece)) = lmr_dbg_pre {
+                    // Label: does the move beat alpha at full depth? Failed-high
+                    // moves were just re-searched; the rest get a labelling-only
+                    // search whose score is discarded.
+                    let label = if lmr_dbg_fh {
+                        score > alpha
+                    } else {
+                        let s2 = -negamax(
+                            board,
+                            depth - 1,
+                            -alpha - 1,
+                            -alpha,
+                            ply + 1,
+                            search,
+                            engine,
+                            rep_stack,
+                            child_key,
+                            Some(mv),
+                            true,
+                            Some(gives_check),
+                            !cut_node,
+                        );
+                        s2 > alpha
+                    };
+                    if !search.stop {
+                        let child_eval = -engine.eval_cache.eval(board, child_key);
+                        let killer = (Some(mv) == killers[0] || Some(mv) == killers[1]) as i32;
+                        let counter = (Some(mv) == counter_move) as i32;
+                        let ttb = tt_entry.map_or(0, |e| match e.bound {
+                            Bound::Upper => 1,
+                            Bound::Lower => 2,
+                            Bound::Exact => 3,
+                        });
+                        let ttm = tt_move.is_some() as i32;
+                        let se = static_eval.map_or(99999, |v| v - alpha);
+                        crate::search::lmrlog::write(&format!(
+                            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+                            depth, idx, reduction, lmr_dbg_rf, quiet_history, quiet_continuation,
+                            gives_check as i32, killer, counter, ttm, ttb, se, improving as i32,
+                            see0, piece, cut_node as i32, child_eval - alpha, extension,
+                            lmr_dbg_fh as i32, label as i32
+                        ));
+                    }
+                }
             }
 
             if score > alpha && score < beta {

@@ -7,6 +7,8 @@ license = "Apache-2.0"
 [features]
 # SPSA builds: search constants in src/tunables.rs become UCI spin options.
 tune = []
+# Research: log features + oracle labels at LMR decisions (research/lmr-safety).
+lmrlog = []
 
 [profile.release]
 lto = true

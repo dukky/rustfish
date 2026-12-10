@@ -1348,6 +1348,8 @@ fn uci_main() {
             search::ACTIVE_GO.store(go_seq, std::sync::atomic::Ordering::SeqCst);
             let best = handle_go(cmd, &mut board, &mut engine);
             search::ACTIVE_GO.store(0, std::sync::atomic::Ordering::SeqCst);
+            #[cfg(feature = "lmrlog")]
+            search::lmrlog::flush();
             println!("bestmove {}", best.unwrap_or_else(|| "0000".to_string()));
             flush_stdout();
             continue;
