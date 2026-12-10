@@ -12,6 +12,10 @@
     {
       "branch": "tm-base-alloc",
       "mode": "ltc"
+    },
+    {
+      "branch": "nnue-g21-wdlskip2-e12",
+      "mode": "net-gate"
     }
   ],
   "current": {
