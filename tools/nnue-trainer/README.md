@@ -71,7 +71,8 @@ Plain `.bin` files without `--shuffle-buffer` still use the old pool feed.
 [--chunk-subset K] [--max-chunks M] [--threads T]` (default 1 thread) writes
 chunks 0, K, 2K, ... of `IN` with each record's score replaced by the
 teacher's float eval (exactly what `eval` computes, White POV cp; board, side
-to move and result kept). An `.rfp` output keeps one chunk per input chunk,
+to move and result kept). The output is packed (any name not ending in `.bin`;
+`.bin` = 32-byte records) with one chunk per input chunk,
 so `train --data OUT` and `train --data IN --chunk-subset K` see the same
 chunks in the same order for the same seed: a raw-label vs teacher-label A/B
 on identical positions with no second copy on disk. `--wdl-skip` then

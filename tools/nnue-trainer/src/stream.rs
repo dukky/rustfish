@@ -393,7 +393,8 @@ pub fn cmd_shuffle_check(args: &[String]) {
     );
 }
 
-/// `stream --data <..>... [--shuffle-buffer N] [--threads 1] [--seed 1]`:
+/// `stream --data <..>... [--shuffle-buffer N] [--threads 1] [--seed 1]
+/// [--stream-stride S] [--chunk-subset K]`:
 /// writes the shuffled stream as 32-byte records to stdout until the reader
 /// closes it. For trainers with their own pool reader (Metal): `mkfifo f;
 /// nnue-trainer stream --data dir > f & <trainer> train --data f
@@ -401,6 +402,7 @@ pub fn cmd_shuffle_check(args: &[String]) {
 pub fn cmd_stream(args: &[String]) {
     use std::io::Write;
     let (mut data, mut cap, mut threads, mut seed, mut stride) = (Vec::new(), DEFAULT_BUFFER, 1usize, 1u64, 1u64);
+    let mut k = 1usize;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut v = || it.next().unwrap_or_else(|| panic!("missing value for {a}")).clone();
@@ -410,10 +412,11 @@ pub fn cmd_stream(args: &[String]) {
             "--threads" => threads = v().parse().unwrap(),
             "--seed" => seed = v().parse().unwrap(),
             "--stream-stride" => stride = v().parse().unwrap(),
+            "--chunk-subset" => k = v().parse().unwrap(),
             other => panic!("unknown option {other}"),
         }
     }
-    let mut s = Stream::with_stride(open_sources(&data), cap, threads, seed, stride);
+    let mut s = Stream::with_stride(subset(open_sources(&data), k), cap, threads, seed, stride);
     eprintln!("stream: {} positions per pass, shuffle buffer {cap}", s.positions);
     let mut out = std::io::BufWriter::with_capacity(1 << 22, std::io::stdout().lock());
     let mut recs = Vec::new();

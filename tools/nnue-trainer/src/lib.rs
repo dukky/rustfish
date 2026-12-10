@@ -1029,7 +1029,8 @@ impl<'a> Teacher<'a> {
 /// score field; board, side to move and result are kept. `OUT` ending in
 /// `.rfp` is packed with one output chunk per input chunk, so `train --data
 /// OUT` streams in the same order as `train --data IN --chunk-subset K`
-/// with the same seed (only the scores differ); otherwise a 32-byte `.bin`.
+/// with the same seed (only the scores differ). Any `OUT` not ending in
+/// `.bin` (e.g. `x.rfp.tmp`) is packed; `.bin` gets 32-byte records.
 /// `--exact`: no incremental accumulators (bit for bit `eval`'s forward;
 /// slower). Prints how far the teacher is from the original scores (|score|
 /// < 10000).
@@ -1070,7 +1071,9 @@ fn cmd_label(args: &[String]) {
     let n_chunks = src.chunks().min(max_chunks);
     let threads = threads.max(1);
     let file = BufWriter::with_capacity(1 << 22, File::create(&out).unwrap_or_else(|e| panic!("{}: {e}", out.display())));
-    let packed_out = out.extension().and_then(|e| e.to_str()) == Some("rfp");
+    // Packed unless the name ends in `.bin` (10 Dec: a `.rfp.tmp` name used
+    // to select 32-byte output, ~9x the size, and filled the disk).
+    let packed_out = out.extension().and_then(|e| e.to_str()) != Some("bin");
     let (mut pw, mut raw) = if packed_out { (Some(packed::Writer::new(file, packed::CHUNK_TARGET, false)), None) } else { (None, Some(file)) };
     // n, sum |teacher|, n with |score| < 10000, sum |score|, sum |teacher - score|.
     let mut st = [0f64; 5];
@@ -3902,6 +3905,18 @@ mod tests {
             let (x, y) = (i16::from_le_bytes([a[24], a[25]]), i16::from_le_bytes([b[24], b[25]]));
             assert!((x - y).abs() <= 1, "{x} vs {y}");
         }
+        // A temporary name (not `.bin`) is still packed: about 1/K of the
+        // input's size, not 32 bytes per position.
+        let nt = dir.join("out.rfp.tmp");
+        let args: Vec<String> = ["--net", &s(&np), "--buckets", "8", "--king-buckets", "kb4", "--data", &s(&ni), "--out", &s(&nt), "--chunk-subset", "2"]
+            .iter()
+            .map(|x| x.to_string())
+            .collect();
+        cmd_label(&args);
+        assert!(packed::is_packed(&nt));
+        let (in_len, t_len) = (std::fs::metadata(&ni).unwrap().len(), std::fs::metadata(&nt).unwrap().len());
+        assert!(t_len < (want.len() * REC) as u64 && t_len * 4 < in_len * 3, "{t_len} vs input {in_len}");
+        std::fs::remove_file(&nt).unwrap();
         // The relabelled copy has the subset's chunk structure.
         let sub = stream::subset(stream::open_sources(&[ni.clone()]), 2);
         let lab = stream::open_sources(&[no.clone()]);
