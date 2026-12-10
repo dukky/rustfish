@@ -2,14 +2,20 @@
   "pending": [
     {
       "branch": "search-coupling-history",
-      "mode": "stcm"
-    },
-    {
-      "branch": "bot-time-fix",
-      "mode": "nonreg"
+      "mode": "stcm",
+      "passed_over": 1
     }
   ],
-  "current": null,
+  "current": {
+    "branch": "bot-time-fix",
+    "mode": "nonreg",
+    "test_id": "q-bot-time-fix-1210-1046",
+    "sha": "47faccdc7e2248bffeaa313b88ba210c8ec8d4c9",
+    "base_sha": "b4dd3709ae36df451550ac8d21f93e974331a5ee",
+    "started": "2026-12-10T10:46:17Z",
+    "bench": 236971,
+    "evalhash": "248c85c4a1cc6558"
+  },
   "check_base": "81d45b8f674d77e1e50d3f8d29d8462f25043ab8",
   "merges_since_check": 0,
   "merges_since_ladder": 0,
