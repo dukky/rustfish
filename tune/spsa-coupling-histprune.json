@@ -1,7 +1,7 @@
 {
-  "comment": "Search-coupling programme step 2 (plan.md, 'Search coupling brief'): group SPSA at fixed nodes, one group at a time. Needs a `cargo build --release --features tune` engine (the src/tunables.rs knobs are UCI options only in tune builds; spsa.yml builds without it, so run with the local/fixed-node runner or add the feature). value = main's default; min/max = tuning bounds (inside the UCI limits); c_end ~5-10% of the range (>= 0.5 for small integer knobs); r_end = the spsa-params.json default (calibrate first: stage 2b used 0.0126). iteration/total_iterations are placeholders for the runner. Group: History coupling of the quiet prunes (branch search-coupling-history): coefficients per 16384 history units, 0 = off (main's behaviour); continuous through 0, so SPSA can start there.",
+  "comment": "Search-coupling programme step 2 (plan.md, 'Search coupling brief'): group SPSA at fixed nodes, one group at a time. Needs a `cargo build --release --features tune` engine (the src/tunables.rs knobs are UCI options only in tune builds; spsa.yml builds without it, so run with the local/fixed-node runner or add the feature). value = main's default; min/max = tuning bounds (inside the UCI limits); c_end ~5-10% of the range (>= 0.5 for small integer knobs); r_end = the spsa-params.json default (calibrate first: stage 2b used 0.0126). iteration/total_iterations are placeholders for the runner. Group: History coupling of the quiet prunes (branch search-coupling-history): coefficients per 16384 history units, 0 = off (main's behaviour); continuous through 0, so SPSA can start there. CI run 10 Dec: spsa.yml at 8+0.08, 6 shards x 30 it x 6 pairs x 16 rounds, combine sum (total 2880; r_end 0.002 per shard as in the Nov CI runs, ~= the local 0.0126 under sum), rounds ~50 min.",
   "iteration": 0,
-  "total_iterations": 2400,
+  "total_iterations": 2880,
   "alpha": 0.602,
   "gamma": 0.101,
   "A_ratio": 0.1,
