@@ -1,11 +1,6 @@
 {
   "pending": [
     {
-      "branch": "search-coupling-history",
-      "mode": "stcm",
-      "passed_over": 3
-    },
-    {
       "branch": "tm-first-search-bonus",
       "mode": "ltc",
       "passed_over": 1
@@ -16,7 +11,17 @@
       "passed_over": 1
     }
   ],
-  "current": null,
+  "current": {
+    "branch": "search-coupling-history",
+    "mode": "stcm",
+    "passed_over": 3,
+    "test_id": "q-search-coupling-history-1210-2312",
+    "sha": "bbbdbd1d090d7b4a0c72b4ed40b2be28b44ec570",
+    "base_sha": "3c3bac64ea1f064c9e5e2b4dd9ec91abfd680846",
+    "started": "2026-12-10T23:12:17Z",
+    "bench": 157613,
+    "evalhash": "248c85c4a1cc6558"
+  },
   "check_base": "81d45b8f674d77e1e50d3f8d29d8462f25043ab8",
   "merges_since_check": 2,
   "merges_since_ladder": 2,
