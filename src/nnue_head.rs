@@ -36,7 +36,7 @@
 //!   contraction in Rust): the same on every target.
 //! - Final: `round(400 * (linear + head))` to the nearest centipawn.
 
-use super::{BUCKETS, H, QA, QB, SCALE};
+use super::{FtRow, BUCKETS, H, QA, QB, SCALE};
 
 /// Nets from `--head pairwise-skip` (no linear output; L1 neuron 15 is
 /// the skip). Must match the net: the file sizes are the same.
@@ -515,14 +515,31 @@ pub(crate) mod scalar {
         nnz: &mut [u16; NNZ_BUF],
         n: usize,
     ) -> (i64, usize) {
+        update_pw_t::<DOT, [i16; H]>(out, src, adds, subs, w, x, base, nnz, n)
+    }
+
+    /// `update_pw` for feature rows of type `T` (see `nnue::FtRow`).
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    pub(crate) fn update_pw_t<const DOT: bool, T: FtRow>(
+        out: &mut [i16; H],
+        src: &[i16; H],
+        adds: &[&T],
+        subs: &[&T],
+        w: &[i16; H],
+        x: &mut [u8],
+        base: usize,
+        nnz: &mut [u16; NNZ_BUF],
+        n: usize,
+    ) -> (i64, usize) {
         let mut sum = 0i64;
         for i in 0..H {
             let mut v = src[i];
             for a in adds {
-                v = v.wrapping_add(a[i]);
+                v = v.wrapping_add(a.val(i));
             }
             for s in subs {
-                v = v.wrapping_sub(s[i]);
+                v = v.wrapping_sub(s.val(i));
             }
             out[i] = v;
             if DOT {
@@ -592,6 +609,7 @@ pub(crate) mod kernels {
     /// pairs), with the update's values still in registers.
     #[allow(clippy::too_many_arguments)]
     #[inline(always)]
+    #[allow(dead_code)]
     pub(crate) fn update_pw<const DOT: bool>(
         out: &mut [i16; H],
         src: &[i16; H],
@@ -603,22 +621,39 @@ pub(crate) mod kernels {
         nnz: &mut [u16; NNZ_BUF],
         n: usize,
     ) -> (i64, usize) {
+        update_pw_t::<DOT, [i16; H]>(out, src, adds, subs, w, x, base, nnz, n)
+    }
+
+    /// `update_pw` for feature rows of type `T` (see `nnue::FtRow`).
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    pub(crate) fn update_pw_t<const DOT: bool, T: FtRow>(
+        out: &mut [i16; H],
+        src: &[i16; H],
+        adds: &[&T],
+        subs: &[&T],
+        w: &[i16; H],
+        x: &mut [u8],
+        base: usize,
+        nnz: &mut [u16; NNZ_BUF],
+        n: usize,
+    ) -> (i64, usize) {
         // Fixed row counts, so the row loops unroll.
         match (adds.len(), subs.len()) {
-            (1, 1) => update_pw_n::<DOT, 1, 1>(out, src, adds, subs, w, x, base, nnz, n),
-            (1, 2) => update_pw_n::<DOT, 1, 2>(out, src, adds, subs, w, x, base, nnz, n),
-            (2, 2) => update_pw_n::<DOT, 2, 2>(out, src, adds, subs, w, x, base, nnz, n),
-            _ => scalar::update_pw::<DOT>(out, src, adds, subs, w, x, base, nnz, n),
+            (1, 1) => update_pw_n::<DOT, 1, 1, T>(out, src, adds, subs, w, x, base, nnz, n),
+            (1, 2) => update_pw_n::<DOT, 1, 2, T>(out, src, adds, subs, w, x, base, nnz, n),
+            (2, 2) => update_pw_n::<DOT, 2, 2, T>(out, src, adds, subs, w, x, base, nnz, n),
+            _ => scalar::update_pw_t::<DOT, T>(out, src, adds, subs, w, x, base, nnz, n),
         }
     }
 
     #[allow(clippy::too_many_arguments)]
     #[inline(never)]
-    fn update_pw_n<const DOT: bool, const NA: usize, const NS: usize>(
+    fn update_pw_n<const DOT: bool, const NA: usize, const NS: usize, T: FtRow>(
         out: &mut [i16; H],
         src: &[i16; H],
-        adds: &[&[i16; H]],
-        subs: &[&[i16; H]],
+        adds: &[&T],
+        subs: &[&T],
         w: &[i16; H],
         x: &mut [u8],
         base: usize,
@@ -641,15 +676,21 @@ pub(crate) mod kernels {
             // has no immediate offset, so the unrolled loop computed every
             // address separately; these become `ldp`/`stp` off one base.
             let ld2 = |p: *const i16| [vld1q_s16(p), vld1q_s16(p.add(8))];
+            let row = |r: &T| r as *const T as *const i16;
             let delta2 = |at: usize| {
                 let mut v = ld2(sp.add(at));
-                for a in adds {
-                    let x = ld2(a.as_ptr().add(at));
-                    v = [vaddq_s16(v[0], x[0]), vaddq_s16(v[1], x[1])];
-                }
-                for r in subs {
-                    let x = ld2(r.as_ptr().add(at));
-                    v = [vsubq_s16(v[0], x[0]), vsubq_s16(v[1], x[1])];
+                if T::NARROW {
+                    let d = super::super::ftp::neon::delta16(adds, subs, at);
+                    v = [vaddq_s16(v[0], d[0]), vaddq_s16(v[1], d[1])];
+                } else {
+                    for a in adds {
+                        let x = ld2(row(a).add(at));
+                        v = [vaddq_s16(v[0], x[0]), vaddq_s16(v[1], x[1])];
+                    }
+                    for r in subs {
+                        let x = ld2(row(r).add(at));
+                        v = [vsubq_s16(v[0], x[0]), vsubq_s16(v[1], x[1])];
+                    }
                 }
                 vst1q_s16(o.add(at), v[0]);
                 vst1q_s16(o.add(at + 8), v[1]);
@@ -887,6 +928,7 @@ pub(crate) mod kernels {
     /// `scalar::update_pw` in one pass over lanes `i` and `i + H/2`.
     #[allow(clippy::too_many_arguments)]
     #[inline(always)]
+    #[allow(dead_code)]
     pub(crate) fn update_pw<const DOT: bool>(
         out: &mut [i16; H],
         src: &[i16; H],
@@ -898,8 +940,25 @@ pub(crate) mod kernels {
         nnz: &mut [u16; NNZ_BUF],
         n: usize,
     ) -> (i64, usize) {
+        update_pw_t::<DOT, [i16; H]>(out, src, adds, subs, w, x, base, nnz, n)
+    }
+
+    /// `update_pw` for feature rows of type `T` (see `nnue::FtRow`).
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    pub(crate) fn update_pw_t<const DOT: bool, T: FtRow>(
+        out: &mut [i16; H],
+        src: &[i16; H],
+        adds: &[&T],
+        subs: &[&T],
+        w: &[i16; H],
+        x: &mut [u8],
+        base: usize,
+        nnz: &mut [u16; NNZ_BUF],
+        n: usize,
+    ) -> (i64, usize) {
         if !avx2() {
-            return scalar::update_pw::<DOT>(out, src, adds, subs, w, x, base, nnz, n);
+            return scalar::update_pw_t::<DOT, T>(out, src, adds, subs, w, x, base, nnz, n);
         }
         match pw512() {
             // SAFETY: pw512() checked AVX-512F/BW (and VNNI for flavour 2).
@@ -907,9 +966,9 @@ pub(crate) mod kernels {
                 macro_rules! go512 {
                     ($f:ident) => {
                         match (adds.len(), subs.len()) {
-                            (1, 1) => return $f::<DOT, 1, 1>(out, src, adds, subs, w, x, base, nnz, n),
-                            (1, 2) => return $f::<DOT, 1, 2>(out, src, adds, subs, w, x, base, nnz, n),
-                            (2, 2) => return $f::<DOT, 2, 2>(out, src, adds, subs, w, x, base, nnz, n),
+                            (1, 1) => return $f::<DOT, 1, 1, T>(out, src, adds, subs, w, x, base, nnz, n),
+                            (1, 2) => return $f::<DOT, 1, 2, T>(out, src, adds, subs, w, x, base, nnz, n),
+                            (2, 2) => return $f::<DOT, 2, 2, T>(out, src, adds, subs, w, x, base, nnz, n),
                             _ => {}
                         }
                     };
@@ -927,10 +986,10 @@ pub(crate) mod kernels {
             macro_rules! go {
                 ($f:ident) => {
                     match (adds.len(), subs.len()) {
-                        (1, 1) => $f::<DOT, 1, 1>(out, src, adds, subs, w, x, base, nnz, n),
-                        (1, 2) => $f::<DOT, 1, 2>(out, src, adds, subs, w, x, base, nnz, n),
-                        (2, 2) => $f::<DOT, 2, 2>(out, src, adds, subs, w, x, base, nnz, n),
-                        _ => scalar::update_pw::<DOT>(out, src, adds, subs, w, x, base, nnz, n),
+                        (1, 1) => $f::<DOT, 1, 1, T>(out, src, adds, subs, w, x, base, nnz, n),
+                        (1, 2) => $f::<DOT, 1, 2, T>(out, src, adds, subs, w, x, base, nnz, n),
+                        (2, 2) => $f::<DOT, 2, 2, T>(out, src, adds, subs, w, x, base, nnz, n),
+                        _ => scalar::update_pw_t::<DOT, T>(out, src, adds, subs, w, x, base, nnz, n),
                     }
                 };
             }
@@ -947,11 +1006,11 @@ pub(crate) mod kernels {
         ($name:ident, $feat:literal, $v:literal) => {
             #[allow(clippy::too_many_arguments)]
             #[target_feature(enable = $feat)]
-            unsafe fn $name<const DOT: bool, const NA: usize, const NS: usize>(
+            unsafe fn $name<const DOT: bool, const NA: usize, const NS: usize, T: FtRow>(
                 out: &mut [i16; H],
                 src: &[i16; H],
-                adds: &[&[i16; H]],
-                subs: &[&[i16; H]],
+                adds: &[&T],
+                subs: &[&T],
                 w: &[i16; H],
                 x: &mut [u8],
                 base: usize,
@@ -959,7 +1018,7 @@ pub(crate) mod kernels {
                 n: usize,
             ) -> (i64, usize) {
                 // SAFETY: the features of flavour $v are enabled.
-                unsafe { update_pw_body::<DOT, NA, NS, $v>(out, src, adds, subs, w, x, base, nnz, n) }
+                unsafe { update_pw_body::<DOT, NA, NS, $v, T>(out, src, adds, subs, w, x, base, nnz, n) }
             }
         };
     }
@@ -1042,11 +1101,11 @@ pub(crate) mod kernels {
 
     #[allow(clippy::too_many_arguments)]
     #[inline(always)]
-    unsafe fn update_pw_body<const DOT: bool, const NA: usize, const NS: usize, const V: u8>(
+    unsafe fn update_pw_body<const DOT: bool, const NA: usize, const NS: usize, const V: u8, T: FtRow>(
         out: &mut [i16; H],
         src: &[i16; H],
-        adds: &[&[i16; H]],
-        subs: &[&[i16; H]],
+        adds: &[&T],
+        subs: &[&T],
         w: &[i16; H],
         x: &mut [u8],
         base: usize,
@@ -1067,16 +1126,26 @@ pub(crate) mod kernels {
                     _mm256_loadu_si256($p as *const __m256i)
                 };
             }
+            macro_rules! row {
+                ($r:expr) => {
+                    (*$r as *const T as *const i16)
+                };
+            }
             macro_rules! delta {
                 ($o:expr) => {{
                     let o: usize = $o;
                     let mut v = ld!(src.as_ptr().add(o));
-                    for a in &adds[..NA] {
-                        v = _mm256_add_epi16(v, ld!(a.as_ptr().add(o)));
+                    if T::NARROW {
+                        v = _mm256_add_epi16(v, super::super::ftp::x86::delta256(&adds[..NA], &subs[..NS], o));
+                    } else {
+                        for a in &adds[..NA] {
+                            v = _mm256_add_epi16(v, ld!(row!(a).add(o)));
+                        }
+                        for s in &subs[..NS] {
+                            v = _mm256_sub_epi16(v, ld!(row!(s).add(o)));
+                        }
                     }
-                    for s in &subs[..NS] {
-                        v = _mm256_sub_epi16(v, ld!(s.as_ptr().add(o)));
-                    }
+
                     _mm256_storeu_si256(out.as_mut_ptr().add(o) as *mut __m256i, v);
                     _mm256_min_epi16(_mm256_max_epi16(v, lo), hi)
                 }};
@@ -1132,11 +1201,11 @@ pub(crate) mod kernels {
         ($name:ident, $feat:literal, $vnni:literal) => {
             #[allow(clippy::too_many_arguments)]
             #[target_feature(enable = $feat)]
-            unsafe fn $name<const DOT: bool, const NA: usize, const NS: usize>(
+            unsafe fn $name<const DOT: bool, const NA: usize, const NS: usize, T: FtRow>(
                 out: &mut [i16; H],
                 src: &[i16; H],
-                adds: &[&[i16; H]],
-                subs: &[&[i16; H]],
+                adds: &[&T],
+                subs: &[&T],
                 w: &[i16; H],
                 x: &mut [u8],
                 base: usize,
@@ -1149,14 +1218,20 @@ pub(crate) mod kernels {
                 unsafe {
                     let (lo, hi) = (_mm512_setzero_si512(), _mm512_set1_epi16(255));
                     let ld = |p: *const i16| _mm512_loadu_si512(p as *const __m512i);
+                    let row = |r: &T| r as *const T as *const i16;
                     let mut delta = |o: usize| {
                         let mut v = ld(src.as_ptr().add(o));
-                        for a in &adds[..NA] {
-                            v = _mm512_add_epi16(v, ld(a.as_ptr().add(o)));
+                        if T::NARROW {
+                            v = _mm512_add_epi16(v, super::super::ftp::x86::delta512(&adds[..NA], &subs[..NS], o));
+                        } else {
+                            for a in &adds[..NA] {
+                                v = _mm512_add_epi16(v, ld(row(a).add(o)));
+                            }
+                            for s in &subs[..NS] {
+                                v = _mm512_sub_epi16(v, ld(row(s).add(o)));
+                            }
                         }
-                        for s in &subs[..NS] {
-                            v = _mm512_sub_epi16(v, ld(s.as_ptr().add(o)));
-                        }
+
                         _mm512_storeu_si512(out.as_mut_ptr().add(o) as *mut __m512i, v);
                         _mm512_min_epi16(_mm512_max_epi16(v, lo), hi)
                     };
@@ -1380,17 +1455,17 @@ pub(crate) mod kernels {
         base: usize,
         n0: usize,
     ) -> Vec<(&'static str, Vec<i16>, Vec<u8>, i64, Vec<u16>)> {
-        type K = unsafe fn(&mut [i16; H], &[i16; H], &[&[i16; H]], &[&[i16; H]], &[i16; H], &mut [u8], usize, &mut [u16; NNZ_BUF], usize) -> (i64, usize);
         macro_rules! pick {
             ($f:ident) => {
                 match (adds.len(), subs.len()) {
-                    (1, 1) => $f::<DOT, 1, 1> as K,
-                    (1, 2) => $f::<DOT, 1, 2> as K,
-                    _ => $f::<DOT, 2, 2> as K,
+                    (1, 1) => $f::<DOT, 1, 1, [i16; H]> as K2,
+                    (1, 2) => $f::<DOT, 1, 2, [i16; H]> as K2,
+                    _ => $f::<DOT, 2, 2, [i16; H]> as K2,
                 }
             };
         }
-        let mut ks: Vec<(&'static str, K)> = Vec::new();
+        type K2 = unsafe fn(&mut [i16; H], &[i16; H], &[&[i16; H]], &[&[i16; H]], &[i16; H], &mut [u8], usize, &mut [u16; NNZ_BUF], usize) -> (i64, usize);
+        let mut ks: Vec<(&'static str, K2)> = Vec::new();
         if avx2() {
             ks.push(("avx2", pick!(update_pw_avx2)));
         }
@@ -1442,7 +1517,7 @@ pub(crate) mod kernels {
 
 #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
 pub(crate) mod kernels {
-    pub(crate) use super::scalar::{activate, l1, update_pw};
+    pub(crate) use super::scalar::{activate, l1, update_pw, update_pw_t};
 }
 
 /// This thread's head scratch (the fused update writes the L1 input there).
@@ -1823,7 +1898,79 @@ mod fixture {
         eprintln!("head fixture: {n} positions, |engine - trainer| mean {mean:.3} cp, p95 {p95:.2}, max {worst:.2}, bias {bias:+.3}; worst {worst_fen}");
         assert!(mean < 1.0 && p95 < 3.0 && worst < 10.0, "engine and trainer disagree beyond quantisation error");
     }
+
+    /// Writes the fixture's FENs with this engine's evals of a net (`FEN |
+    /// cp` lines) to `RUSTFISH_DUMP_OUT`: a reference for comparing
+    /// requantised copies of a net whose trainer fixture is not at hand.
+    #[test]
+    #[ignore]
+    fn fixture_engine_dump() {
+        let path = std::env::var("RUSTFISH_HEAD_FIXTURE").unwrap_or_else(|_| FIXTURE.to_string());
+        let net = Arc::new(match std::env::var("RUSTFISH_HEAD_NET") {
+            Ok(p) => Network::load(&p).unwrap(),
+            Err(_) => Network::from_bytes(crate::EMBEDDED_NET).unwrap(),
+        });
+        let mut out = String::new();
+        for line in std::fs::read_to_string(&path).unwrap().lines().filter(|l| !l.trim().is_empty()) {
+            let fen = line.rsplit_once('|').unwrap().0.trim();
+            let mut board = Board::new();
+            board.set_fen(fen);
+            let e = NnueState::<Active>::new(net.clone(), &board).evaluate(board.side_to_move, board.bb.occ_all().count_ones());
+            out += &format!("{fen} | {e}\n");
+        }
+        std::fs::write(std::env::var("RUSTFISH_DUMP_OUT").unwrap(), out).unwrap();
+    }
+
+    /// `FtStore` on a real net: every fixture position evaluates the same
+    /// with each feature-row layout the net fits (from scratch, and after
+    /// each legal move, which goes through the fused incremental update).
+    /// Ignored (slow in debug):
+    /// `cargo test --release ft_store_fixture -- --ignored --nocapture`
+    /// (`RUSTFISH_HEAD_NET` / `RUSTFISH_HEAD_FIXTURE` for other nets).
+    #[test]
+    #[ignore]
+    fn ft_store_fixture() {
+        use super::super::{ROW_I8, ROW_PACKED};
+        let path = std::env::var("RUSTFISH_HEAD_FIXTURE").unwrap_or_else(|_| FIXTURE.to_string());
+        let net = match std::env::var("RUSTFISH_HEAD_NET") {
+            Ok(p) => Network::load(&p).unwrap(),
+            Err(_) => Network::from_bytes(crate::EMBEDDED_NET).unwrap(),
+        };
+        let mut nets = vec![Arc::new(net.clone())];
+        for k in [ROW_PACKED, ROW_I8] {
+            match net.with_ft_kind(k) {
+                Ok(n) => nets.push(Arc::new(n)),
+                Err(e) => eprintln!("ft_store_fixture: kind {k} skipped: {e}"),
+            }
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        let (mut evals, mut moves) = (0, Vec::new());
+        for line in text.lines().filter(|l| !l.trim().is_empty()) {
+            let fen = line.rsplit_once('|').unwrap().0.trim();
+            let mut board = Board::new();
+            board.set_fen(fen);
+            let mut st: Vec<NnueState<Active>> = nets.iter().map(|n| NnueState::<Active>::new(n.clone(), &board)).collect();
+            let ev = |st: &[NnueState<Active>], b: &Board| {
+                let n = b.bb.occ_all().count_ones();
+                st.iter().map(|s| s.evaluate(b.side_to_move, n)).collect::<Vec<_>>()
+            };
+            let e = ev(&st, &board);
+            assert!(e.iter().all(|&x| x == e[0]), "{fen}");
+            board.generate_legal_moves(false, &mut moves);
+            for &mv in &moves {
+                st.iter_mut().for_each(|s| s.push_move(&board, mv));
+                let undo = board.make_move(mv);
+                let e = ev(&st, &board);
+                assert!(e.iter().all(|&x| x == e[0]), "{fen} {}", crate::movegen::move_to_uci(mv));
+                board.undo_move(mv, undo);
+                st.iter_mut().for_each(|s| s.pop());
+                evals += 1;
+            }
+        }
+        eprintln!("ft_store_fixture: {evals} incremental evals identical across {} layouts", nets.len());
+    }
 }
+
 
 /// Offline FT neuron permutation for pairwise-head nets (exact: the eval
 /// is unchanged bit for bit, only the order of the L1 input changes).

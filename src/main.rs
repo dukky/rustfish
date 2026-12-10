@@ -1049,6 +1049,9 @@ struct EngineState {
     /// Net loaded from `EvalFile`; `UseNNUE` selects whether search uses it.
     nnue_net: Option<std::sync::Arc<nnue::Network>>,
     use_nnue: bool,
+    /// `FtStore`: the layout of the net's feature weights in memory
+    /// (`nnue::ROW_I16`, the default, `ROW_PACKED` or `ROW_I8`).
+    ft_store: u8,
     /// Syzygy tables from `SyzygyPath` (None = off, the default).
     syzygy: Option<std::sync::Arc<syzygy::Tablebases>>,
     /// Largest piece count probed in search (`SyzygyProbeLimit`).
@@ -1098,6 +1101,7 @@ impl EngineState {
                 nnue::Network::from_bytes(EMBEDDED_NET).expect("embedded NNUE net"),
             )),
             use_nnue: true,
+            ft_store: nnue::ROW_I16,
             syzygy: None,
             syzygy_probe_limit: 5,
             helpers: Vec::new(),
@@ -1223,6 +1227,7 @@ impl EngineState {
             move_overhead: self.move_overhead,
             nnue_net: self.nnue_net.clone(),
             use_nnue: self.use_nnue,
+            ft_store: self.ft_store,
             syzygy: self.syzygy.clone(),
             syzygy_probe_limit: self.syzygy_probe_limit,
             helpers: Vec::new(),
@@ -1290,6 +1295,7 @@ fn uci_main() {
             println!("option name BookFile type string default");
             println!("option name EvalFile type string default");
             println!("option name UseNNUE type check default true");
+            println!("option name FtStore type combo default i16 var i16 var pack var i8");
             println!("option name SyzygyPath type string default <empty>");
             println!("option name SyzygyProbeLimit type spin default 5 min 0 max 7");
             // Search and time-management tuning: listed only in SPSA builds
