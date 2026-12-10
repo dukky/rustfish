@@ -1,11 +1,6 @@
 {
   "pending": [
     {
-      "branch": "bot-time-fix",
-      "mode": "nonreg",
-      "front": true
-    },
-    {
       "branch": "search-coupling-history",
       "mode": "stcm",
       "passed_over": 1
