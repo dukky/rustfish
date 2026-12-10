@@ -89,6 +89,38 @@ impl ChunkSource for RawSource {
     }
 }
 
+/// Every `k`-th chunk of a source (chunks 0, k, 2k, ...), renumbered
+/// 0, 1, 2, ...: `train --chunk-subset k` and `label --chunk-subset k`
+/// select the same records, and `label` keeps the chunk structure, so a
+/// relabelled copy streams in the same order as the subset of the original.
+pub struct Subset {
+    inner: Arc<dyn ChunkSource>,
+    k: usize,
+}
+
+impl ChunkSource for Subset {
+    fn name(&self) -> String {
+        format!("{} (every {}th chunk)", self.inner.name(), self.k)
+    }
+    fn chunks(&self) -> usize {
+        self.inner.chunks().div_ceil(self.k)
+    }
+    fn chunk_len(&self, i: usize) -> u64 {
+        self.inner.chunk_len(i * self.k)
+    }
+    fn read_chunk(&self, i: usize, out: &mut Vec<Rec>) -> Result<(), String> {
+        self.inner.read_chunk(i * self.k, out)
+    }
+}
+
+/// `sources` restricted to every `k`-th chunk (`k` <= 1: unchanged).
+pub fn subset(sources: Vec<Arc<dyn ChunkSource>>, k: usize) -> Vec<Arc<dyn ChunkSource>> {
+    if k <= 1 {
+        return sources;
+    }
+    sources.into_iter().map(|inner| -> Arc<dyn ChunkSource> { Arc::new(Subset { inner, k }) }).collect()
+}
+
 /// Expands `--data` arguments: files, directories (their `*.rfp` and
 /// `*.bin` files, sorted) and manifests (`*.txt` / `*.list`: one path per
 /// line, relative to the manifest, `#` comments).

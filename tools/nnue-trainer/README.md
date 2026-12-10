@@ -61,6 +61,25 @@ Plain `.bin` files without `--shuffle-buffer` still use the old pool feed.
   file, per source and overall (the trainer's bucket function), with the
   W/D/L mix and the expected `--wdl-skip` drop fraction per strength.
 
+- `--chunk-subset K` (streaming): train on chunks 0, K, 2K, ... of every
+  source only (renumbered; the in-chunk `--stream-stride` and the pass order
+  work on the subset as on any source). 1 (default) = all chunks.
+
+## Teacher labels for distillation (`label`)
+
+`label --net TEACHER --buckets 8 --king-buckets kb16m --data IN --out OUT
+[--chunk-subset K] [--max-chunks M] [--threads T]` (default 1 thread) writes
+chunks 0, K, 2K, ... of `IN` with each record's score replaced by the
+teacher's float eval (exactly what `eval` computes, White POV cp; board, side
+to move and result kept). An `.rfp` output keeps one chunk per input chunk,
+so `train --data OUT` and `train --data IN --chunk-subset K` see the same
+chunks in the same order for the same seed: a raw-label vs teacher-label A/B
+on identical positions with no second copy on disk. `--wdl-skip` then
+measures disagreement with the teacher's score. CPU only (a scalar-plus-
+autovectorised float forward, no incremental accumulators); the summary
+line gives pos/s and the mean |teacher - score|. Build with `--features h1-32`
+for H1 32 nets, as for `eval`.
+
 ## Speed (batch kernels, `src/batch.rs`)
 
 The forward pass runs by samples over 64-float column tiles of a tile-major

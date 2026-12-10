@@ -919,6 +919,113 @@ fn add_head(p: &[f32], plain: Shape, hd: usize, rng: &mut Rng) -> Vec<f32> {
     out
 }
 
+/// `label --net TEACHER [--buckets B] [--king-buckets L] --data IN --out OUT
+/// [--chunk-subset K] [--max-chunks M] [--threads T]`: the teacher-labelling
+/// pass of distillation. Every record of chunks 0, K, 2K, ... of `IN` (a
+/// packed file or a 32-byte `.bin`, read as `train` streams it) gets the
+/// teacher net's float eval (as `eval`, White POV cp, = 400 * out) in its
+/// score field; board, side to move and result are kept. `OUT` ending in
+/// `.rfp` is packed with one output chunk per input chunk, so `train --data
+/// OUT` streams in the same order as `train --data IN --chunk-subset K`
+/// with the same seed (only the scores differ); otherwise a 32-byte `.bin`.
+/// Prints how far the teacher is from the original scores (|score| < 10000).
+fn cmd_label(args: &[String]) {
+    let (mut net, mut data, mut out, mut buckets) = (None, None, None, 1usize);
+    let (mut k, mut max_chunks, mut threads) = (1usize, usize::MAX, 1usize);
+    let mut kl = NO_BUCKETS;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let mut v = || it.next().unwrap_or_else(|| panic!("missing value for {a}")).clone();
+        match a.as_str() {
+            "--net" => net = Some(PathBuf::from(v())),
+            "--data" => data = Some(PathBuf::from(v())),
+            "--out" => out = Some(PathBuf::from(v())),
+            "--buckets" => buckets = v().parse().unwrap(),
+            "--king-buckets" => kl = KingLayout::by_name(&v()),
+            "--chunk-subset" => k = v().parse().unwrap(),
+            "--max-chunks" => max_chunks = v().parse().unwrap(),
+            "--threads" => threads = v().parse().unwrap(),
+            other => panic!("unknown option {other}"),
+        }
+    }
+    let (p, sh) = load_net(&net.expect("--net"), buckets, kl.kb());
+    let data = data.expect("--data");
+    let out = out.expect("--out");
+    let src = stream::subset(stream::open_sources(std::slice::from_ref(&data)), k).pop().unwrap();
+    let n_chunks = src.chunks().min(max_chunks);
+    let threads = threads.max(1);
+    let file = BufWriter::with_capacity(1 << 22, File::create(&out).unwrap_or_else(|e| panic!("{}: {e}", out.display())));
+    let packed_out = out.extension().and_then(|e| e.to_str()) == Some("rfp");
+    let (mut pw, mut raw) = if packed_out { (Some(packed::Writer::new(file, packed::CHUNK_TARGET, false)), None) } else { (None, Some(file)) };
+    // n, sum |teacher|, n with |score| < 10000, sum |score|, sum |teacher - score|.
+    let mut st = [0f64; 5];
+    let t0 = Instant::now();
+    let mut next = 0usize;
+    while next < n_chunks {
+        let end = (next + threads).min(n_chunks);
+        let done: Vec<(Vec<Rec>, [f64; 5])> = std::thread::scope(|sc| {
+            let hs: Vec<_> = (next..end)
+                .map(|i| {
+                    let src = &src;
+                    let p = &p;
+                    sc.spawn(move || {
+                        let mut recs = Vec::new();
+                        src.read_chunk(i, &mut recs).unwrap_or_else(|e| panic!("{e}"));
+                        let mut acc = vec![0.0f32; 2 * sh.h];
+                        let mut st = [0f64; 5];
+                        for r in recs.iter_mut() {
+                            let s = decode(r, 0.0, sh.buckets, false, kl);
+                            let o = (forward(p, sh, &s, &mut acc) * SCALE).round(); // side to move POV
+                            let t = (if r[27] == 1 { -o } else { o }).clamp(-32000.0, 32000.0) as i16;
+                            let old = i16::from_le_bytes([r[24], r[25]]) as f64;
+                            st[0] += 1.0;
+                            st[1] += (t as f64).abs();
+                            if old.abs() < 10000.0 {
+                                st[2] += 1.0;
+                                st[3] += old.abs();
+                                st[4] += (t as f64 - old).abs();
+                            }
+                            r[24..26].copy_from_slice(&t.to_le_bytes());
+                        }
+                        (recs, st)
+                    })
+                })
+                .collect();
+            hs.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        for (recs, s) in done {
+            match (&mut pw, &mut raw) {
+                (Some(w), _) => w.write_chunk(&recs),
+                (_, Some(w)) => recs.iter().for_each(|r| w.write_all(r).unwrap()),
+                _ => unreachable!(),
+            }
+            for (a, b) in st.iter_mut().zip(s) {
+                *a += b;
+            }
+        }
+        next = end;
+    }
+    if let Some(w) = pw {
+        w.finish();
+    }
+    if let Some(mut w) = raw {
+        w.flush().unwrap();
+    }
+    let secs = t0.elapsed().as_secs_f64();
+    println!(
+        "label {} chunks ({} positions) of {} (every {k}th chunk) -> {}: {:.0} pos/s; mean|teacher| {:.1}cp; on {} records with |score| < 10000: mean|score| {:.1}cp, mean|teacher - score| {:.1}cp",
+        n_chunks,
+        st[0],
+        data.display(),
+        out.display(),
+        st[0] / secs.max(1e-9),
+        st[1] / st[0].max(1.0),
+        st[2],
+        st[3] / st[2].max(1.0),
+        st[4] / st[2].max(1.0)
+    );
+}
+
 /// `fen-eval --net N [--buckets B] [--king-buckets L] --fens FILE`: the
 /// float forward (the net file dequantised, as `eval`) of each FEN line, in
 /// centipawns from the side to move (= 400 * out). For checking engine
@@ -2246,6 +2353,9 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
     // Streaming loader (`stream.rs`): packed files, directories, manifests,
     // or any data with `--shuffle-buffer`.
     let (mut shuffle_buffer, mut loader_threads, mut stride) = (None::<usize>, 1usize, 1u64);
+    // `--chunk-subset k`: train on every k-th chunk of each source only (the
+    // records `label --chunk-subset k` relabels); 1 = all.
+    let mut chunk_subset = 1usize;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut v = || it.next().unwrap_or_else(|| panic!("missing value for {a}")).clone();
@@ -2291,6 +2401,7 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
             "--shuffle-buffer" => shuffle_buffer = Some(v().parse().unwrap()),
             "--loader-threads" => loader_threads = v().parse().unwrap(),
             "--stream-stride" => stride = v().parse().unwrap(),
+            "--chunk-subset" => chunk_subset = v().parse().unwrap(),
             other => panic!("unknown option {other}"),
         }
     }
@@ -2299,8 +2410,8 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
     assert!(!factorise || sh.kb > 1, "--factorise needs a king-bucket layout with KB > 1");
     let fac = Fac::new(sh, factorise);
     let wd_active = wd_active.unwrap_or(sh.kb > 1);
-    let streaming = shuffle_buffer.is_some() || stride > 1 || stream::wanted(&data);
-    let sources = if streaming { stream::open_sources(&data) } else { Vec::new() };
+    let streaming = shuffle_buffer.is_some() || stride > 1 || chunk_subset > 1 || stream::wanted(&data);
+    let sources = if streaming { stream::subset(stream::open_sources(&data), chunk_subset) } else { Vec::new() };
     if epoch_size == 0 {
         epoch_size = if streaming {
             sources.iter().map(|s| s.positions()).sum()
@@ -2365,6 +2476,9 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
     }
     if wdl_skip > 0.0 {
         recipe_note += &format!(" wdl-skip={wdl_skip}");
+    }
+    if chunk_subset > 1 {
+        recipe_note += &format!(" chunk-subset={chunk_subset}");
     }
     println!(
         "train H={} buckets={}{kb_note} params={} epochs={epochs} x {epoch_size} batch={batch} lr {lr}->{lr_end} wd={wd} lambda={lambda} mirror={mirror} threads={threads} val={}{recipe_note}",
@@ -2778,7 +2892,7 @@ fn head_args(args: Vec<String>) -> Vec<String> {
 
 pub fn cli(gpu: Option<&MakeBackend>) {
     let args = head_args(std::env::args().skip(1).collect());
-    let usage = "usage: nnue-trainer <convert|shuffle|train|eval|fen-eval|permute|scalecheck|rescale|pack|unpack|stream|shuffle-check|buckets> ... (see the module docs)";
+    let usage = "usage: nnue-trainer <convert|shuffle|train|eval|fen-eval|label|permute|scalecheck|rescale|pack|unpack|stream|shuffle-check|buckets> ... (see the module docs)";
     let (cmd, rest) = args.split_first().unwrap_or_else(|| panic!("{usage}"));
     match cmd.as_str() {
         "convert" => cmd_convert(rest),
@@ -2786,6 +2900,7 @@ pub fn cli(gpu: Option<&MakeBackend>) {
         "train" => cmd_train(rest, gpu),
         "eval" => cmd_eval(rest),
         "fen-eval" => cmd_fen_eval(rest),
+        "label" => cmd_label(rest),
         "permute" => cmd_permute(rest),
         "pair-order" => cmd_pair_order(rest),
         "scalecheck" => cmd_scalecheck(rest),
@@ -3614,6 +3729,59 @@ mod tests {
             }
         }
       }
+    }
+
+    #[test]
+    fn label_relabels_a_chunk_subset_and_keeps_the_chunks() {
+        let kl = KingLayout::by_name("kb4");
+        let sh = Shape { h: 32, buckets: 8, kb: kl.kb(), hd: 2 };
+        let mut rng = Rng::new(5);
+        let net = quantize(&init_params(sh, &mut rng), sh);
+        let p = dequantize(&net, sh);
+        let dir = std::env::temp_dir().join(format!("nnue-label-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (np, ni, no, nb) = (dir.join("t.bin"), dir.join("in.rfp"), dir.join("out.rfp"), dir.join("out.bin"));
+        std::fs::write(&np, &net).unwrap();
+        let (recs, _) = test_recs(50);
+        // Five chunks of 10; --chunk-subset 2 keeps chunks 0, 2, 4.
+        let mut w = packed::Writer::new(BufWriter::new(File::create(&ni).unwrap()), 1 << 16, true);
+        recs.chunks(10).for_each(|c| w.write_chunk(c));
+        w.finish();
+        let s = |x: &Path| x.to_str().unwrap().to_string();
+        for (out, threads) in [(&no, "2"), (&nb, "1")] {
+            let args: Vec<String> = ["--net", &s(&np), "--buckets", "8", "--king-buckets", "kb4", "--data", &s(&ni), "--out", &s(out), "--chunk-subset", "2", "--threads", threads]
+                .iter()
+                .map(|x| x.to_string())
+                .collect();
+            cmd_label(&args);
+        }
+        let want: Vec<Rec> = recs
+            .chunks(10)
+            .step_by(2)
+            .flatten()
+            .map(|r| {
+                let mut acc = vec![0.0; 2 * sh.h];
+                let o = (forward(&p, sh, &decode(r, 0.0, 8, false, kl), &mut acc) * SCALE).round();
+                let t = (if r[27] == 1 { -o } else { o }) as i16;
+                let mut q = *r;
+                q[24..26].copy_from_slice(&t.to_le_bytes());
+                q
+            })
+            .collect();
+        let mut got = Vec::new();
+        packed::for_each_record(&s(&no), |r| got.push(*r));
+        assert_eq!(got, want);
+        let raw = std::fs::read(&nb).unwrap();
+        assert_eq!(raw.chunks_exact(REC).map(|c| -> Rec { c.try_into().unwrap() }).collect::<Vec<_>>(), want);
+        // The relabelled copy has the subset's chunk structure.
+        let sub = stream::subset(stream::open_sources(&[ni.clone()]), 2);
+        let lab = stream::open_sources(&[no.clone()]);
+        assert_eq!(sub[0].chunks(), 3);
+        assert_eq!((0..3).map(|i| sub[0].chunk_len(i)).collect::<Vec<_>>(), (0..lab[0].chunks()).map(|i| lab[0].chunk_len(i)).collect::<Vec<_>>());
+        for f in [&np, &ni, &no, &nb] {
+            std::fs::remove_file(f).unwrap();
+        }
+        std::fs::remove_dir(&dir).unwrap();
     }
 
     #[test]

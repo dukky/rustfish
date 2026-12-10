@@ -542,6 +542,16 @@ impl<W: Write> Writer<W> {
         self.pending.clear();
     }
 
+    /// Writes `recs` as one chunk of its own (flushing anything pending
+    /// first): `label` keeps its input's chunk structure this way. Panics on
+    /// an invalid record (a dropped record would shift the chunk sizes).
+    pub fn write_chunk(&mut self, recs: &[Rec]) {
+        self.flush_chunk();
+        assert!(recs.iter().all(valid), "write_chunk: invalid record");
+        self.pending.extend_from_slice(recs);
+        self.flush_chunk();
+    }
+
     pub fn finish(mut self) -> Stats {
         self.flush_chunk();
         self.out.flush().unwrap();
