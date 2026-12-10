@@ -1,0 +1,52 @@
+{
+  "comment": "Search-coupling programme step 2 (plan.md, 'Search coupling brief'): group SPSA at fixed nodes, one group at a time. Needs a `cargo build --release --features tune` engine (the src/tunables.rs knobs are UCI options only in tune builds; spsa.yml builds without it, so run with the local/fixed-node runner or add the feature). value = main's default; min/max = tuning bounds (inside the UCI limits); c_end ~5-10% of the range (>= 0.5 for small integer knobs); r_end = the spsa-params.json default (calibrate first: stage 2b used 0.0126). iteration/total_iterations are placeholders for the runner. Group: Correction history: entry bound, update rate, per-table weights (/1024).",
+  "iteration": 0,
+  "total_iterations": 2400,
+  "alpha": 0.602,
+  "gamma": 0.101,
+  "A_ratio": 0.1,
+  "params": {
+    "CorrLimit": {
+      "value": 1024,
+      "min": 512,
+      "max": 2048,
+      "c_end": 100,
+      "r_end": 0.002
+    },
+    "CorrBonusDepthDiv": {
+      "value": 8,
+      "min": 4,
+      "max": 16,
+      "c_end": 1,
+      "r_end": 0.002
+    },
+    "CorrWeightPawn": {
+      "value": 64,
+      "min": 16,
+      "max": 160,
+      "c_end": 8,
+      "r_end": 0.002
+    },
+    "CorrWeightNonPawn": {
+      "value": 56,
+      "min": 16,
+      "max": 160,
+      "c_end": 8,
+      "r_end": 0.002
+    },
+    "CorrWeightMinor": {
+      "value": 40,
+      "min": 0,
+      "max": 128,
+      "c_end": 8,
+      "r_end": 0.002
+    },
+    "CorrWeightCont": {
+      "value": 40,
+      "min": 0,
+      "max": 128,
+      "c_end": 8,
+      "r_end": 0.002
+    }
+  }
+}
