@@ -1930,14 +1930,14 @@ mod fixture {
     #[test]
     #[ignore]
     fn ft_store_fixture() {
-        use super::super::{ROW_I8, ROW_PACKED};
+        use super::super::{ROW_I16, ROW_I8};
         let path = std::env::var("RUSTFISH_HEAD_FIXTURE").unwrap_or_else(|_| FIXTURE.to_string());
         let net = match std::env::var("RUSTFISH_HEAD_NET") {
             Ok(p) => Network::load(&p).unwrap(),
             Err(_) => Network::from_bytes(crate::EMBEDDED_NET).unwrap(),
         };
-        let mut nets = vec![Arc::new(net.clone())];
-        for k in [ROW_PACKED, ROW_I8] {
+        let mut nets = Vec::new();
+        for k in [ROW_I16, ROW_I8] {
             match net.with_ft_kind(k) {
                 Ok(n) => nets.push(Arc::new(n)),
                 Err(e) => eprintln!("ft_store_fixture: kind {k} skipped: {e}"),
