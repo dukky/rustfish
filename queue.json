@@ -16,16 +16,7 @@
       "passed_over": 1
     }
   ],
-  "current": {
-    "branch": "nnue-g21-wdlskip2-e12",
-    "mode": "net-gate",
-    "test_id": "q-nnue-g21-wdlskip2-e12-1210-2241",
-    "sha": "40232c07a0969e89dea78617cc5c7ec97deccdac",
-    "base_sha": "3c3bac64ea1f064c9e5e2b4dd9ec91abfd680846",
-    "started": "2026-12-10T22:41:54Z",
-    "bench": 191410,
-    "evalhash": "248c85c4a1cc6558"
-  },
+  "current": null,
   "check_base": "81d45b8f674d77e1e50d3f8d29d8462f25043ab8",
   "merges_since_check": 2,
   "merges_since_ladder": 2,
