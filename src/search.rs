@@ -1344,15 +1344,23 @@ fn root_node_index(mv: Move) -> usize {
 
 /// Soft target and hard limit in ms for a clock search. The soft target is
 /// time/movestogo plus the whole increment; the hard limit allows a few
-/// times that but never more than 4/5 of the usable clock.
+/// times that. Unless the time control is one or two moves away, the soft
+/// target is capped at 1/4 and the hard limit at 1/2 of the usable clock, so
+/// a large increment next to a low clock can't drain it in one move (with
+/// the old 1/2 and 4/5 caps the Lichess bot spent 50-80% of its clock per
+/// move on 2+3-style clocks and flagged once lag came on top).
 fn clock_limits(time_left: u64, inc: u64, movestogo: Option<u64>, overhead: u64) -> (u64, u64) {
     let usable = time_left.saturating_sub(overhead).max(1);
     // A GUI-sent movestogo is used as given (capped so a silly value can't
     // starve a move); only sudden death falls back to the default estimate.
     let mtg = movestogo.map_or(DEFAULT_MOVES_TO_GO, |m| m.clamp(1, MAX_MOVES_TO_GO));
-    let cap = if mtg == 1 { usable * 4 / 5 } else { usable / 2 };
-    let soft = (usable / mtg + inc).min(cap).max(1);
-    let hard = (soft * HARD_LIMIT_FACTOR).min(usable * 4 / 5).max(soft);
+    let (soft_cap, hard_cap) = match mtg {
+        1 => (usable * 4 / 5, usable * 4 / 5),
+        2 => (usable / 2, usable * 4 / 5),
+        m => (usable / m.min(4), usable / 2),
+    };
+    let soft = (usable / mtg + inc).min(soft_cap).max(1);
+    let hard = (soft * HARD_LIMIT_FACTOR).min(hard_cap).max(soft);
     (soft, hard)
 }
 
@@ -3200,6 +3208,30 @@ mod tests {
         // Sudden death and increment: unchanged default estimate.
         assert_eq!(clock_limits(60_000, 0, None, 10).0, 59_990 / DEFAULT_MOVES_TO_GO);
         assert_eq!(clock_limits(60_000, 1_000, None, 10).0, 59_990 / DEFAULT_MOVES_TO_GO + 1_000);
+    }
+
+    #[test]
+    fn clock_limits_keep_a_reserve_with_a_big_increment() {
+        // Lichess bot, 2+3 late on: 4.3 s usable, 3 s increment. The old
+        // 4/5 hard cap allowed 3.44 s and the bot flagged with lag on top.
+        assert_eq!(clock_limits(4_310, 3_000, None, 10), (4_300 / 4, 4_300 / 2));
+        // 11 s left, 3 s increment: the old hard limit was 8.8 s.
+        assert_eq!(clock_limits(11_010, 3_000, None, 10), (11_000 / 4, 11_000 / 2));
+        // Never more than half the clock on one move without a near time control.
+        for t in [50u64, 500, 2_000, 5_000, 20_000, 60_000, 300_000] {
+            for inc in [0u64, 100, 1_000, 3_000, 10_000] {
+                for mtg in [None, Some(3), Some(10), Some(40)] {
+                    let (soft, hard) = clock_limits(t, inc, mtg, 10);
+                    let usable = t.saturating_sub(10).max(1);
+                    assert!(soft <= hard && hard <= (usable / 2).max(1), "t {t} inc {inc} {mtg:?}: {soft} {hard}");
+                }
+            }
+        }
+        // Ordinary clocks are unchanged (STC 10+0.1, LTC 60+0.6 mid-game).
+        let s = 7_990 / DEFAULT_MOVES_TO_GO + 100;
+        assert_eq!(clock_limits(8_000, 100, None, 10), (s, s * HARD_LIMIT_FACTOR));
+        let s = 39_990 / DEFAULT_MOVES_TO_GO + 600;
+        assert_eq!(clock_limits(40_000, 600, None, 10), (s, s * HARD_LIMIT_FACTOR));
     }
 
     /// The board with only the given [colour][kind] bitboards kept.
