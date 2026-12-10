@@ -3,11 +3,7 @@
     {
       "branch": "search-coupling-history",
       "mode": "stcm",
-      "passed_over": 1
-    },
-    {
-      "branch": "engine-ft-i8-auto",
-      "mode": "nonreg"
+      "passed_over": 2
     },
     {
       "branch": "tm-first-search-bonus",
@@ -18,7 +14,16 @@
       "mode": "ltc"
     }
   ],
-  "current": null,
+  "current": {
+    "branch": "engine-ft-i8-auto",
+    "mode": "nonreg",
+    "test_id": "q-engine-ft-i8-auto-1210-1721",
+    "sha": "572a60e03edaeb355a99f01f5121e39e99001fef",
+    "base_sha": "53adb5b6aa08cff3364748134cd392516422129b",
+    "started": "2026-12-10T17:21:13Z",
+    "bench": 194534,
+    "evalhash": "248c85c4a1cc6558"
+  },
   "check_base": "81d45b8f674d77e1e50d3f8d29d8462f25043ab8",
   "merges_since_check": 1,
   "merges_since_ladder": 1,
