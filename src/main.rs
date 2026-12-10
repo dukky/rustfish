@@ -991,6 +991,9 @@ struct SearchParams {
     // Node-fraction time management, see NODE_TM_MIN_DEPTH in search.rs.
     node_tm_base: u64,
     node_tm_scale: u64,
+    // Base soft-time allocation in percent (TmBasePct, search.rs clock_limits);
+    // 100 = the old time/movestogo + increment.
+    tm_base_pct: u64,
     // Static eval * (rule50_div - halfmove clock) / rule50_div (search.rs scale_static_eval).
     rule50_div: i32,
 }
@@ -1020,6 +1023,7 @@ impl Default for SearchParams {
             lmr_extra_move_index: 7,
             node_tm_base: 175,
             node_tm_scale: 75,
+            tm_base_pct: 107,
             rule50_div: 180,
         }
     }
@@ -1334,6 +1338,7 @@ fn uci_main() {
                 println!("option name LmrExtraMoveIndex type spin default 7 min 1 max 32");
                 println!("option name NodeTmBase type spin default 175 min 110 max 300");
                 println!("option name NodeTmScale type spin default 75 min 50 max 300");
+                println!("option name TmBasePct type spin default 107 min 50 max 200");
                 println!("option name Rule50Div type spin default 180 min 101 max 2000");
                 tunables::print_uci_options();
             }
