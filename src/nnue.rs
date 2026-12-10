@@ -1035,9 +1035,29 @@ fn apply_delta_with<L: Layout, const EVAL: bool>(
     act: Option<&mut head::Scratch>,
 ) -> i64 {
     match net.ft_kind() {
-        ROW_PACKED => apply_delta_t::<L, EVAL, PRow>(net, src, dst, cache, stm, b, act),
-        ROW_I8 => apply_delta_t::<L, EVAL, [i8; H]>(net, src, dst, cache, stm, b, act),
-        _ => apply_delta_t::<L, EVAL, [i16; H]>(net, src, dst, cache, stm, b, act),
+        ROW_I16 => apply_delta_t::<L, EVAL, [i16; H]>(net, src, dst, cache, stm, b, act),
+        k => apply_delta_narrow::<L, EVAL>(k, net, src, dst, cache, stm, b, act),
+    }
+}
+
+/// The narrow-row (`FtStore`) instances, out of line so the default
+/// path's inlined code stays as before.
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn apply_delta_narrow<L: Layout, const EVAL: bool>(
+    kind: u8,
+    net: &Network,
+    src: &Accumulator,
+    dst: &mut Slot,
+    cache: &RefCell<Vec<CacheEntry>>,
+    stm: Color,
+    b: usize,
+    act: Option<&mut head::Scratch>,
+) -> i64 {
+    if kind == ROW_PACKED {
+        apply_delta_t::<L, EVAL, PRow>(net, src, dst, cache, stm, b, act)
+    } else {
+        apply_delta_t::<L, EVAL, [i8; H]>(net, src, dst, cache, stm, b, act)
     }
 }
 
