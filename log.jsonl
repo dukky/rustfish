@@ -851,3 +851,4 @@
 {"branch": "bot-time-fix", "logged_at": "2026-12-10T15:06:35Z", "mode": "nonreg", "outcome": "preempted", "reason": "a front item with --preempt was added", "test_id": "q-bot-time-fix-1210-1046"}
 {"base_sha": "434de601c9b417e68632bd531728ec536aa17fbc", "branch": "nnue-g18-wdlskip4", "logged_at": "2026-12-10T15:08:02Z", "mode": "stc", "outcome": "dispatched", "priority": {"rule": "front"}, "sha": "cb600dc990e516a0a6ef6e9b4241e6a76b285ab8", "test_id": "q-nnue-g18-wdlskip4-1210-1507"}
 {"branch": "bot-time-fix", "logged_at": "2026-12-10T15:08:54Z", "mode": "nonreg", "outcome": "removed", "reason": "queue.py remove"}
+{"branch": "nnue-g18-wdlskip4", "elo": 6.03, "elo_ci95": [1.48, 10.59], "games": 6336, "llr": 3.27, "logged_at": "2026-12-10T17:20:10Z", "mode": "stc", "outcome": "merged", "sha": "cb600dc990e516a0a6ef6e9b4241e6a76b285ab8", "test_id": "q-nnue-g18-wdlskip4-1210-1507", "verdict": "H1"}

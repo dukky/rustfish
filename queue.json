@@ -18,20 +18,10 @@
       "mode": "ltc"
     }
   ],
-  "current": {
-    "branch": "nnue-g18-wdlskip4",
-    "mode": "stc",
-    "front": true,
-    "test_id": "q-nnue-g18-wdlskip4-1210-1507",
-    "sha": "cb600dc990e516a0a6ef6e9b4241e6a76b285ab8",
-    "base_sha": "434de601c9b417e68632bd531728ec536aa17fbc",
-    "started": "2026-12-10T15:08:02Z",
-    "bench": 194534,
-    "evalhash": "248c85c4a1cc6558"
-  },
+  "current": null,
   "check_base": "81d45b8f674d77e1e50d3f8d29d8462f25043ab8",
-  "merges_since_check": 0,
-  "merges_since_ladder": 0,
+  "merges_since_check": 1,
+  "merges_since_ladder": 1,
   "next_seed": 446,
   "consecutive_bursts": 0,
   "identical_merges": [
