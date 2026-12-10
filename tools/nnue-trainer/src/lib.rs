@@ -919,8 +919,110 @@ fn add_head(p: &[f32], plain: Shape, hd: usize, rng: &mut Rng) -> Vec<f32> {
     out
 }
 
+/// The teacher forward of `label`: `forward` with W1 pre-transposed (the
+/// same products in the same order, so the same result) and, unless
+/// `exact`, the FT accumulators updated incrementally per colour from the
+/// previous record (game-ordered chunks change a few features per ply; a
+/// king-bucket change or a new game refreshes). Incremental sums can differ
+/// from a fresh sum in the last float bits, so labels may differ by 1 cp.
+struct Teacher<'a> {
+    p: &'a [f32],
+    sh: Shape,
+    w1t: &'a [Vec<f32>],
+    exact: bool,
+    /// Per colour (0 = White): accumulator and its sorted feature list.
+    acc: [Vec<f32>; 2],
+    feats: [Vec<u16>; 2],
+    valid: bool,
+    both: Vec<f32>,
+}
+
+impl<'a> Teacher<'a> {
+    fn new(p: &'a [f32], sh: Shape, w1t: &'a [Vec<f32>], exact: bool) -> Self {
+        let h = sh.h;
+        Teacher { p, sh, w1t, exact, acc: [vec![0.0; h], vec![0.0; h]], feats: [Vec::new(), Vec::new()], valid: false, both: vec![0.0; 2 * h] }
+    }
+
+    /// Side-to-move eval (= `forward`) of record `r`.
+    fn eval(&mut self, r: &Rec, kl: &KingLayout) -> f32 {
+        let (p, sh, h) = (self.p, self.sh, self.sh.h);
+        let s = decode(r, 0.0, sh.buckets, false, kl);
+        let fw = &p[..sh.ft_b()];
+        let fb = &p[sh.ft_b()..sh.ft_b() + h];
+        let stm_black = r[27] == 1;
+        for side in 0..2 {
+            let colour = (stm_black as usize) ^ side;
+            let mut cur: Vec<u16> = s.f[side][..s.n].to_vec();
+            if self.exact {
+                // `forward`'s order: bias, then the features as decoded.
+                let a = &mut self.both[side * h..(side + 1) * h];
+                a.copy_from_slice(fb);
+                for &f in &cur {
+                    for (x, w) in a.iter_mut().zip(&fw[f as usize * h..f as usize * h + h]) {
+                        *x += *w;
+                    }
+                }
+                continue;
+            }
+            cur.sort_unstable();
+            let old = &self.feats[colour];
+            let (mut rem, mut add) = (Vec::new(), Vec::new());
+            let (mut i, mut j) = (0, 0);
+            while i < old.len() || j < cur.len() {
+                if j == cur.len() || (i < old.len() && old[i] < cur[j]) {
+                    rem.push(old[i]);
+                    i += 1;
+                } else if i == old.len() || cur[j] < old[i] {
+                    add.push(cur[j]);
+                    j += 1;
+                } else {
+                    i += 1;
+                    j += 1;
+                }
+            }
+            let a = &mut self.acc[colour];
+            if !self.valid || rem.len() + add.len() >= cur.len() {
+                a.copy_from_slice(fb);
+                for &f in &cur {
+                    for (x, w) in a.iter_mut().zip(&fw[f as usize * h..f as usize * h + h]) {
+                        *x += *w;
+                    }
+                }
+            } else {
+                for &f in &rem {
+                    for (x, w) in a.iter_mut().zip(&fw[f as usize * h..f as usize * h + h]) {
+                        *x -= *w;
+                    }
+                }
+                for &f in &add {
+                    for (x, w) in a.iter_mut().zip(&fw[f as usize * h..f as usize * h + h]) {
+                        *x += *w;
+                    }
+                }
+            }
+            self.feats[colour] = cur;
+            self.both[side * h..(side + 1) * h].copy_from_slice(&self.acc[colour]);
+        }
+        self.valid = !self.exact;
+        let acc = &self.both;
+        let ow = &p[sh.out_w() + s.bucket * 2 * h..sh.out_w() + (s.bucket + 1) * 2 * h];
+        let mut out = p[sh.out_b() + s.bucket];
+        let mut sum = 0.0f32;
+        for (x, w) in acc.iter().zip(ow) {
+            let a = x.clamp(0.0, 1.0);
+            sum += a * a * *w;
+        }
+        out += sum;
+        if sh.hd > 0 {
+            let mut scr = [0.0f32; HS];
+            out += head_fwd_acc(p, sh, s.bucket, acc, Some(&self.w1t[s.bucket]), &mut scr);
+        }
+        out
+    }
+}
+
 /// `label --net TEACHER [--buckets B] [--king-buckets L] --data IN --out OUT
-/// [--chunk-subset K] [--max-chunks M] [--threads T]`: the teacher-labelling
+/// [--chunk-subset K] [--max-chunks M] [--threads T] [--exact]`: the teacher-labelling
 /// pass of distillation. Every record of chunks 0, K, 2K, ... of `IN` (a
 /// packed file or a 32-byte `.bin`, read as `train` streams it) gets the
 /// teacher net's float eval (as `eval`, White POV cp, = 400 * out) in its
@@ -928,11 +1030,14 @@ fn add_head(p: &[f32], plain: Shape, hd: usize, rng: &mut Rng) -> Vec<f32> {
 /// `.rfp` is packed with one output chunk per input chunk, so `train --data
 /// OUT` streams in the same order as `train --data IN --chunk-subset K`
 /// with the same seed (only the scores differ); otherwise a 32-byte `.bin`.
-/// Prints how far the teacher is from the original scores (|score| < 10000).
+/// `--exact`: no incremental accumulators (bit for bit `eval`'s forward;
+/// slower). Prints how far the teacher is from the original scores (|score|
+/// < 10000).
 fn cmd_label(args: &[String]) {
     let (mut net, mut data, mut out, mut buckets) = (None, None, None, 1usize);
     let (mut k, mut max_chunks, mut threads) = (1usize, usize::MAX, 1usize);
     let mut kl = NO_BUCKETS;
+    let mut exact = false;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut v = || it.next().unwrap_or_else(|| panic!("missing value for {a}")).clone();
@@ -945,10 +1050,20 @@ fn cmd_label(args: &[String]) {
             "--chunk-subset" => k = v().parse().unwrap(),
             "--max-chunks" => max_chunks = v().parse().unwrap(),
             "--threads" => threads = v().parse().unwrap(),
+            "--exact" => exact = true,
             other => panic!("unknown option {other}"),
         }
     }
     let (p, sh) = load_net(&net.expect("--net"), buckets, kl.kb());
+    let w1t: Vec<Vec<f32>> = (0..sh.buckets)
+        .map(|b| {
+            let mut t = vec![0.0f32; if sh.hd > 0 { sh.head_in() * H1 } else { 0 }];
+            if sh.hd > 0 {
+                head_w1t(&p, sh, b, &mut t);
+            }
+            t
+        })
+        .collect();
     let data = data.expect("--data");
     let out = out.expect("--out");
     let src = stream::subset(stream::open_sources(std::slice::from_ref(&data)), k).pop().unwrap();
@@ -967,15 +1082,14 @@ fn cmd_label(args: &[String]) {
             let hs: Vec<_> = (next..end)
                 .map(|i| {
                     let src = &src;
-                    let p = &p;
+                    let (p, w1t) = (&p, &w1t);
                     sc.spawn(move || {
                         let mut recs = Vec::new();
                         src.read_chunk(i, &mut recs).unwrap_or_else(|e| panic!("{e}"));
-                        let mut acc = vec![0.0f32; 2 * sh.h];
+                        let mut teacher = Teacher::new(p, sh, w1t, exact);
                         let mut st = [0f64; 5];
                         for r in recs.iter_mut() {
-                            let s = decode(r, 0.0, sh.buckets, false, kl);
-                            let o = (forward(p, sh, &s, &mut acc) * SCALE).round(); // side to move POV
+                            let o = (teacher.eval(r, kl) * SCALE).round(); // side to move POV
                             let t = (if r[27] == 1 { -o } else { o }).clamp(-32000.0, 32000.0) as i16;
                             let old = i16::from_le_bytes([r[24], r[25]]) as f64;
                             st[0] += 1.0;
@@ -3748,8 +3862,8 @@ mod tests {
         recs.chunks(10).for_each(|c| w.write_chunk(c));
         w.finish();
         let s = |x: &Path| x.to_str().unwrap().to_string();
-        for (out, threads) in [(&no, "2"), (&nb, "1")] {
-            let args: Vec<String> = ["--net", &s(&np), "--buckets", "8", "--king-buckets", "kb4", "--data", &s(&ni), "--out", &s(out), "--chunk-subset", "2", "--threads", threads]
+        for (out, threads, exact) in [(&no, "2", "--exact"), (&nb, "1", "--exact")] {
+            let args: Vec<String> = ["--net", &s(&np), "--buckets", "8", "--king-buckets", "kb4", "--data", &s(&ni), "--out", &s(out), "--chunk-subset", "2", "--threads", threads, exact]
                 .iter()
                 .map(|x| x.to_string())
                 .collect();
@@ -3773,6 +3887,21 @@ mod tests {
         assert_eq!(got, want);
         let raw = std::fs::read(&nb).unwrap();
         assert_eq!(raw.chunks_exact(REC).map(|c| -> Rec { c.try_into().unwrap() }).collect::<Vec<_>>(), want);
+        // Incremental accumulators: within 1 cp of the exact forward.
+        let args: Vec<String> = ["--net", &s(&np), "--buckets", "8", "--king-buckets", "kb4", "--data", &s(&ni), "--out", &s(&no), "--chunk-subset", "2", "--threads", "2"]
+            .iter()
+            .map(|x| x.to_string())
+            .collect();
+        cmd_label(&args);
+        let mut inc = Vec::new();
+        packed::for_each_record(&s(&no), |r| inc.push(*r));
+        assert_eq!(inc.len(), want.len());
+        for (a, b) in inc.iter().zip(&want) {
+            assert_eq!(a[..24], b[..24]);
+            assert_eq!(a[26..], b[26..]);
+            let (x, y) = (i16::from_le_bytes([a[24], a[25]]), i16::from_le_bytes([b[24], b[25]]));
+            assert!((x - y).abs() <= 1, "{x} vs {y}");
+        }
         // The relabelled copy has the subset's chunk structure.
         let sub = stream::subset(stream::open_sources(&[ni.clone()]), 2);
         let lab = stream::open_sources(&[no.clone()]);
