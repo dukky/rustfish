@@ -277,6 +277,118 @@ impl std::ops::Deref for AlignedI16 {
     }
 }
 
+/// Bytes of one bit plane of a packed feature row (`PRow`).
+pub(crate) const PLANE: usize = H / 8;
+
+/// One feature row in the `FtPack` layout: every weight (which must lie in
+/// [-512, 511], 10-bit two's complement) split into its low byte and its
+/// bits 8 and 9, so `w = lo + 256 * b8 - 512 * b9`. Bit `i % 8` of byte
+/// `i / 8` of a plane is lane `i`, so a little-endian 16/32-bit load gives
+/// the bits of 16/32 consecutive lanes. 1.25 bytes per weight instead of 2,
+/// and exact: the update kernels decode back to the same i16 values.
+#[repr(C)]
+pub(crate) struct PRow {
+    pub(crate) lo: [u8; H],
+    pub(crate) b8: [u8; PLANE],
+    pub(crate) b9: [u8; PLANE],
+}
+const _: () = assert!(std::mem::size_of::<PRow>() % 64 == 0 && H % 32 == 0);
+
+impl PRow {
+    #[inline(always)]
+    fn bit(plane: &[u8; PLANE], i: usize) -> i16 {
+        ((plane[i / 8] >> (i % 8)) & 1) as i16
+    }
+}
+
+/// Packed feature rows, each 64-byte aligned (`size_of::<PRow>()` is a
+/// multiple of 64); empty when `FtPack` is off.
+#[derive(Clone)]
+struct PackedRows {
+    lines: crate::hugemem::HugeBuf<Line>,
+    rows: usize,
+}
+
+impl PackedRows {
+    fn empty() -> Self {
+        // SAFETY: all-zero is a valid `Line`.
+        Self { lines: unsafe { crate::hugemem::HugeBuf::<Line>::zeroed(0) }, rows: 0 }
+    }
+
+    /// `None` if a weight is outside [-512, 511].
+    fn new(ft_w: &[i16]) -> Option<Self> {
+        if ft_w.iter().any(|w| !(-512..=511).contains(w)) {
+            return None;
+        }
+        let rows = ft_w.len() / H;
+        let bytes = rows * std::mem::size_of::<PRow>();
+        // SAFETY: all-zero is a valid `Line`.
+        let mut p = Self { lines: unsafe { crate::hugemem::HugeBuf::<Line>::zeroed(bytes / 64) }, rows };
+        for f in 0..rows {
+            // SAFETY: row f lies inside the buffer (see `row`); PRow is plain bytes.
+            let r = unsafe { &mut *((p.lines.as_mut_ptr() as *mut u8).add(f * std::mem::size_of::<PRow>()) as *mut PRow) };
+            for (i, &w) in ft_w[f * H..(f + 1) * H].iter().enumerate() {
+                let u = (w as u16) & 0x3FF;
+                r.lo[i] = u as u8;
+                r.b8[i / 8] |= (((u >> 8) & 1) as u8) << (i % 8);
+                r.b9[i / 8] |= (((u >> 9) & 1) as u8) << (i % 8);
+            }
+        }
+        Some(p)
+    }
+
+    #[inline(always)]
+    fn row(&self, f: usize) -> &PRow {
+        assert!(f < self.rows);
+        // SAFETY: rows * size_of::<PRow>() bytes were allocated (64-byte
+        // lines), f < rows, and PRow is plain bytes with alignment 1.
+        unsafe { &*((self.lines.as_ptr() as *const u8).add(f * std::mem::size_of::<PRow>()) as *const PRow) }
+    }
+}
+
+/// A feature row as the update kernels read it: `[i16; H]` (the net file's
+/// weights, the default) or `PRow` (`FtPack`). Kernels branch on the
+/// constant `PACKED`, so the i16 instances are the original code.
+pub(crate) trait FtRow: Sync + 'static {
+    const PACKED: bool;
+    fn get(net: &Network, f: usize) -> &Self;
+    /// Weight `i` of the row.
+    fn val(&self, i: usize) -> i16;
+}
+
+impl FtRow for [i16; H] {
+    const PACKED: bool = false;
+    #[inline(always)]
+    fn get(net: &Network, f: usize) -> &Self {
+        net.row(f)
+    }
+    #[inline(always)]
+    fn val(&self, i: usize) -> i16 {
+        self[i]
+    }
+}
+
+impl FtRow for PRow {
+    const PACKED: bool = true;
+    #[inline(always)]
+    fn get(net: &Network, f: usize) -> &Self {
+        net.ftp.row(f)
+    }
+    #[inline(always)]
+    fn val(&self, i: usize) -> i16 {
+        self.lo[i] as i16 + 256 * Self::bit(&self.b8, i) - 512 * Self::bit(&self.b9, i)
+    }
+}
+
+/// Reinterpret rows of `R` as rows of `U`; only for `R` and `U` the same
+/// type (callers branch on the constant `PACKED` first).
+#[inline(always)]
+pub(crate) fn cast_rows<'a, 'b, R: FtRow, U: FtRow>(r: &'b [&'a R]) -> &'b [&'a U] {
+    assert!(R::PACKED == U::PACKED);
+    // SAFETY: R and U are the same type (the two FtRow impls differ in PACKED).
+    unsafe { std::mem::transmute::<&'b [&'a R], &'b [&'a U]>(r) }
+}
+
 #[derive(Clone)]
 pub(crate) struct Network {
     /// Feature-major: weights of feature f are `ft_w[f*H .. (f+1)*H]`,
@@ -292,6 +404,10 @@ pub(crate) struct Network {
     small_out: bool,
     /// `HEAD`: the deeper head (None otherwise).
     head: Option<Box<head::HeadNet>>,
+    /// `FtPack`: the feature weights as `PRow`s; empty unless enabled, in
+    /// which case the update kernels read these instead of `ft_w` (which
+    /// is kept, for switching back).
+    ftp: PackedRows,
 }
 
 impl Network {
@@ -333,7 +449,44 @@ impl Network {
         let small_out = out_w.iter().all(|w| (-127..=127).contains(w));
         // HEAD: a zero head (output 0) until the caller supplies one.
         let head = HEAD.then(|| Box::new(head::HeadNet::from_words(vec![0; head::HEAD_WORDS])));
-        Self { ft_w: AlignedI16::new(&ft_w), kb, ft_b, out_w: AlignedI16::new(&out_w), out_b, small_out, head }
+        Self {
+            ft_w: AlignedI16::new(&ft_w),
+            kb,
+            ft_b,
+            out_w: AlignedI16::new(&out_w),
+            out_b,
+            small_out,
+            head,
+            ftp: PackedRows::empty(),
+        }
+    }
+
+    /// Whether the update kernels read the packed feature rows (`FtPack`).
+    #[inline(always)]
+    pub(crate) fn ft_packed(&self) -> bool {
+        self.ftp.rows != 0
+    }
+
+    /// This net with `FtPack` on (packed feature rows, see `PRow`; `Err`
+    /// if a weight does not fit 10 bits) or off. Evaluation is identical
+    /// either way.
+    pub(crate) fn with_ft_packed(&self, on: bool) -> Result<Self, String> {
+        let mut n = self.clone();
+        n.ftp = if on {
+            PackedRows::new(&self.ft_w).ok_or("a feature weight is outside [-512, 511]")?
+        } else {
+            PackedRows::empty()
+        };
+        Ok(n)
+    }
+
+    /// Bytes of the feature weights the update kernels read.
+    pub(crate) fn ft_bytes(&self) -> usize {
+        if self.ft_packed() {
+            self.ftp.rows * std::mem::size_of::<PRow>()
+        } else {
+            self.ft_w.len() * 2
+        }
     }
 
     pub(crate) fn load(path: &str) -> Result<Self, String> {
@@ -419,15 +572,23 @@ impl Accumulator {
     }
 
     pub(crate) fn refresh_with<L: Layout>(net: &Network, board: &Board) -> Self {
+        if net.ft_packed() {
+            Self::refresh_t::<L, PRow>(net, board)
+        } else {
+            Self::refresh_t::<L, [i16; H]>(net, board)
+        }
+    }
+
+    fn refresh_t<L: Layout, R: FtRow>(net: &Network, board: &Board) -> Self {
         debug_assert_eq!(net.kb, L::KB);
         let ctx = [board_ctx::<L>(board, Color::White), board_ctx::<L>(board, Color::Black)];
         let mut acc = Self { v: [net.ft_b; 2] };
         for sq in 0..64u8 {
             if let Some(p) = board.squares[sq as usize] {
                 for (pi, persp) in [Color::White, Color::Black].into_iter().enumerate() {
-                    let row = net.row(feature(persp, p, sq, ctx[pi]));
-                    for (a, w) in acc.v[pi].iter_mut().zip(row.iter()) {
-                        *a = a.wrapping_add(*w);
+                    let row = R::get(net, feature(persp, p, sq, ctx[pi]));
+                    for (i, a) in acc.v[pi].iter_mut().enumerate() {
+                        *a = a.wrapping_add(row.val(i));
                     }
                 }
             }
@@ -452,7 +613,7 @@ struct CacheEntry {
 /// Refresh perspective `persp` in king context `k` for the position `bb`
 /// through its cache entry; the result goes to `out` and the entry.
 /// Exact: wrapping i16 sums do not depend on the order of the rows.
-fn refresh_cached(net: &Network, e: &mut CacheEntry, persp: Color, k: KingCtx, bb: &PieceBBs, out: &mut [i16; H]) {
+fn refresh_cached<R: FtRow>(net: &Network, e: &mut CacheEntry, persp: Color, k: KingCtx, bb: &PieceBBs, out: &mut [i16; H]) {
     let mut adds = [0usize; 32];
     let mut subs = [0usize; 32];
     let (mut na, mut ns) = (0, 0);
@@ -477,14 +638,20 @@ fn refresh_cached(net: &Network, e: &mut CacheEntry, persp: Color, k: KingCtx, b
     while i < na || j < ns {
         let ka = (na - i).min(4);
         let ks = (ns - j).min(4);
-        let ar: [&[i16; H]; 4] = std::array::from_fn(|x| net.row(adds[(i + x.min(ka.saturating_sub(1))).min(31)]));
-        let sr: [&[i16; H]; 4] = std::array::from_fn(|x| net.row(subs[(j + x.min(ks.saturating_sub(1))).min(31)]));
+        let ar: [&R; 4] = std::array::from_fn(|x| R::get(net, adds[(i + x.min(ka.saturating_sub(1))).min(31)]));
+        let sr: [&R; 4] = std::array::from_fn(|x| R::get(net, subs[(j + x.min(ks.saturating_sub(1))).min(31)]));
         // In place on the entry, every chunk also stored to `out` (the last
         // one's stores leave it final), so neither side needs a copy.
         let acc = e.acc.as_mut_ptr();
         // SAFETY: both outputs and the source cover H i16s; the kernel
         // reads each lane of `acc` before storing it.
-        unsafe { simd::update_dual(acc, out.as_mut_ptr(), acc, &ar[..ka], &sr[..ks]) };
+        unsafe {
+            if R::PACKED {
+                ftp::update_dual(acc, out.as_mut_ptr(), acc, cast_rows(&ar[..ka]), cast_rows(&sr[..ks]))
+            } else {
+                simd::update_dual(acc, out.as_mut_ptr(), acc, cast_rows(&ar[..ka]), cast_rows(&sr[..ks]))
+            }
+        };
         i += ka;
         j += ks;
     }
@@ -702,7 +869,12 @@ impl<L: Layout> NnueState<L> {
             }
             let k = if L::REFRESH { slot.ctx[pi] } else { KingCtx::ZERO };
             for &(sq, p) in d.add[..d.n_add].iter().chain(d.sub[..d.n_sub].iter()) {
-                prefetch_row(net.row(feature(persp, p.unwrap(), sq, k)));
+                let f = feature(persp, p.unwrap(), sq, k);
+                if net.ft_packed() {
+                    prefetch_row(<PRow as FtRow>::get(net, f));
+                } else {
+                    prefetch_row(net.row(f));
+                }
             }
         }
     }
@@ -798,6 +970,24 @@ fn apply_delta_with<L: Layout, const EVAL: bool>(
     cache: &RefCell<Vec<CacheEntry>>,
     stm: Color,
     b: usize,
+    act: Option<&mut head::Scratch>,
+) -> i64 {
+    if net.ft_packed() {
+        apply_delta_t::<L, EVAL, PRow>(net, src, dst, cache, stm, b, act)
+    } else {
+        apply_delta_t::<L, EVAL, [i16; H]>(net, src, dst, cache, stm, b, act)
+    }
+}
+
+/// `apply_delta_with` for feature rows of type `R`.
+#[inline(always)]
+fn apply_delta_t<L: Layout, const EVAL: bool, R: FtRow>(
+    net: &Network,
+    src: &Accumulator,
+    dst: &mut Slot,
+    cache: &RefCell<Vec<CacheEntry>>,
+    stm: Color,
+    b: usize,
     mut act: Option<&mut head::Scratch>,
 ) -> i64 {
     let d = dst.delta;
@@ -809,7 +999,7 @@ fn apply_delta_with<L: Layout, const EVAL: bool>(
         if L::REFRESH && dst.refresh[pi] {
             let mut c = cache.borrow_mut();
             let bb = dst.bb;
-            refresh_cached(net, &mut c[pi * 2 * L::KB + k.slot()], persp, k, &bb, &mut dst.acc.v[pi]);
+            refresh_cached::<R>(net, &mut c[pi * 2 * L::KB + k.slot()], persp, k, &bb, &mut dst.acc.v[pi]);
             if EVAL {
                 sum += simd::screlu_dot(&dst.acc.v[pi], w);
             }
@@ -819,22 +1009,26 @@ fn apply_delta_with<L: Layout, const EVAL: bool>(
             }
             continue;
         }
-        let f = |e: (u8, Option<Piece>)| net.row(feature(persp, e.1.unwrap(), e.0, k));
+        let f = |e: (u8, Option<Piece>)| R::get(net, feature(persp, e.1.unwrap(), e.0, k));
         let a0 = f(d.add[0]);
         let s0 = f(d.sub[0]);
         let (s, o) = (&src.v[pi], &mut dst.acc.v[pi]);
-        let mut run = |o: &mut [i16; H], adds: &[&[i16; H]], subs: &[&[i16; H]]| -> i64 {
+        let mut run = |o: &mut [i16; H], adds: &[&R], subs: &[&R]| -> i64 {
             if let Some(a) = act.as_deref_mut() {
                 let hx = head::CHUNKS * 2;
                 let (x, nnz) = (&mut a.x.0[half * hx..(half + 1) * hx], &mut a.nnz);
-                let (sum, n) = head::kernels::update_pw::<EVAL>(o, s, adds, subs, w, x, half * hx / 4, nnz, a.n);
+                let (sum, n) = head::kernels::update_pw_t::<EVAL, R>(o, s, adds, subs, w, x, half * hx / 4, nnz, a.n);
                 a.n = n;
                 return sum;
             }
+            if R::PACKED {
+                ftp::update(o, s, cast_rows(adds), cast_rows(subs));
+                return if EVAL { simd::screlu_dot(o, w) } else { 0 };
+            }
             if EVAL {
-                simd::update_dot(o, s, adds, subs, w)
+                simd::update_dot(o, s, cast_rows(adds), cast_rows(subs), w)
             } else {
-                update(o, s, adds, subs);
+                update(o, s, cast_rows(adds), cast_rows(subs));
                 0
             }
         };
@@ -862,10 +1056,15 @@ const PF_LINES: usize = 8;
 
 /// Hint the CPU to start loading a feature row. No architectural effect.
 #[inline(always)]
-fn prefetch_row(row: &[i16; H]) {
-    let p = row.as_ptr();
+fn prefetch_row<R: FtRow>(row: &R) {
+    // The same lines for i16 rows; for packed rows (`PRow`) the same
+    // number of lines from their start, at the same byte stride.
+    let p = row as *const R as *const u8;
+    let unit = std::mem::size_of::<i16>();
+    let row_lanes = std::mem::size_of::<R>() / unit;
+    let p = p as *const i16;
     let mut i = 0;
-    while i < PREFETCH_LANES.min(H) {
+    while i < PREFETCH_LANES.min(row_lanes) {
         // SAFETY: prefetches are hints that never fault or write memory, and
         // p + i stays inside the row.
         unsafe {
@@ -942,6 +1141,257 @@ fn output_sum(net: &Network, b: usize, us: &[i16; H], them: &[i16; H]) -> i64 {
 #[inline(always)]
 fn update(out: &mut [i16; H], src: &[i16; H], adds: &[&[i16; H]], subs: &[&[i16; H]]) {
     simd::update(out, src, adds, subs)
+}
+
+/// Update kernels for packed feature rows (`FtPack`, see `PRow`):
+/// `out = src + Σ adds - Σ subs` with every row decoded to its exact i16
+/// weights, so the results equal the i16 kernels' bit for bit. Per block of
+/// lanes the kernels sum the rows' low bytes and count their bit-8 and
+/// bit-9 lanes, then add `lo + 256 * c8 - 512 * c9` (wrapping i16, the same
+/// value mod 2^16 as adding the decoded rows one by one). The `delta*`
+/// helpers are shared with the fused head update (`nnue_head.rs`).
+pub(crate) mod ftp {
+    use super::{PRow, H};
+
+    #[inline(always)]
+    pub(crate) fn update(out: &mut [i16; H], src: &[i16; H], adds: &[&PRow], subs: &[&PRow]) {
+        let o = out.as_mut_ptr();
+        // SAFETY: both pointers cover H i16s.
+        unsafe { run::<false>(o, o, src.as_ptr(), adds, subs) }
+    }
+
+    /// `out = out2 = ...`; `src` may alias either output.
+    ///
+    /// # Safety
+    /// `out`, `out2` and `src` must each cover H i16s.
+    #[inline(always)]
+    pub(crate) unsafe fn update_dual(out: *mut i16, out2: *mut i16, src: *const i16, adds: &[&PRow], subs: &[&PRow]) {
+        // SAFETY: per the caller.
+        unsafe { run::<true>(out, out2, src, adds, subs) }
+    }
+
+    #[inline(always)]
+    unsafe fn run<const DUAL: bool>(out: *mut i16, out2: *mut i16, src: *const i16, adds: &[&PRow], subs: &[&PRow]) {
+        // SAFETY (all arms): features checked; pointers per the callers.
+        unsafe {
+            #[cfg(target_arch = "x86_64")]
+            {
+                if super::avx512::enabled() {
+                    x86::run512::<DUAL>(out, out2, src, adds, subs)
+                } else if is_x86_feature_detected!("avx2") {
+                    x86::run256::<DUAL>(out, out2, src, adds, subs)
+                } else {
+                    scalar::<DUAL>(out, out2, src, adds, subs)
+                }
+            }
+            #[cfg(target_arch = "aarch64")]
+            {
+                let mut i = 0;
+                while i < H {
+                    let v = neon::delta16(adds, subs, i);
+                    use std::arch::aarch64::*;
+                    let v0 = vaddq_s16(vld1q_s16(src.add(i)), v[0]);
+                    let v1 = vaddq_s16(vld1q_s16(src.add(i + 8)), v[1]);
+                    vst1q_s16(out.add(i), v0);
+                    vst1q_s16(out.add(i + 8), v1);
+                    if DUAL {
+                        vst1q_s16(out2.add(i), v0);
+                        vst1q_s16(out2.add(i + 8), v1);
+                    }
+                    i += 16;
+                }
+            }
+            #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+            {
+                scalar::<DUAL>(out, out2, src, adds, subs)
+            }
+        }
+    }
+
+    /// Reference (and the fallback without SIMD kernels).
+    #[allow(dead_code)]
+    pub(crate) unsafe fn scalar<const DUAL: bool>(out: *mut i16, out2: *mut i16, src: *const i16, adds: &[&PRow], subs: &[&PRow]) {
+        use super::FtRow;
+        for i in 0..H {
+            let mut d = 0i16;
+            for a in adds {
+                d = d.wrapping_add(a.val(i));
+            }
+            for s in subs {
+                d = d.wrapping_sub(s.val(i));
+            }
+            // SAFETY: per the caller.
+            unsafe {
+                let v = (*src.add(i)).wrapping_add(d);
+                *out.add(i) = v;
+                if DUAL {
+                    *out2.add(i) = v;
+                }
+            }
+        }
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    pub(crate) mod neon {
+        use super::super::PRow;
+        use std::arch::aarch64::*;
+
+        /// `Σ adds - Σ subs` over lanes `o..o + 16` (`o % 16 == 0`), as two vectors.
+        ///
+        /// # Safety
+        /// `o + 16 <= H`.
+        #[inline(always)]
+        pub(crate) unsafe fn delta16(adds: &[&PRow], subs: &[&PRow], o: usize) -> [int16x8_t; 2] {
+            // SAFETY: in bounds per the caller; NEON is baseline.
+            unsafe {
+                const BL: [u16; 8] = [1, 2, 4, 8, 16, 32, 64, 128];
+                const BH: [u16; 8] = [256, 512, 1024, 2048, 4096, 8192, 16384, 32768];
+                let (bl, bh) = (vld1q_u16(BL.as_ptr()), vld1q_u16(BH.as_ptr()));
+                let z = vdupq_n_s16(0);
+                let (mut l0, mut l1, mut a8, mut b8, mut a9, mut b9) = (z, z, z, z, z, z);
+                // The plane bits of lanes o..o+16 as 0 / -1 (two vectors).
+                let m = |p: &[u8]| {
+                    let v = vdupq_n_u16((p.as_ptr().add(o / 8) as *const u16).read_unaligned());
+                    (vreinterpretq_s16_u16(vtstq_u16(v, bl)), vreinterpretq_s16_u16(vtstq_u16(v, bh)))
+                };
+                for r in adds {
+                    let b = vld1q_u8(r.lo.as_ptr().add(o));
+                    l0 = vaddq_s16(l0, vreinterpretq_s16_u16(vmovl_u8(vget_low_u8(b))));
+                    l1 = vaddq_s16(l1, vreinterpretq_s16_u16(vmovl_high_u8(b)));
+                    let (x, y) = m(&r.b8);
+                    (a8, b8) = (vsubq_s16(a8, x), vsubq_s16(b8, y));
+                    let (x, y) = m(&r.b9);
+                    (a9, b9) = (vsubq_s16(a9, x), vsubq_s16(b9, y));
+                }
+                for r in subs {
+                    let b = vld1q_u8(r.lo.as_ptr().add(o));
+                    l0 = vsubq_s16(l0, vreinterpretq_s16_u16(vmovl_u8(vget_low_u8(b))));
+                    l1 = vsubq_s16(l1, vreinterpretq_s16_u16(vmovl_high_u8(b)));
+                    let (x, y) = m(&r.b8);
+                    (a8, b8) = (vaddq_s16(a8, x), vaddq_s16(b8, y));
+                    let (x, y) = m(&r.b9);
+                    (a9, b9) = (vaddq_s16(a9, x), vaddq_s16(b9, y));
+                }
+                [
+                    vaddq_s16(l0, vsubq_s16(vshlq_n_s16::<8>(a8), vshlq_n_s16::<9>(a9))),
+                    vaddq_s16(l1, vsubq_s16(vshlq_n_s16::<8>(b8), vshlq_n_s16::<9>(b9))),
+                ]
+            }
+        }
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    pub(crate) mod x86 {
+        use super::super::{PRow, H};
+        use std::arch::x86_64::*;
+
+        /// `Σ adds - Σ subs` over lanes `o..o + 16` (`o % 16 == 0`).
+        ///
+        /// # Safety
+        /// AVX2 (callers are `#[target_feature]` functions); `o + 16 <= H`.
+        #[inline(always)]
+        pub(crate) unsafe fn delta256(adds: &[&PRow], subs: &[&PRow], o: usize) -> __m256i {
+            // SAFETY: per the caller.
+            unsafe {
+                let bits = _mm256_setr_epi16(1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, i16::MIN);
+                let z = _mm256_setzero_si256();
+                let (mut lo, mut c8, mut c9) = (z, z, z);
+                // The plane bits of lanes o..o+16 as 0 / -1.
+                macro_rules! m {
+                    ($p:expr) => {{
+                        let v = _mm256_set1_epi16(($p.as_ptr().add(o / 8) as *const u16).read_unaligned() as i16);
+                        _mm256_cmpeq_epi16(_mm256_and_si256(v, bits), bits)
+                    }};
+                }
+                macro_rules! lo {
+                    ($r:expr) => {
+                        _mm256_cvtepu8_epi16(_mm_loadu_si128($r.lo.as_ptr().add(o) as *const __m128i))
+                    };
+                }
+                for r in adds {
+                    lo = _mm256_add_epi16(lo, lo!(r));
+                    c8 = _mm256_sub_epi16(c8, m!(r.b8));
+                    c9 = _mm256_sub_epi16(c9, m!(r.b9));
+                }
+                for r in subs {
+                    lo = _mm256_sub_epi16(lo, lo!(r));
+                    c8 = _mm256_add_epi16(c8, m!(r.b8));
+                    c9 = _mm256_add_epi16(c9, m!(r.b9));
+                }
+                _mm256_add_epi16(lo, _mm256_sub_epi16(_mm256_slli_epi16::<8>(c8), _mm256_slli_epi16::<9>(c9)))
+            }
+        }
+
+        /// `Σ adds - Σ subs` over lanes `o..o + 32` (`o % 32 == 0`).
+        ///
+        /// # Safety
+        /// AVX-512F/BW (callers are `#[target_feature]` functions); `o + 32 <= H`.
+        #[inline(always)]
+        pub(crate) unsafe fn delta512(adds: &[&PRow], subs: &[&PRow], o: usize) -> __m512i {
+            // SAFETY: per the caller.
+            unsafe {
+                let z = _mm512_setzero_si512();
+                let (mut lo, mut c8, mut c9) = (z, z, z);
+                macro_rules! m {
+                    ($p:expr) => {
+                        _mm512_movm_epi16(($p.as_ptr().add(o / 8) as *const u32).read_unaligned())
+                    };
+                }
+                macro_rules! lo {
+                    ($r:expr) => {
+                        _mm512_cvtepu8_epi16(_mm256_loadu_si256($r.lo.as_ptr().add(o) as *const __m256i))
+                    };
+                }
+                for r in adds {
+                    lo = _mm512_add_epi16(lo, lo!(r));
+                    c8 = _mm512_sub_epi16(c8, m!(r.b8));
+                    c9 = _mm512_sub_epi16(c9, m!(r.b9));
+                }
+                for r in subs {
+                    lo = _mm512_sub_epi16(lo, lo!(r));
+                    c8 = _mm512_add_epi16(c8, m!(r.b8));
+                    c9 = _mm512_add_epi16(c9, m!(r.b9));
+                }
+                _mm512_add_epi16(lo, _mm512_sub_epi16(_mm512_slli_epi16::<8>(c8), _mm512_slli_epi16::<9>(c9)))
+            }
+        }
+
+        /// # Safety
+        /// AVX2; pointers cover H i16s.
+        #[target_feature(enable = "avx2")]
+        pub(crate) unsafe fn run256<const DUAL: bool>(out: *mut i16, out2: *mut i16, src: *const i16, adds: &[&PRow], subs: &[&PRow]) {
+            // SAFETY: offsets i + 16 <= H.
+            unsafe {
+                let mut i = 0;
+                while i < H {
+                    let v = _mm256_add_epi16(_mm256_loadu_si256(src.add(i) as *const __m256i), delta256(adds, subs, i));
+                    _mm256_storeu_si256(out.add(i) as *mut __m256i, v);
+                    if DUAL {
+                        _mm256_storeu_si256(out2.add(i) as *mut __m256i, v);
+                    }
+                    i += 16;
+                }
+            }
+        }
+
+        /// # Safety
+        /// AVX-512F/BW; pointers cover H i16s.
+        #[target_feature(enable = "avx2,avx512f,avx512bw")]
+        pub(crate) unsafe fn run512<const DUAL: bool>(out: *mut i16, out2: *mut i16, src: *const i16, adds: &[&PRow], subs: &[&PRow]) {
+            // SAFETY: offsets i + 32 <= H.
+            unsafe {
+                let mut i = 0;
+                while i < H {
+                    let v = _mm512_add_epi16(_mm512_loadu_si512(src.add(i) as *const __m512i), delta512(adds, subs, i));
+                    _mm512_storeu_si512(out.add(i) as *mut __m512i, v);
+                    if DUAL {
+                        _mm512_storeu_si512(out2.add(i) as *mut __m512i, v);
+                    }
+                    i += 32;
+                }
+            }
+        }
+    }
 }
 
 pub(crate) mod scalar {
@@ -1987,7 +2437,10 @@ mod tests {
     /// across buckets and the mirror line) match a from-scratch refresh
     /// over random games, for every layout.
     fn incremental_matches_refresh_for<L: Layout>(seed: u64) {
-        let net = Arc::new(Network::random_kb(seed, 64, 100, L::KB));
+        incremental_matches_refresh_net::<L>(seed, Arc::new(Network::random_kb(seed, 64, 100, L::KB)));
+    }
+
+    fn incremental_matches_refresh_net<L: Layout>(seed: u64, net: Arc<Network>) {
         let mut next = rng(seed * 31 + 5);
         let mut legal = Vec::new();
         let (mut king_moves, mut refreshes, mut flips) = (0, 0, 0);
@@ -2071,6 +2524,65 @@ mod tests {
         incremental_matches_refresh_for::<Kb4m>(7);
         incremental_matches_refresh_for::<Kb8m>(8);
         incremental_matches_refresh_for::<Kb16m>(9);
+    }
+
+    /// `FtPack`: the packed rows decode to the exact weights, incremental
+    /// updates on them (all kernels: fused, plain, finny refresh) match a
+    /// refresh, and evaluation equals the unpacked net's.
+    #[test]
+    fn ft_pack_is_exact() {
+        // Weights up to the 10-bit limits (and the trainer's 505 clip).
+        for (seed, range) in [(21u64, 511i16), (22, 100)] {
+            let mut base = Network::random_kb(seed, range, 100, KB);
+            let mut w = base.ft_w.to_vec();
+            (w[0], w[1], w[2]) = (-512, 511, -1);
+            base.ft_w = AlignedI16::new(&w);
+            let net = base.with_ft_packed(true).unwrap();
+            assert!(net.ft_packed() && !base.ft_packed());
+            assert_eq!(net.ft_bytes() * 8, base.ft_bytes() * 5);
+            for f in 0..base.ft_w.len() / H {
+                let (r, p) = (base.row(f), net.ftp.row(f));
+                assert!((0..H).all(|i| p.val(i) == r[i]), "row {f}");
+            }
+            let net = Arc::new(net);
+            incremental_matches_refresh_net::<Active>(seed, net.clone());
+            let base = Arc::new(base);
+            for fen in FENS {
+                let mut board = Board::new();
+                board.set_fen(fen);
+                let (a, b) = (Accumulator::refresh(&net, &board), Accumulator::refresh(&base, &board));
+                assert!(a.v == b.v, "{fen}");
+            }
+            assert!(!net.with_ft_packed(false).unwrap().ft_packed());
+        }
+        let mut wide = Network::random_kb(23, 100, 100, KB);
+        let mut w = wide.ft_w.to_vec();
+        w[5] = 512;
+        wide.ft_w = AlignedI16::new(&w);
+        assert!(wide.with_ft_packed(true).is_err());
+    }
+
+    /// The packed kernels against the scalar reference, every row count
+    /// the update paths use (1-4 adds and subs) and both outputs.
+    #[test]
+    fn ft_pack_kernels_match_scalar() {
+        let net = Network::random_kb(31, 511, 100, KB).with_ft_packed(true).unwrap();
+        let mut next = rng(77);
+        for _ in 0..200 {
+            let (na, ns) = (1 + next() as usize % 4, 1 + next() as usize % 4);
+            let rows = KB * INPUTS;
+            let adds: Vec<&PRow> = (0..na).map(|_| net.ftp.row(next() as usize % rows)).collect();
+            let subs: Vec<&PRow> = (0..ns).map(|_| net.ftp.row(next() as usize % rows)).collect();
+            let src: [i16; H] = std::array::from_fn(|_| next() as i16);
+            let (mut o1, mut o2, mut o3, mut o4) = ([0i16; H], [0i16; H], [0i16; H], [0i16; H]);
+            ftp::update(&mut o1, &src, &adds, &subs);
+            // SAFETY: all buffers cover H i16s.
+            unsafe {
+                ftp::scalar::<true>(o2.as_mut_ptr(), o3.as_mut_ptr(), src.as_ptr(), &adds, &subs);
+                ftp::update_dual(o4.as_mut_ptr(), o3.as_mut_ptr(), src.as_ptr(), &adds, &subs);
+            }
+            assert!(o1 == o2 && o3 == o2 && o4 == o2);
+        }
     }
 
     #[test]

@@ -3,6 +3,23 @@ use crate::search::{ACTIVE_GO, GO_ISSUED, STOP_UPTO};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 
+/// Bring the loaded net's feature-weight storage in line with `FtPack`
+/// (evaluation is identical either way; only the memory layout changes).
+fn apply_ft_pack(engine: &mut EngineState) {
+    let Some(net) = engine.nnue_net.as_ref() else { return };
+    if net.ft_packed() == engine.ft_pack {
+        return;
+    }
+    match net.with_ft_packed(engine.ft_pack) {
+        Ok(n) => {
+            println!("info string FtPack {}: feature weights {:.1} MB", engine.ft_pack, n.ft_bytes() as f64 / 1e6);
+            engine.nnue_net = Some(std::sync::Arc::new(n));
+        }
+        Err(e) => println!("info string FtPack not applied: {e}"),
+    }
+    flush_stdout();
+}
+
 pub(crate) fn flush_stdout() {
     let _ = io::stdout().flush();
 }
@@ -138,6 +155,16 @@ pub(crate) fn handle_setoption(cmd: &str, engine: &mut EngineState) {
         return;
     }
 
+    if n == "ftpack" {
+        let v = value.trim().to_ascii_lowercase();
+        engine.ft_pack = v == "true" || v == "1" || v == "on";
+        apply_ft_pack(engine);
+        engine.eval_cache.clear();
+        engine.helpers.clear();
+        engine.tt.clear();
+        return;
+    }
+
     if n == "evalfile" {
         let path = value.trim();
         let embedded = || Some(std::sync::Arc::new(crate::nnue::Network::from_bytes(crate::EMBEDDED_NET).expect("embedded NNUE net")));
@@ -159,6 +186,7 @@ pub(crate) fn handle_setoption(cmd: &str, engine: &mut EngineState) {
             }
             flush_stdout();
         }
+        apply_ft_pack(engine);
         // Cached static evals belong to the previous evaluator.
         engine.eval_cache.clear();
         engine.helpers.clear();
