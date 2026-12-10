@@ -1,13 +1,14 @@
 {
   "pending": [
     {
+      "branch": "nnue-g18-wdlskip4",
+      "mode": "stc",
+      "front": true
+    },
+    {
       "branch": "search-coupling-history",
       "mode": "stcm",
       "passed_over": 1
-    },
-    {
-      "branch": "nnue-g18-wdlskip4",
-      "mode": "stc"
     }
   ],
   "current": {
