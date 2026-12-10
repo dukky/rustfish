@@ -1,0 +1,31 @@
+{
+  "comment": "Search-coupling programme step 2 (plan.md, 'Search coupling brief'): group SPSA at fixed nodes, one group at a time. Needs a `cargo build --release --features tune` engine (the src/tunables.rs knobs are UCI options only in tune builds; spsa.yml builds without it, so run with the local/fixed-node runner or add the feature). value = main's default; min/max = tuning bounds (inside the UCI limits); c_end ~5-10% of the range (>= 0.5 for small integer knobs); r_end = the spsa-params.json default (calibrate first: stage 2b used 0.0126). iteration/total_iterations are placeholders for the runner. Group: History coupling of the quiet prunes (branch search-coupling-history): coefficients per 16384 history units, 0 = off (main's behaviour); continuous through 0, so SPSA can start there.",
+  "iteration": 0,
+  "total_iterations": 2400,
+  "alpha": 0.602,
+  "gamma": 0.101,
+  "A_ratio": 0.1,
+  "params": {
+    "SeeQuietHistMul": {
+      "value": 0,
+      "min": -32,
+      "max": 192,
+      "c_end": 16,
+      "r_end": 0.002
+    },
+    "FutilityHistMul": {
+      "value": 0,
+      "min": -32,
+      "max": 192,
+      "c_end": 16,
+      "r_end": 0.002
+    },
+    "LmpHistMul16": {
+      "value": 0,
+      "min": -32,
+      "max": 96,
+      "c_end": 8,
+      "r_end": 0.002
+    }
+  }
+}

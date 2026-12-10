@@ -143,6 +143,22 @@ tunables! {
     cont_history_pct, "ContHistoryPct", 100, 25, 300;
     capture_history_bonus_pct, "CaptureHistoryBonusPct", 100, 25, 300;
     capture_history_malus_pct, "CaptureHistoryMalusPct", 100, 25, 300;
+
+    // ---- History coupling (search-coupling programme step 1, second half): the quiet
+    // prunes and LMR read h = main + continuation quiet history (each within +-16384).
+    // Coefficients per 16384 history units (one table's bound). Prune terms: 0 = off (the
+    // default, neutral); positive = good history prunes less, bad history more.
+    // Quiet SEE threshold and futility value: + h * Mul / 16384 cp; LMP limit: + h * Mul16 / 16
+    // / 16384 moves.
+    see_quiet_hist_mul, "SeeQuietHistMul", 0, -64, 256;
+    futility_hist_mul, "FutilityHistMul", 0, -64, 256;
+    lmp_hist_mul_16, "LmpHistMul16", 0, -64, 128;
+    // LMR for non-killer quiets: r -= LmrHistOffset1024 + h * LmrHistMul1024 / 16384 (1/1024
+    // ply), replacing the old LmrPriority1024 step for positive-history quiets; defaults fitted
+    // to match that step on average (see search.rs). LmrHistContinuous = 0 restores the old step.
+    lmr_hist_continuous, "LmrHistContinuous", 1, 0, 1;
+    lmr_hist_mul_1024, "LmrHistMul1024", 1024, -512, 3072;
+    lmr_hist_offset_1024, "LmrHistOffset1024", 288, -1024, 2048;
 }
 
 #[cfg(test)]

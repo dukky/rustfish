@@ -1,0 +1,73 @@
+{
+  "comment": "Search-coupling programme step 2 (plan.md, 'Search coupling brief'): group SPSA at fixed nodes, one group at a time. Needs a `cargo build --release --features tune` engine (the src/tunables.rs knobs are UCI options only in tune builds; spsa.yml builds without it, so run with the local/fixed-node runner or add the feature). value = main's default; min/max = tuning bounds (inside the UCI limits); c_end ~5-10% of the range (>= 0.5 for small integer knobs); r_end = the spsa-params.json default (calibrate first: stage 2b used 0.0126). iteration/total_iterations are placeholders for the runner. Group: LMR block, with the continuous quiet-history term (search-coupling-history).",
+  "iteration": 0,
+  "total_iterations": 2400,
+  "alpha": 0.602,
+  "gamma": 0.101,
+  "A_ratio": 0.1,
+  "params": {
+    "LmrHistMul1024": {
+      "value": 1024,
+      "min": 256,
+      "max": 2560,
+      "c_end": 128,
+      "r_end": 0.002
+    },
+    "LmrHistOffset1024": {
+      "value": 288,
+      "min": -256,
+      "max": 1024,
+      "c_end": 64,
+      "r_end": 0.002
+    },
+    "LmrPriority1024": {
+      "value": 1205,
+      "min": 400,
+      "max": 2048,
+      "c_end": 100,
+      "r_end": 0.002
+    },
+    "LmrExtra1024": {
+      "value": 1143,
+      "min": 400,
+      "max": 2048,
+      "c_end": 100,
+      "r_end": 0.002
+    },
+    "LmrCheck1024": {
+      "value": 963,
+      "min": 300,
+      "max": 2048,
+      "c_end": 100,
+      "r_end": 0.002
+    },
+    "LmrChildEval1024": {
+      "value": 1056,
+      "min": 300,
+      "max": 2048,
+      "c_end": 100,
+      "r_end": 0.002
+    },
+    "LmrNotImproving1024": {
+      "value": 295,
+      "min": 0,
+      "max": 1024,
+      "c_end": 64,
+      "r_end": 0.002
+    },
+    "LmrTableDiv": {
+      "value": 1882,
+      "min": 1400,
+      "max": 2600,
+      "c_end": 80,
+      "r_end": 0.002
+    },
+    "LmrTableBase": {
+      "value": 500,
+      "min": 100,
+      "max": 900,
+      "c_end": 60,
+      "r_end": 0.002
+    }
+  }
+}
