@@ -1056,7 +1056,12 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
     } else if let Some(ms) = movetime {
         (None, Some(Instant::now() + Duration::from_millis(ms.max(1))))
     } else if let Some(t) = time_left {
-        let (soft, hard) = clock_limits(t, inc, movestogo, engine.move_overhead);
+        let (mut soft, mut hard) = clock_limits(t, inc, movestogo, engine.move_overhead);
+        if std::mem::take(&mut engine.first_clock_search) {
+            let usable = t.saturating_sub(engine.move_overhead).max(1);
+            soft = first_search_soft(soft, usable, engine.search_params.tm_first_move_pct);
+            hard = hard.max(soft);
+        }
         (Some(soft), Some(Instant::now() + Duration::from_millis(hard)))
     } else {
         (None, None)
@@ -1357,6 +1362,22 @@ fn clock_limits(time_left: u64, inc: u64, movestogo: Option<u64>, overhead: u64)
     let soft = (usable / mtg + inc).min(cap).max(1);
     let hard = (soft * HARD_LIMIT_FACTOR).min(usable * 4 / 5).max(soft);
     (soft, hard)
+}
+
+/// Soft target for the first clock search of a game. Testers start every
+/// game from a book position and send `ucinewgame` first, so this is the
+/// first move out of book, where our eval disagrees most with strong
+/// opponents (ladder analysis 2026-12-10: we spent 5.2 s there at 120+1,
+/// opponents 6.8 s, the top four 7.8 s). The soft target is scaled by `pct`
+/// percent but never past an eighth of the usable clock, and never lowered.
+/// The default 165 (TmFirstMovePct; 100 = old behaviour) was picked for an
+/// actual ~7.5-8 s at 120+1: stability and node-fraction scaling damp the
+/// bonus, and local smokes (6 openings) gave 5.5 s at 100, 6.8 s at 150,
+/// 7.5 s at 165 and 8.8 s at 180. Cost: ~2 s of a 120 s clock.
+/// The hard limit stays the normal one (3x the unscaled soft target, at most
+/// 4/5 of the clock), which `pct <= 300` keeps above the scaled target.
+fn first_search_soft(soft: u64, usable: u64, pct: u64) -> u64 {
+    (soft * pct / 100).min(usable / 8).max(soft)
 }
 
 fn search_root(
@@ -3241,6 +3262,21 @@ mod tests {
         // Sudden death and increment: unchanged default estimate.
         assert_eq!(clock_limits(60_000, 0, None, 10).0, 59_990 / DEFAULT_MOVES_TO_GO);
         assert_eq!(clock_limits(60_000, 1_000, None, 10).0, 59_990 / DEFAULT_MOVES_TO_GO + 1_000);
+    }
+
+    #[test]
+    fn first_search_bonus_is_scaled_and_capped() {
+        // 120+1 out of book: 6.9 s soft target, 1.5x = 10.35 s (cap 14.99 s).
+        let (soft, hard) = clock_limits(120_000, 1_000, None, 10);
+        let first = first_search_soft(soft, 119_990, 150);
+        assert_eq!(first, soft * 150 / 100);
+        assert!(first <= hard);
+        // 100 = the old behaviour.
+        assert_eq!(first_search_soft(soft, 119_990, 100), soft);
+        // A big increment against a small clock: capped at an eighth of the
+        // clock, but never below the normal target.
+        assert_eq!(first_search_soft(1_000, 4_000, 300), 1_000);
+        assert_eq!(first_search_soft(400, 4_000, 300), 500);
     }
 
     /// The board with only the given [colour][kind] bitboards kept.

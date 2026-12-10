@@ -991,6 +991,9 @@ struct SearchParams {
     // Node-fraction time management, see NODE_TM_MIN_DEPTH in search.rs.
     node_tm_base: u64,
     node_tm_scale: u64,
+    // Soft-time percent for the first clock search of a game (TmFirstMovePct,
+    // search.rs first_search_soft); 100 = no bonus.
+    tm_first_move_pct: u64,
     // Static eval * (rule50_div - halfmove clock) / rule50_div (search.rs scale_static_eval).
     rule50_div: i32,
 }
@@ -1020,6 +1023,7 @@ impl Default for SearchParams {
             lmr_extra_move_index: 7,
             node_tm_base: 175,
             node_tm_scale: 75,
+            tm_first_move_pct: 165,
             rule50_div: 180,
         }
     }
@@ -1046,6 +1050,9 @@ struct EngineState {
     position_history: Vec<u64>,
     last_search_nodes: u64,
     move_overhead: u64,
+    /// No clock search has run since `ucinewgame` (or engine start): the next
+    /// one is the game's first move out of the tester's book.
+    first_clock_search: bool,
     /// Net loaded from `EvalFile`; `UseNNUE` selects whether search uses it.
     nnue_net: Option<std::sync::Arc<nnue::Network>>,
     use_nnue: bool,
@@ -1099,6 +1106,7 @@ impl EngineState {
             position_history: Vec::new(),
             last_search_nodes: 0,
             move_overhead: 10,
+            first_clock_search: true,
             nnue_net: Some(std::sync::Arc::new(
                 nnue::Network::from_bytes(EMBEDDED_NET).expect("embedded NNUE net"),
             )),
@@ -1141,6 +1149,7 @@ impl EngineState {
             h.clear_thread_tables();
         }
         self.position_history.clear();
+        self.first_clock_search = true;
     }
 
     /// The per-thread search state (everything but the shared TT).
@@ -1227,6 +1236,7 @@ impl EngineState {
             position_history: self.position_history.clone(),
             last_search_nodes: 0,
             move_overhead: self.move_overhead,
+            first_clock_search: false,
             nnue_net: self.nnue_net.clone(),
             use_nnue: self.use_nnue,
             ft_store: self.ft_store,
@@ -1326,6 +1336,7 @@ fn uci_main() {
                 println!("option name LmrExtraMoveIndex type spin default 7 min 1 max 32");
                 println!("option name NodeTmBase type spin default 175 min 110 max 300");
                 println!("option name NodeTmScale type spin default 75 min 50 max 300");
+                println!("option name TmFirstMovePct type spin default 165 min 100 max 300");
                 println!("option name Rule50Div type spin default 180 min 101 max 2000");
                 tunables::print_uci_options();
             }

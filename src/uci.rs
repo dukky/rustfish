@@ -260,6 +260,7 @@ pub(crate) fn handle_setoption(cmd: &str, engine: &mut EngineState) {
             "lmrextramoveindex" => engine.search_params.lmr_extra_move_index = v.clamp(1, 32),
             "nodetmbase" => engine.search_params.node_tm_base = (v.max(0) as u64).clamp(110, 300),
             "nodetmscale" => engine.search_params.node_tm_scale = (v.max(0) as u64).clamp(50, 300),
+            "tmfirstmovepct" => engine.search_params.tm_first_move_pct = (v as u64).clamp(100, 300),
             _ => {}
         }
     }
