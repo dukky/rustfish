@@ -2266,6 +2266,11 @@ fn negamax_body(
                     {
                         r -= crate::tunables::lmr_safety_1024();
                     }
+                    if crate::tunables::lmr_hopeless_1024() != 0
+                        && child_eval <= alpha - crate::tunables::lmr_hopeless_margin()
+                    {
+                        r += crate::tunables::lmr_hopeless_1024();
+                    }
                 }
                 #[cfg(feature = "lmrlog")]
                 {

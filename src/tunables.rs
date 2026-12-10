@@ -101,6 +101,11 @@ tunables! {
     lmr_safety_1024, "LmrSafety1024", 0, 0, 2048;
     lmr_safety_margin, "LmrSafetyMargin", 53, 0, 300;
     lmr_safety_max_index, "LmrSafetyMaxIndex", 9, 1, 63;
+    // Converse rule from the same data: a quiet whose child static eval is more
+    // than LmrHopelessMargin below alpha almost never beats alpha at full depth
+    // (0.03% of them, 52% of reduced quiets): reduce it LmrHopeless1024 more. 0 = off.
+    lmr_hopeless_1024, "LmrHopeless1024", 0, 0, 2048;
+    lmr_hopeless_margin, "LmrHopelessMargin", 132, 0, 600;
     // Rounding of the summed fractional reduction (512 = to nearest).
     lmr_round_1024, "LmrRound1024", 512, 0, 1023;
     // Razoring margins (depth 1 / 2), split from the move-futility margin they used to share:
