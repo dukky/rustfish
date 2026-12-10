@@ -1899,6 +1899,28 @@ mod fixture {
         assert!(mean < 1.0 && p95 < 3.0 && worst < 10.0, "engine and trainer disagree beyond quantisation error");
     }
 
+    /// Writes the fixture's FENs with this engine's evals of a net (`FEN |
+    /// cp` lines) to `RUSTFISH_DUMP_OUT`: a reference for comparing
+    /// requantised copies of a net whose trainer fixture is not at hand.
+    #[test]
+    #[ignore]
+    fn fixture_engine_dump() {
+        let path = std::env::var("RUSTFISH_HEAD_FIXTURE").unwrap_or_else(|_| FIXTURE.to_string());
+        let net = Arc::new(match std::env::var("RUSTFISH_HEAD_NET") {
+            Ok(p) => Network::load(&p).unwrap(),
+            Err(_) => Network::from_bytes(crate::EMBEDDED_NET).unwrap(),
+        });
+        let mut out = String::new();
+        for line in std::fs::read_to_string(&path).unwrap().lines().filter(|l| !l.trim().is_empty()) {
+            let fen = line.rsplit_once('|').unwrap().0.trim();
+            let mut board = Board::new();
+            board.set_fen(fen);
+            let e = NnueState::<Active>::new(net.clone(), &board).evaluate(board.side_to_move, board.bb.occ_all().count_ones());
+            out += &format!("{fen} | {e}\n");
+        }
+        std::fs::write(std::env::var("RUSTFISH_DUMP_OUT").unwrap(), out).unwrap();
+    }
+
     /// `FtStore` on a real net: every fixture position evaluates the same
     /// with each feature-row layout the net fits (from scratch, and after
     /// each legal move, which goes through the fused incremental update).
