@@ -331,6 +331,41 @@ pub struct Sample {
     pub target: f32,
 }
 
+/// Output (material) bucket of a position with `n` pieces (kings included).
+#[inline]
+pub fn out_bucket(n: usize, buckets: usize) -> usize {
+    if buckets == 1 { 0 } else { ((n.saturating_sub(2)) * buckets / 32).min(buckets - 1) }
+}
+
+/// How strongly a record's stored score contradicts its game result:
+/// `|result - sigmoid(score / SCALE)|` in [0, 1] (the same from either
+/// side's point of view, so White POV is used as stored).
+#[inline]
+pub fn wdl_disagreement(r: &Rec) -> f32 {
+    let score = i16::from_le_bytes([r[24], r[25]]) as f32;
+    (r[26] as f32 / 2.0 - sigmoid(score / SCALE)).abs()
+}
+
+/// `--wdl-skip s`: probability of dropping a record, `s * d^3` with `d` its
+/// `wdl_disagreement` (clamped to [0, 1]). The cube keeps ordinary
+/// disagreement (a level score in a decided game, d ~ 0.5: s/8) mostly in
+/// and drops confident scores the game refuted (d -> 1: up to s).
+#[inline]
+pub fn wdl_skip_prob(r: &Rec, strength: f32) -> f32 {
+    let d = wdl_disagreement(r);
+    (strength * d * d * d).clamp(0.0, 1.0)
+}
+
+/// `--lambda-end`: lambda at progress `t` in [0, 1], linear from `lambda`
+/// to `lambda_end` (None = constant `lambda`).
+#[inline]
+pub fn lambda_at(lambda: f32, lambda_end: Option<f32>, t: f64) -> f32 {
+    match lambda_end {
+        None => lambda,
+        Some(e) => lambda + (e - lambda) * t.clamp(0.0, 1.0) as f32,
+    }
+}
+
 /// `mirror` is the `--mirror` data augmentation (flip the whole board's
 /// files), applied before anything else; `kl` the king-bucket layout.
 #[inline]
@@ -374,7 +409,7 @@ pub fn decode(r: &Rec, lambda: f32, buckets: usize, mirror: bool, kl: &KingLayou
         }
         s.n += 1;
     }
-    s.bucket = if buckets == 1 { 0 } else { ((s.n.saturating_sub(2)) * buckets / 32).min(buckets - 1) };
+    s.bucket = out_bucket(s.n, buckets);
     let mut wdl = r[26] as f32 / 2.0;
     let mut sc = score;
     if stm_black {
@@ -2206,6 +2241,8 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
     let (mut exact, mut sub_batch, mut max_batches) = (false, 0usize, u64::MAX);
     let (mut factorise, mut wd_active, mut keep_best) = (false, None::<bool>, false);
     let mut half = false;
+    // Recipe options (off by default = the old behaviour, bit for bit).
+    let (mut lambda_end, mut wdl_skip) = (None::<f32>, 0.0f32);
     // Streaming loader (`stream.rs`): packed files, directories, manifests,
     // or any data with `--shuffle-buffer`.
     let (mut shuffle_buffer, mut loader_threads, mut stride) = (None::<usize>, 1usize, 1u64);
@@ -2226,6 +2263,8 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
             "--lr-end" => lr_end = v().parse().unwrap(),
             "--wd" => wd = v().parse().unwrap(),
             "--lambda" => lambda = v().parse().unwrap(),
+            "--lambda-end" => lambda_end = Some(v().parse().unwrap()),
+            "--wdl-skip" => wdl_skip = v().parse().unwrap(),
             "--threads" => threads = v().parse().unwrap(),
             "--seed" => seed = v().parse().unwrap(),
             "--mirror" => mirror = true,
@@ -2320,8 +2359,15 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
     if wd_active {
         kb_note += " wd-active-only";
     }
+    let mut recipe_note = String::new();
+    if let Some(e) = lambda_end {
+        recipe_note += &format!(" lambda-end={e} (linear in positions seen; val loss uses --lambda)");
+    }
+    if wdl_skip > 0.0 {
+        recipe_note += &format!(" wdl-skip={wdl_skip}");
+    }
     println!(
-        "train H={} buckets={}{kb_note} params={} epochs={epochs} x {epoch_size} batch={batch} lr {lr}->{lr_end} wd={wd} lambda={lambda} mirror={mirror} threads={threads} val={}",
+        "train H={} buckets={}{kb_note} params={} epochs={epochs} x {epoch_size} batch={batch} lr {lr}->{lr_end} wd={wd} lambda={lambda} mirror={mirror} threads={threads} val={}{recipe_note}",
         sh.h,
         sh.buckets,
         sh.len(),
@@ -2346,6 +2392,8 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
     // RNG streams as before: `seed_b` from `rng`, one RNG per 256-record
     // chunk), a few batches ahead of the trainer.
     let (tx, rx) = std::sync::mpsc::sync_channel::<(Vec<Rec>, Vec<bool>)>(4);
+    // --wdl-skip counters: records read, records dropped.
+    let skip_stats = std::sync::Arc::new([std::sync::atomic::AtomicU64::new(0), std::sync::atomic::AtomicU64::new(0)]);
     let loader = {
         let mut feed: Box<dyn Feeder> = if streaming {
             let cap = shuffle_buffer.unwrap_or(stream::DEFAULT_BUFFER);
@@ -2355,9 +2403,32 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
             Box::new(Feed::new(data, seed ^ 0xF00D ^ seen))
         };
         let mut rng = Rng(rng.0);
+        // --wdl-skip: its own RNG stream, so the shuffle and mirror streams
+        // are the same as without it; refills until the batch is full.
+        let mut skip_rng = Rng::new(seed ^ 0x5EED_D15A_6EE0 ^ seen);
+        let skip_stats = skip_stats.clone();
+        let mut tmp = Vec::new();
         std::thread::spawn(move || loop {
             let mut recs = Vec::with_capacity(batch);
-            feed.batch(&mut recs, batch);
+            if wdl_skip > 0.0 {
+                let (mut read, mut dropped) = (0u64, 0u64);
+                while recs.len() < batch {
+                    feed.batch(&mut tmp, batch - recs.len());
+                    for r in &tmp {
+                        read += 1;
+                        let u = (skip_rng.next_u64() >> 40) as f32 / (1u64 << 24) as f32;
+                        if u < wdl_skip_prob(r, wdl_skip) {
+                            dropped += 1;
+                        } else {
+                            recs.push(*r);
+                        }
+                    }
+                }
+                skip_stats[0].fetch_add(read, std::sync::atomic::Ordering::Relaxed);
+                skip_stats[1].fetch_add(dropped, std::sync::atomic::Ordering::Relaxed);
+            } else {
+                feed.batch(&mut recs, batch);
+            }
             let seed_b = rng.next_u64();
             let mut flags = vec![false; recs.len()];
             if mirror {
@@ -2383,8 +2454,9 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
         while seen < total && batches < max_batches {
             let t = seen as f64 / total as f64;
             let cur_lr = lr_end + 0.5 * (lr - lr_end) * (1.0 + (std::f64::consts::PI * t).cos() as f32);
+            let cur_lambda = lambda_at(lambda, lambda_end, t);
             let (recs, flags) = rx.recv().unwrap();
-            let loss = bt.step(pool, &mut p, &mut opt, &recs, &flags, lambda, kl, cur_lr, wd);
+            let loss = bt.step(pool, &mut p, &mut opt, &recs, &flags, cur_lambda, kl, cur_lr, wd);
             seen += recs.len() as u64;
             batches += 1;
             epoch_loss += loss;
@@ -2408,8 +2480,17 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
                     *b = (ql, ep, q.clone());
                 }
                 save_ckpt(&ckpt, sh, kl, fac, &p, &opt, seen);
+                let mut extra = String::new();
+                if lambda_end.is_some() {
+                    extra += &format!(" lambda {cur_lambda:.4}");
+                }
+                if wdl_skip > 0.0 {
+                    let read = skip_stats[0].load(std::sync::atomic::Ordering::Relaxed);
+                    let dropped = skip_stats[1].load(std::sync::atomic::Ordering::Relaxed);
+                    extra += &format!(" wdl-skip dropped {dropped}/{read} ({:.2}%)", 100.0 * dropped as f64 / read.max(1) as f64);
+                }
                 println!(
-                    "epoch {ep} lr {cur_lr:.2e} train {:.6} val {vl:.6} (quantized {ql:.6}) mean|eval| {ve:.1}cp {:.0} pos/s -> {}",
+                    "epoch {ep} lr {cur_lr:.2e} train {:.6} val {vl:.6} (quantized {ql:.6}) mean|eval| {ve:.1}cp {:.0} pos/s -> {}{extra}",
                     epoch_loss / epoch_n as f64,
                     (seen - start_seen) as f64 / secs,
                     path.display()
@@ -2431,6 +2512,181 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
     }
     File::create(&out).unwrap().write_all(&q).unwrap();
     println!("wrote {} ({} bytes, H={} buckets={}{kb_note})", out.display(), q.len(), sh.h, sh.buckets);
+}
+
+/// `buckets` statistics of a sample: output-bucket counts, results and
+/// the expected `--wdl-skip` drop fraction per strength.
+#[derive(Clone, Default)]
+struct BucketStats {
+    n: u64,
+    counts: Vec<u64>,
+    /// White wins, draws (White POV).
+    wins: u64,
+    draws: u64,
+    /// Sum of drop probabilities per `--wdl-skip` strength.
+    drop: Vec<f64>,
+}
+
+impl BucketStats {
+    fn new(buckets: usize, strengths: usize) -> Self {
+        Self { counts: vec![0; buckets], drop: vec![0.0; strengths], ..Default::default() }
+    }
+    fn add(&mut self, r: &Rec, strengths: &[f32]) {
+        let pieces = u64::from_le_bytes(r[..8].try_into().unwrap()).count_ones() as usize;
+        let b = self.counts.len();
+        self.counts[out_bucket(pieces, b)] += 1;
+        self.n += 1;
+        self.wins += (r[26] == 2) as u64;
+        self.draws += (r[26] == 1) as u64;
+        for (d, &st) in self.drop.iter_mut().zip(strengths) {
+            *d += wdl_skip_prob(r, st) as f64;
+        }
+    }
+    fn merge(&mut self, o: &Self) {
+        self.n += o.n;
+        self.wins += o.wins;
+        self.draws += o.draws;
+        self.counts.iter_mut().zip(&o.counts).for_each(|(a, b)| *a += b);
+        self.drop.iter_mut().zip(&o.drop).for_each(|(a, b)| *a += b);
+    }
+    fn line(&self, name: &str, strengths: &[f32]) -> String {
+        let n = self.n.max(1) as f64;
+        let mut l = format!("{name:<40} n={:<11}", self.n);
+        for c in &self.counts {
+            l += &format!(" {:5.1}", 100.0 * *c as f64 / n);
+        }
+        let losses = self.n - self.wins - self.draws;
+        l += &format!(
+            " | W {:4.1} D {:4.1} L {:4.1} |",
+            100.0 * self.wins as f64 / n,
+            100.0 * self.draws as f64 / n,
+            100.0 * losses as f64 / n
+        );
+        for (d, st) in self.drop.iter().zip(strengths) {
+            l += &format!(" skip{st}={:.2}%", 100.0 * d / n);
+        }
+        l
+    }
+}
+
+/// Up to about `max` records of `path` spread evenly over the file (whole
+/// packed chunks / 1M-record blocks at even spacing), or all of it.
+/// Returns the file's total position count.
+fn sample_file(path: &Path, max: u64, mut f: impl FnMut(&Rec)) -> u64 {
+    if packed::is_packed(path) {
+        let pf = packed::PackedFile::open(path).unwrap_or_else(|e| panic!("{e}"));
+        let file = File::open(path).unwrap();
+        let nc = pf.chunks.len().max(1);
+        let avg = (pf.positions / nc as u64).max(1);
+        let k = (max.div_ceil(avg).min(nc as u64) as usize).max(1);
+        let (mut buf, mut recs) = (Vec::new(), Vec::new());
+        for j in 0..k.min(pf.chunks.len()) {
+            recs.clear();
+            pf.read_chunk(&file, j * nc / k, &mut buf, &mut recs).unwrap_or_else(|e| panic!("{e}"));
+            recs.iter().for_each(&mut f);
+        }
+        pf.positions
+    } else if path.extension().and_then(|e| e.to_str()) == Some("bin") {
+        use std::io::Seek;
+        const BLOCK: u64 = 1 << 20;
+        let total = std::fs::metadata(path).unwrap().len() / REC as u64;
+        let nb = total.div_ceil(BLOCK).max(1);
+        let k = max.div_ceil(BLOCK).clamp(1, nb);
+        let mut file = File::open(path).unwrap();
+        let mut raw = vec![0u8; (BLOCK as usize) * REC];
+        for j in 0..k {
+            let start = j * nb / k * BLOCK;
+            let n = BLOCK.min(total.saturating_sub(start)) as usize;
+            file.seek(std::io::SeekFrom::Start(start * REC as u64)).unwrap();
+            file.read_exact(&mut raw[..n * REC]).unwrap();
+            raw[..n * REC].chunks_exact(REC).for_each(|c| f(c.try_into().unwrap()));
+        }
+        total
+    } else {
+        let mut n = 0;
+        packed::for_each_record(path.to_str().unwrap(), |r| {
+            n += 1;
+            f(r)
+        });
+        n
+    }
+}
+
+/// `buckets [--buckets 8] [--max-per-file N] [--wdl-skip s1,s2,..]
+/// [--threads 1] ([--source LABEL] --data PATH...)...` (`--source` and
+/// `--max-per-file` apply to the `--data` after them): the distribution of
+/// positions over the output (material) buckets, by the trainer's bucket
+/// function, per file, per source (`--source` labels the `--data` after
+/// it; default: the file's parent directory) and overall, with the result
+/// mix and the expected `--wdl-skip` drop fraction at each strength (the
+/// mean drop probability, no sampling). `--data` takes files, directories
+/// and manifests like `train`.
+fn cmd_buckets(args: &[String]) {
+    let (mut buckets, mut max, mut threads) = (8usize, u64::MAX, 1usize);
+    let mut strengths: Vec<f32> = Vec::new();
+    let mut label: Option<String> = None;
+    let mut files: Vec<(String, PathBuf, u64)> = Vec::new();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let mut v = || it.next().unwrap_or_else(|| panic!("missing value for {a}")).clone();
+        match a.as_str() {
+            "--buckets" => buckets = v().parse().unwrap(),
+            "--max-per-file" => max = v().parse().unwrap(),
+            "--threads" => threads = v().parse().unwrap(),
+            "--wdl-skip" => strengths = v().split(',').map(|x| x.parse().unwrap()).collect(),
+            "--source" => label = Some(v()),
+            "--data" => {
+                for f in stream::expand(&[PathBuf::from(v())]) {
+                    let l = label.clone().unwrap_or_else(|| {
+                        f.parent().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+                    });
+                    files.push((l, f, max));
+                }
+            }
+            other => panic!("unknown option {other}"),
+        }
+    }
+    assert!(!files.is_empty(), "--data required");
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let results = std::sync::Mutex::new(vec![None::<(BucketStats, u64)>; files.len()]);
+    std::thread::scope(|sc| {
+        for _ in 0..threads.max(1) {
+            sc.spawn(|| loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if i >= files.len() {
+                    return;
+                }
+                let mut st = BucketStats::new(buckets, strengths.len());
+                let total = sample_file(&files[i].1, files[i].2, |r| st.add(r, &strengths));
+                results.lock().unwrap()[i] = Some((st, total));
+            });
+        }
+    });
+    let results = results.into_inner().unwrap();
+    let mut head = format!("{:<40} {:<13}", "file / [source]", "sampled");
+    for b in 0..buckets {
+        head += &format!(" {:>5}", format!("b{b}"));
+    }
+    println!("{head}  (% of sampled positions per output bucket)");
+    let mut sources: Vec<(String, BucketStats, u64)> = Vec::new();
+    let mut all = BucketStats::new(buckets, strengths.len());
+    for ((l, f, _), r) in files.iter().zip(&results) {
+        let (st, total) = r.as_ref().unwrap();
+        println!("{}  of {total}", st.line(&f.file_name().unwrap().to_string_lossy(), &strengths));
+        match sources.iter_mut().find(|s| &s.0 == l) {
+            Some(s) => {
+                s.1.merge(st);
+                s.2 += total;
+            }
+            None => sources.push((l.clone(), st.clone(), *total)),
+        }
+        all.merge(st);
+    }
+    println!("-- per source");
+    for (l, st, total) in &sources {
+        println!("{}  of {total}", st.line(&format!("[{l}]"), &strengths));
+    }
+    println!("{}", all.line("[all]", &strengths));
 }
 
 /// The gradient + AdamW implementation behind `train`: the CPU batch
@@ -2522,7 +2778,7 @@ fn head_args(args: Vec<String>) -> Vec<String> {
 
 pub fn cli(gpu: Option<&MakeBackend>) {
     let args = head_args(std::env::args().skip(1).collect());
-    let usage = "usage: nnue-trainer <convert|shuffle|train|eval|fen-eval|permute|scalecheck|rescale|pack|unpack|stream|shuffle-check> ... (see the module docs)";
+    let usage = "usage: nnue-trainer <convert|shuffle|train|eval|fen-eval|permute|scalecheck|rescale|pack|unpack|stream|shuffle-check|buckets> ... (see the module docs)";
     let (cmd, rest) = args.split_first().unwrap_or_else(|| panic!("{usage}"));
     match cmd.as_str() {
         "convert" => cmd_convert(rest),
@@ -2538,6 +2794,7 @@ pub fn cli(gpu: Option<&MakeBackend>) {
         "unpack" => packed::cmd_unpack(rest),
         "shuffle-check" => stream::cmd_shuffle_check(rest),
         "stream" => stream::cmd_stream(rest),
+        "buckets" => cmd_buckets(rest),
         _ => panic!("{usage}"),
     }
 }
@@ -3575,5 +3832,47 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn out_bucket_matches_decode_and_spans_all_buckets() {
+        let r = encode("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1 | 10 | 0.5").unwrap();
+        assert_eq!(decode(&r, 0.5, 8, false, NO_BUCKETS).bucket, out_bucket(32, 8));
+        assert_eq!(out_bucket(32, 8), 7);
+        assert_eq!(out_bucket(2, 8), 0);
+        assert_eq!(out_bucket(5, 8), 0);
+        assert_eq!(out_bucket(6, 8), 1);
+        assert_eq!(out_bucket(20, 1), 0);
+        let mut seen = [false; 8];
+        for n in 2..=32 {
+            seen[out_bucket(n, 8)] = true;
+        }
+        assert!(seen.iter().all(|&s| s));
+    }
+
+    #[test]
+    fn wdl_skip_prob_grows_with_disagreement() {
+        let rec = |score: &str, res: &str| encode(&format!("4k3/8/8/8/8/8/8/4K3 w - - 0 1 | {score} | {res}")).unwrap();
+        // Agreeing: level score in a draw, big score in a win.
+        assert!(wdl_disagreement(&rec("0", "0.5")) < 1e-6);
+        assert!(wdl_disagreement(&rec("2000", "1")) < 0.01);
+        // Point-of-view free: a Black-to-move record is stored White POV.
+        let b = encode("4k3/8/8/8/8/8/8/4K3 b - - 0 1 | 2000 | 0").unwrap();
+        assert!((wdl_disagreement(&b) - wdl_disagreement(&rec("2000", "0"))).abs() < 1e-6);
+        // Monotone in the disagreement, 0 at strength 0, capped at 1.
+        let ps: Vec<f32> = ["0", "200", "400", "800", "3000"].iter().map(|s| wdl_skip_prob(&rec(s, "0"), 1.0)).collect();
+        assert!(ps.windows(2).all(|w| w[0] < w[1]), "{ps:?}");
+        assert!((ps[0] - 0.125).abs() < 1e-4, "level score, lost game: d = 0.5 -> s/8");
+        assert!(wdl_skip_prob(&rec("3000", "0"), 0.0) == 0.0);
+        assert!(wdl_skip_prob(&rec("32000", "0"), 4.0) == 1.0);
+    }
+
+    #[test]
+    fn lambda_schedule_is_linear_and_constant_when_off() {
+        assert_eq!(lambda_at(0.5, None, 0.7), 0.5);
+        assert_eq!(lambda_at(0.5, Some(1.0), 0.0), 0.5);
+        assert!((lambda_at(0.5, Some(1.0), 0.5) - 0.75).abs() < 1e-6);
+        assert!((lambda_at(0.5, Some(0.0), 1.0) - 0.0).abs() < 1e-6);
+        assert!((lambda_at(0.5, Some(0.0), 2.0) - 0.0).abs() < 1e-6);
     }
 }
