@@ -334,6 +334,8 @@ struct AdamC {
     lr: f32,
     decay: f32,
     inv_batch: f32,
+    /// `--ft-clip` (kernels.cu `AdamC`).
+    ftc: f32,
 }
 
 /// head_forward block size (kernels.cu `HT`).
@@ -522,6 +524,11 @@ impl GpuTrainer {
         if hch != CH && sh.hd > 0 {
             eprintln!("nnue-trainer-cuda: head gradient chunks of {hch} samples (NNUE_CUDA_HEAD_CH; not byte-identical to {CH})");
         }
+        // With `--ft-clip` and the factoriser, a skipped W row is projected
+        // (W = clamp(W + F) - F) at its catch-up, against the F of that
+        // step, not at every step as in the dense update: both keep every
+        // exported weight in the box, but lazy is no longer bit-equal to
+        // dense then (`NNUE_CUDA_NO_LAZY=1` gives the CPU trainer's order).
         let lazy = cfg.wd_active && std::env::var_os("NNUE_CUDA_NO_LAZY").is_none();
         let (mut stream, mut copy) = (std::ptr::null_mut(), std::ptr::null_mut());
         // CU_STREAM_NON_BLOCKING (1): no implicit sync with the null stream.
@@ -581,7 +588,7 @@ impl GpuTrainer {
             prof: std::env::var("NNUE_CUDA_PROF").ok().filter(|v| v != "0").map(|_| Prof::new()),
             lazy,
             last: vec![0; if lazy { rows } else { 0 }],
-            prev_c: AdamC { c1: 1.0, c2: 1.0, lr: 0.0, decay: 1.0, inv_batch: 0.0 },
+            prev_c: AdamC { c1: 1.0, c2: 1.0, lr: 0.0, decay: 1.0, inv_batch: 0.0, ftc: nnue_trainer::ft_clip() },
             cu_full: DBuf::new(if lazy { 2 * rows } else { 0 }),
             hist: DBuf::new(if lazy { std::env::var("NNUE_CUDA_LAZY_CAP").ok().and_then(|v| v.parse().ok()).unwrap_or(LAZY_CAP).max(16) } else { 0 }),
             last_full: 0,
@@ -620,9 +627,9 @@ impl GpuTrainer {
                 dst.up(src);
             }
         }
-        let h = self.sh.h;
+        let (h, ftc) = (self.sh.h, nnue_trainer::ft_clip());
         let wt: Vec<f32> = (0..ftb)
-            .map(|i| if self.fl > 0 { (p[i] + p[n + (i / h % INPUTS) * h + i % h]).clamp(-CLIP, CLIP) } else { p[i] })
+            .map(|i| if self.fl > 0 { (p[i] + p[n + (i / h % INPUTS) * h + i % h]).clamp(-ftc, ftc) } else { p[i] })
             .collect();
         self.wt.up(&wt);
         if self.half {
@@ -883,6 +890,7 @@ impl Backend for GpuTrainer {
             lr,
             decay: 1.0 - lr * wd,
             inv_batch: 1.0 / n as f32,
+            ftc: nnue_trainer::ft_clip(),
         };
         let cu = sl.cu.ptr;
         if let Some(p) = self.prof.as_ref() {

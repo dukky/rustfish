@@ -101,6 +101,17 @@ kb8m H 512, 3 x 2M positions: val 0.037560 (quantized 0.037757) vs f32
 the software conversion against the hardware one); not bit-identical to
 f32 runs.
 
+`--ft-clip c` (default 1.98 = no change, bit-identical; also in the CUDA
+trainer): every exported FT weight stays in `+-round(c * 255)`; `c =
+127/255 = 0.498039` exports an i8-exact FT for the engine's `FtStore=i8`
+(~+6-10% NPS). FT biases stay i16. Plain FT weights clamp to +-c in AdamW;
+with `--factorise` the box is on the exported `W + F`: `F` clamps to +-c and
+each bucket's `W` is projected to `clamp(W + F, +-c) - F` after its step
+(and at an `--init`/`--resume` start), so training, checkpoint and export
+agree. GPU lazy AdamW projects a skipped row at its catch-up (not
+bit-equal to dense then; `NNUE_CUDA_NO_LAZY=1` for the CPU order). Test:
+`ft_clip_exports_an_i8_ft`.
+
 The batch's units run as one dependency-ordered stream (no barriers;
 +2-4%, 3 sub-batches in flight: 4 was 5% slower).
 

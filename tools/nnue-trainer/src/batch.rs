@@ -37,7 +37,7 @@
 //! interleaved partial sums (float reassociation only).
 
 use crate::simd::{Isa, Portable, Simd};
-use crate::{decode, ft_l1, head_backward, head_fwd_acc, head_offs, head_small_grads, head_w1t, pw_at, pw_dacc, pw_lane, sigmoid, Adam, KingLayout, Rec, Sample, Shape, CLIP, H1, H2, HS, INPUTS};
+use crate::{decode, ft_clip, ft_l1, head_backward, head_fwd_acc, head_offs, head_small_grads, head_w1t, pw_at, pw_dacc, pw_lane, sigmoid, Adam, KingLayout, Rec, Sample, Shape, CLIP, H1, H2, HS, INPUTS};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::thread::Thread;
 
@@ -698,12 +698,13 @@ impl BatchTrainer {
     /// through `adam`).
     pub fn sync_weights(&mut self, p: &[f32]) {
         let (h, rows, tf, n) = (self.sh.h, self.rows, self.tf, self.sh.len());
+        let ftc = ft_clip();
         let wt = self.wt.ptr().get();
         for r in 0..rows {
             for j in 0..h {
                 let mut x = p[r * h + j];
                 if self.fl > 0 {
-                    x = (x + p[n + (r % INPUTS) * h + j]).clamp(-CLIP, CLIP);
+                    x = (x + p[n + (r % INPUTS) * h + j]).clamp(-ftc, ftc);
                 }
                 let at = (j / tf * rows + r) * tf + j % tf;
                 if self.half {
@@ -1217,6 +1218,9 @@ struct AdamC {
     lr: f32,
     decay: f32,
     inv_batch: f32,
+    /// `--ft-clip`: the box of the plain FT weights, `F` and the merged
+    /// rows (`CLIP` by default); `W` and the rest of the net use `CLIP`.
+    ftc: f32,
 }
 
 struct AdamArgs {
@@ -1256,6 +1260,7 @@ fn adam_consts(opt: &mut Adam, lr: f32, wd: f32, inv_batch: f32) -> AdamC {
         lr,
         decay: 1.0 - lr * wd,
         inv_batch,
+        ftc: ft_clip(),
     }
 }
 
@@ -1288,10 +1293,10 @@ unsafe fn tile_adam<V: Simd>(c: &AdamC, a: &TileAdamArgs) {
     let col = a.c * TB;
     let wt_at = |r: usize| (col / a.tf * a.rows + r) * a.tf + col % a.tf;
     let decay = |r: usize| if !a.active.is_null() && (*a.active.add(r)).load(Ordering::Relaxed) != a.gen { 1.0 } else { c.decay };
-    let line = |r: usize, d: f32, g: *mut f32| adam_line::<V>(c, d, a.p.add(r * TB), a.m.add(r * TB), a.v.add(r * TB), g);
+    let line = |r: usize, d: f32, g: *mut f32, clip: f32| adam_line::<V>(c, d, clip, a.p.add(r * TB), a.m.add(r * TB), a.v.add(r * TB), g);
     if !a.fl {
         for r in a.r0..a.r1 {
-            let w = line(r, decay(r), a.g.add(r * TB));
+            let w = line(r, decay(r), a.g.add(r * TB), c.ftc);
             put_wt::<V>(a.wt, a.half, wt_at(r), &w);
         }
     } else {
@@ -1303,14 +1308,15 @@ unsafe fn tile_adam<V: Simd>(c: &AdamC, a: &TileAdamArgs) {
                     *x += *g.add(k);
                 }
             }
-            let fp = line(a.rows + f, c.decay, gf.as_mut_ptr());
+            let fp = line(a.rows + f, c.decay, gf.as_mut_ptr(), c.ftc);
             for b in 0..a.kb {
                 let r = b * INPUTS + f;
-                let wp = line(r, decay(r), a.g.add(r * TB));
+                let wp = line(r, decay(r), a.g.add(r * TB), CLIP);
                 let mut w = [0.0f32; TB];
                 for k in 0..TB {
-                    w[k] = (wp[k] + fp[k]).clamp(-CLIP, CLIP);
+                    w[k] = (wp[k] + fp[k]).clamp(-c.ftc, c.ftc);
                 }
+                project_w(c, a.p.add(r * TB), &w, &fp);
                 put_wt::<V>(a.wt, a.half, wt_at(r), &w);
             }
         }
@@ -1318,10 +1324,23 @@ unsafe fn tile_adam<V: Simd>(c: &AdamC, a: &TileAdamArgs) {
     V::fence();
 }
 
-/// v2's AdamW expression, element by element (vectorised by LLVM; lane-wise
-/// exact), then clears the gradient.
+/// `--ft-clip` with the factoriser: `W = merged - F` (`merged` already in
+/// +-ftc), so that `W + F` stays in the box and the forward, the AdamW
+/// state and the export agree (projected AdamW on the effective weight).
+/// A no-op by default (ftc = CLIP keeps the old clamp-at-merge).
 #[inline(always)]
-unsafe fn adam_run(c: &AdamC, decay: f32, p: *mut f32, m: *mut f32, v: *mut f32, g: *mut f32, len: usize) {
+unsafe fn project_w(c: &AdamC, wp: *mut f32, w: &[f32; TB], fp: &[f32; TB]) {
+    if c.ftc < CLIP {
+        for k in 0..TB {
+            *wp.add(k) = w[k] - fp[k];
+        }
+    }
+}
+
+/// v2's AdamW expression, element by element (vectorised by LLVM; lane-wise
+/// exact), then clears the gradient; params clamp to +-`clip`.
+#[inline(always)]
+unsafe fn adam_run(c: &AdamC, decay: f32, clip: f32, p: *mut f32, m: *mut f32, v: *mut f32, g: *mut f32, len: usize) {
     let (b1, b2, eps) = (0.9f32, 0.999f32, 1e-8f32);
     let p = std::slice::from_raw_parts_mut(p, len);
     let m = std::slice::from_raw_parts_mut(m, len);
@@ -1336,7 +1355,7 @@ unsafe fn adam_run(c: &AdamC, decay: f32, p: *mut f32, m: *mut f32, v: *mut f32,
         v[i] = b2 * v[i] + (1.0 - b2) * g * g;
         let upd = (m[i] / c.c1) / ((v[i] / c.c2).sqrt() + eps);
         let x = p[i] * decay - c.lr * upd;
-        p[i] = x.clamp(-CLIP, CLIP);
+        p[i] = x.clamp(-clip, clip);
     }
 }
 
@@ -1346,14 +1365,14 @@ unsafe fn adam_run(c: &AdamC, decay: f32, p: *mut f32, m: *mut f32, v: *mut f32,
 /// victim cache (AMD) this keeps those lines out of it, so the tile-major
 /// weights and the gradient that the next batch reads stay in L3.
 #[inline(always)]
-unsafe fn adam_line<V: Simd>(c: &AdamC, decay: f32, p: *mut f32, m: *mut f32, v: *mut f32, g: *mut f32) -> [f32; TB] {
+unsafe fn adam_line<V: Simd>(c: &AdamC, decay: f32, clip: f32, p: *mut f32, m: *mut f32, v: *mut f32, g: *mut f32) -> [f32; TB] {
     let mut l = [[0.0f32; TB]; 3];
     for (k, src) in [p, m, v].into_iter().enumerate() {
         std::ptr::copy_nonoverlapping(src, l[k].as_mut_ptr(), TB);
     }
     let old = l;
     let [lp, lm, lv] = &mut l;
-    adam_run(c, decay, lp.as_mut_ptr(), lm.as_mut_ptr(), lv.as_mut_ptr(), g, TB);
+    adam_run(c, decay, clip, lp.as_mut_ptr(), lm.as_mut_ptr(), lv.as_mut_ptr(), g, TB);
     // Rows no position can hit (m = v = 0, no decay) do not change: skip
     // the stores, memory writes are the limit (~31 GB/s on a 9600X).
     let same = |a: &[f32; TB], b: &[f32; TB]| a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits());
@@ -1381,7 +1400,7 @@ unsafe fn adam_impl<V: Simd>(c: &AdamC, a: &AdamArgs) {
 #[inline(always)]
 unsafe fn adam_rows<V: Simd>(c: &AdamC, a: &AdamArgs) {
     if a.flat > 0 {
-        return adam_run(c, c.decay, a.p, a.m, a.v, a.g, a.flat);
+        return adam_run(c, c.decay, CLIP, a.p, a.m, a.v, a.g, a.flat);
     }
     // v2: rows that did not occur in the batch skip the decay (`* 1.0`).
     let row_decay = |r: usize| {
@@ -1397,7 +1416,7 @@ unsafe fn adam_rows<V: Simd>(c: &AdamC, a: &AdamArgs) {
             let decay = row_decay(f);
             for t in 0..a.tiles {
                 let i = f * a.h + t * TB;
-                let w = adam_line::<V>(c, decay, a.p.add(i), a.m.add(i), a.v.add(i), a.g.add((t * a.rows + f) * TB));
+                let w = adam_line::<V>(c, decay, c.ftc, a.p.add(i), a.m.add(i), a.v.add(i), a.g.add((t * a.rows + f) * TB));
                 put_wt::<V>(a.wt, a.half, wt_at(f, t * TB), &w);
             }
         }
@@ -1419,15 +1438,16 @@ unsafe fn adam_rows<V: Simd>(c: &AdamC, a: &AdamArgs) {
                 }
             }
             let fi = a.n + f * a.h + t * TB;
-            let fp = adam_line::<V>(c, c.decay, a.p.add(fi), a.m.add(fi), a.v.add(fi), gf.as_mut_ptr());
+            let fp = adam_line::<V>(c, c.decay, c.ftc, a.p.add(fi), a.m.add(fi), a.v.add(fi), gf.as_mut_ptr());
             for (b, &d) in decay[..a.kb].iter().enumerate() {
                 let r = b * INPUTS + f;
                 let i = r * a.h + t * TB;
-                let wp = adam_line::<V>(c, d, a.p.add(i), a.m.add(i), a.v.add(i), a.g.add((t * a.rows + r) * TB));
+                let wp = adam_line::<V>(c, d, CLIP, a.p.add(i), a.m.add(i), a.v.add(i), a.g.add((t * a.rows + r) * TB));
                 let mut w = [0.0f32; TB];
                 for k in 0..TB {
-                    w[k] = (wp[k] + fp[k]).clamp(-CLIP, CLIP);
+                    w[k] = (wp[k] + fp[k]).clamp(-c.ftc, c.ftc);
                 }
+                project_w(c, a.p.add(i), &w, &fp);
                 put_wt::<V>(a.wt, a.half, wt_at(r, t * TB), &w);
             }
         }

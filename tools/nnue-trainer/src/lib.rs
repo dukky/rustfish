@@ -22,6 +22,17 @@
 //! net); `--init` from a one-bucket net sets `F` = its rows, `W = 0`, so
 //! the start is exactly that net (mirrored layouts: only for an m1 net).
 //!
+//! `--ft-clip c` (default: CLIP = 1.98, unchanged): every exported FT
+//! weight is kept in +-c, so `c = 127/QA` gives an FT that the engine can
+//! store as i8 (`FtStore=i8`); FT biases and the rest stay as before.
+//! Without the factoriser the FT weights simply clamp to +-c in AdamW. With
+//! it the box is on the effective (exported) weight `W + F`: `F` clamps to
+//! +-c, and after each AdamW step each bucket's `W` is projected to
+//! `clamp(W + F, +-c) - F` (|W| <= 2c), so the forward, the training state
+//! and the export agree and no `W + F` drifts outside the box (a dead zone
+//! with no gradient). `--init` / `--resume` starts are projected the same
+//! way (`clip_ft`). Not supported with `NNUE_PAIR` (CUDA).
+//!
 //! `--keep-best` (needs `--val`): `<out>` is the epoch with the lowest
 //! quantised val loss, the start net included, instead of the last one.
 //!
@@ -430,6 +441,45 @@ pub fn ft_l1() -> f32 {
     f32::from_bits(FT_L1.load(std::sync::atomic::Ordering::Relaxed))
 }
 
+/// `--ft-clip` as f32 bits (set once by `cmd_train`, read by the kernels):
+/// the box of the effective FT weights; default `CLIP` (no change). With
+/// `c < CLIP` every exported FT weight is in `+-round(c * QA)`, e.g.
+/// `127 / QA` for an i8 FT (engine `FtStore=i8`). See `clip_ft`.
+pub static FT_CLIP: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(CLIP.to_bits());
+
+pub fn ft_clip() -> f32 {
+    f32::from_bits(FT_CLIP.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// `--ft-clip c` (c < CLIP) on a training vector: plain FT weights clamp
+/// to +-c; with the factoriser `F` clamps to +-c and each bucket's `W` is
+/// projected so that `W + F` (the exported weight) is in +-c
+/// (`W = clamp(W + F, +-c) - F`, so `|W| <= 2c <= CLIP`). Used on the
+/// `--init` / `--resume` start; the AdamW steps keep the same invariant.
+fn clip_ft(p: &mut [f32], sh: Shape, fac: Fac) {
+    let c = ft_clip();
+    if c >= CLIP {
+        return;
+    }
+    let (n, ftb) = (sh.len(), sh.ft_b());
+    if !fac.on() {
+        for x in &mut p[..ftb] {
+            *x = x.clamp(-c, c);
+        }
+        return;
+    }
+    let (w, f) = p.split_at_mut(n);
+    let f = &mut f[..fac.fl];
+    for x in f.iter_mut() {
+        *x = x.clamp(-c, c);
+    }
+    for wb in w[..ftb].chunks_mut(fac.fl) {
+        for (x, &y) in wb.iter_mut().zip(f.iter()) {
+            *x = (*x + y).clamp(-c, c) - y;
+        }
+    }
+}
+
 #[cfg(test)]
 thread_local! {
     /// Tests: this thread's pairwise forward skips the fake quantisation
@@ -601,17 +651,18 @@ impl Fac {
 }
 
 /// Effective net params from the training vector: FT row `f` of bucket `kb`
-/// = `clamp(W[kb][f] + F[f % 768])`, everything else copied.
+/// = `clamp(W[kb][f] + F[f % 768], +-ft_clip)`, everything else copied.
 fn merge_factor(p: &[f32], sh: Shape, fac: Fac, out: &mut [f32]) {
     let n = sh.len();
     let (w, f) = (&p[..sh.ft_b()], &p[n..n + fac.fl]);
+    let c = ft_clip();
     std::thread::scope(|sc| {
         let (ow, rest) = out.split_at_mut(sh.ft_b());
         rest.copy_from_slice(&p[sh.ft_b()..n]);
         for (wb, ob) in w.chunks(fac.fl).zip(ow.chunks_mut(fac.fl)) {
             sc.spawn(move || {
                 for ((o, &a), &b) in ob.iter_mut().zip(wb).zip(f) {
-                    *o = (a + b).clamp(-CLIP, CLIP);
+                    *o = (a + b).clamp(-c, c);
                 }
             });
         }
@@ -1237,8 +1288,11 @@ fn is_pw_w1(sh: Shape, i: usize) -> bool {
 
 fn quantize(p: &[f32], sh: Shape) -> Vec<u8> {
     let mut out = Vec::with_capacity(sh.file_bytes());
+    let (fc, ftb) = (ft_clip(), sh.ft_b());
     for (i, &x) in p[..sh.len()].iter().enumerate() {
         let x = if is_pw_w1(sh, i) { q_w1(x) } else { x };
+        // `--ft-clip`: training keeps these in the box already (a guard).
+        let x = if fc < CLIP && i < ftb { x.clamp(-fc, fc) } else { x };
         let scale = if i < sh.out_w() {
             QA
         } else if i < sh.out_b() {
@@ -2188,6 +2242,11 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
             "--head" => sh.hd = 1,
             "--head-pairwise" => sh.hd = 2,
             "--head-pairwise-skip" => sh.hd = 3,
+            "--ft-clip" => {
+                let c: f32 = v().parse().unwrap();
+                assert!(c > 0.0 && c <= CLIP, "--ft-clip must be in (0, {CLIP}]");
+                FT_CLIP.store(c.to_bits(), std::sync::atomic::Ordering::Relaxed)
+            }
             "--ft-l1" => FT_L1.store(v().parse::<f32>().unwrap().to_bits(), std::sync::atomic::Ordering::Relaxed),
             "--half" => half = true,
             "--shuffle-buffer" => shuffle_buffer = Some(v().parse().unwrap()),
@@ -2217,7 +2276,7 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
     if let (None, Some(i)) = (&resume, &init) {
         warn_mirrored_init(i, sh, kl);
     }
-    let (p, mut opt, mut seen) = match (&resume, &init) {
+    let (mut p, mut opt, mut seen) = match (&resume, &init) {
         (Some(r), _) => load_ckpt(r, sh, kl, fac),
         (None, Some(i)) => {
             let p = if fac.on() {
@@ -2241,6 +2300,11 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
             (p, Adam { m: AVec::zeros(n), v: AVec::zeros(n), step: 0 }, 0)
         }
     };
+    if ft_clip() < CLIP {
+        clip_ft(&mut p, sh, fac);
+        assert!(std::env::var_os("NNUE_PAIR").is_none(), "--ft-clip: NNUE_PAIR is not supported");
+        println!("ft-clip {}: exported FT weights within +-{}", ft_clip(), (ft_clip() * QA).round());
+    }
     let mut p = AVec::from(p);
     // Effective (merged) net params; only a separate buffer with the factoriser.
     let mut merged = if fac.on() { vec![0.0f32; sh.len()] } else { Vec::new() };
@@ -3409,6 +3473,83 @@ mod tests {
                     });
                     assert!(p2.iter().zip(&pref).all(|(a, b)| a.to_bits() == b.to_bits()), "{what}: Adam step");
                 }
+            }
+        }
+    }
+
+    /// `--ft-clip` sets a process-wide value, so this test runs its body
+    /// (`ft_clip_child`) in a child process: the other tests keep CLIP.
+    #[test]
+    fn ft_clip_exports_an_i8_ft() {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "tests::ft_clip_child", "--ignored", "--test-threads", "1"])
+            .env("NNUE_FT_CLIP_CHILD", "1")
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success() && log.contains("1 passed"), "child failed:\n{log}");
+    }
+
+    #[test]
+    #[ignore = "run by ft_clip_exports_an_i8_ft in a child process"]
+    fn ft_clip_child() {
+        if std::env::var_os("NNUE_FT_CLIP_CHILD").is_none() {
+            return;
+        }
+        FT_CLIP.store((127.0 / QA).to_bits(), std::sync::atomic::Ordering::Relaxed);
+        let (recs, mirror) = test_recs(300);
+        for (kl, factorise) in [(NO_BUCKETS, false), (KingLayout::by_name("kb4m"), true)] {
+            for fused in [false, true] {
+                let sh = Shape { h: 32, buckets: 8, kb: kl.kb(), hd: 0 };
+                let fac = Fac::new(sh, factorise);
+                let mut rng = Rng::new(5);
+                let mut p = if factorise { init_factor(sh, &mut rng) } else { init_params(sh, &mut rng) };
+                // A start far outside the i8 box (as an --init net at the
+                // 1.98 clip): W and F up to +-CLIP.
+                let (n, ftb) = (sh.len(), sh.ft_b());
+                for (i, x) in p.iter_mut().enumerate() {
+                    if i < ftb || i >= n {
+                        *x = (rng.uniform(1.0) * 2.0 * CLIP).clamp(-CLIP, CLIP);
+                    }
+                }
+                clip_ft(&mut p, sh, fac);
+                let len = p.len();
+                let mut p = AVec::from(p);
+                let mut opt = Adam { m: AVec::zeros(len), v: AVec::zeros(len), step: 0 };
+                let mut bt = batch::BatchTrainer::new(sh, 64, false, fac.fl, factorise);
+                batch::Pool::with(2, |pool| {
+                    for k in 0..6 {
+                        let (r, m) = (&recs[k * 50..k * 50 + 50], &mirror[k * 50..k * 50 + 50]);
+                        if fused {
+                            bt.step(pool, &mut p, &mut opt, r, m, 0.5, &kl, 0.05, 0.0);
+                        } else {
+                            bt.batch(pool, &p, r, m, 0.5, &kl);
+                            bt.adam(pool, &mut p, &mut opt, 0.05, 0.0, 1.0 / 50.0);
+                        }
+                    }
+                    bt.export(&mut p, &mut opt);
+                });
+                let mut merged = vec![0.0f32; n];
+                let pm: &[f32] = if factorise {
+                    merge_factor(&p, sh, fac, &mut merged);
+                    // The projection keeps W + F in the box before the
+                    // merge clamp (up to one rounding).
+                    let c = ft_clip();
+                    for i in 0..ftb {
+                        let raw = p[i] + p[n + i % fac.fl];
+                        assert!(raw.abs() <= c * (1.0 + 1e-6), "W + F = {raw} at {i}");
+                    }
+                    &merged
+                } else {
+                    &p
+                };
+                let q = quantize(pm, sh);
+                let ft = q[..2 * ftb].chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]));
+                let (max, at) = ft.fold((0, 0), |(m, a), w| (m.max(w.unsigned_abs()), a + (w.unsigned_abs() == 127) as usize));
+                assert!(max <= 127, "{} fac={factorise} fused={fused}: max |FT weight| {max}", kl.name);
+                assert!(at > 0, "the clip should bind in this test");
+                // Biases stay i16 and are not clipped to the FT box.
+                assert!(p[ftb..ftb + sh.h].iter().all(|x| x.abs() <= CLIP));
             }
         }
     }
