@@ -149,6 +149,12 @@ jobs:
         shard: ${{ fromJSON(needs.plan.outputs.shards) }}
     name: shard ${{ matrix.shard }}
     steps:
+      # Only the runner profile script (scripts/runner_profile.py).
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/runner_profile.py
+          sparse-checkout-cone-mode: false
+          path: meta
       - uses: actions/download-artifact@v4
         with:
           name: engines
@@ -209,6 +215,10 @@ jobs:
             conc=$(( $(nproc) / maxt )); [ "$conc" -ge 1 ] || conc=1
           fi
           echo "nproc $(nproc), threads cand $THREADS base $BASE_THREADS, concurrency $conc"
+          # Runner CPU, L3 per concurrent game and a short bench, to the job summary.
+          python3 -I meta/scripts/runner_profile.py --label "shard $SHARD" --concurrency "$conc" \
+            --engine engines/base --summary "$GITHUB_STEP_SUMMARY" --json "runner-$SHARD.json" \
+            || echo "::warning::runner profile failed"
           engines/fastchess \
             -engine cmd=engines/cand name=candidate "${cand_tb[@]}" "${cand_thr[@]}" \
             -engine cmd=engines/base name=base "${base_tb[@]}" "${base_thr[@]}" \
@@ -241,6 +251,7 @@ jobs:
           path: |
             fastchess-*.log
             games-*.pgn
+            runner-*.json
           if-no-files-found: warn
 
   report:

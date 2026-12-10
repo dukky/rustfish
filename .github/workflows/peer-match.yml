@@ -191,6 +191,12 @@ jobs:
         shard: ${{ fromJSON(needs.build.outputs.shards) }}
     name: shard ${{ matrix.shard }}
     steps:
+      # Only the runner profile script (scripts/runner_profile.py).
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/runner_profile.py
+          sparse-checkout-cone-mode: false
+          path: meta
       - uses: actions/download-artifact@v4
         with:
           name: engines
@@ -210,6 +216,10 @@ jobs:
           case "$BOOK" in *.pgn) FMT=pgn ;; *) FMT=epd ;; esac
           # PEER_OPTIONS is intentionally unquoted: space-separated option.X=Y words.
           PEER_OPTIONS=$(cat engines/peer-options)
+          # Runner CPU, L3 per concurrent game and a short bench, to the job summary.
+          python3 -I meta/scripts/runner_profile.py --label "shard $SHARD" --concurrency "$(nproc)" \
+            --engine engines/rustfish --summary "$GITHUB_STEP_SUMMARY" --json "runner-$SHARD.json" \
+            || echo "::warning::runner profile failed"
           engines/fastchess \
             -engine cmd=engines/rustfish name=rustfish option.OwnBook=false \
             -engine cmd=engines/peer name="$OPPONENT" $PEER_OPTIONS \
@@ -232,6 +242,7 @@ jobs:
           path: |
             fastchess-*.log
             games-*.pgn
+            runner-*.json
           if-no-files-found: warn
 
   report:
