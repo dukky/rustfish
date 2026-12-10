@@ -11,8 +11,14 @@ fn book_lines(style: BookStyle) -> &'static [(&'static [&'static str], &'static 
     match style {
         BookStyle::Normal => &[
         (&[], &["e2e4", "d2d4", "g1f3", "c2c4"]),
-        (&["e2e4"], &["e7e5", "e7e6", "c7c5", "c7c6", "g8f6"]),
-        (&["d2d4"], &["d7d5", "e7e6", "f7f5", "g8f6"]),
+        // Black's first replies: the moves our own search scores best after
+        // 1.e4 / 1.d4 (30 s, depth 28-32, White's eval in cp: 1.e4 e5 +38,
+        // c6 +34, e6 +34, c5 +45, Nf6 +62; 1.d4 Nf6 +31, d5 +41, e6 +37,
+        // f5 +66). The French (1.e4 e6: 61 bot games, 33%; Steinitz 19-21%)
+        // and the Dutch (1.d4 f5: 22 games, 23%) scored worst on Lichess, so
+        // they are left out (docs/lichess-bot-review-2026-12-09.md).
+        (&["e2e4"], &["e7e5", "c7c6"]),
+        (&["d2d4"], &["g8f6", "d7d5"]),
         (&["c2c4"], &["e7e5", "c7c5", "e7e6", "g8f6"]),
         (&["g1f3"], &["d7d5", "c7c5", "g8f6", "e7e6"]),
         (&["e2e4", "e7e5"], &["g1f3", "f1c4", "d2d4", "b1c3"]),
@@ -31,7 +37,8 @@ fn book_lines(style: BookStyle) -> &'static [(&'static [&'static str], &'static 
         (&["e2e4", "e7e5", "f1c4"], &["g8f6", "b8c6"]),
         (&["e2e4", "c7c5", "g1f3"], &["d7d6", "b8c6", "e7e6"]),
         (&["d2d4", "d7d5", "c2c4"], &["e7e6", "c7c6", "d5c4"]),
-        (&["d2d4", "g8f6", "c2c4"], &["e7e6", "g7g6", "c7c5"]),
+        // 2...e6 +28, g6 +50, c5 +63 (same search as above).
+        (&["d2d4", "g8f6", "c2c4"], &["e7e6"]),
         (&["g1f3", "g8f6", "c2c4"], &["e7e6", "g7g6", "c7c5"]),
         (&["g1f3", "g8f6", "c2c4", "e7e6"], &["b1c3", "g2g3"]),
         (&["g1f3", "g8f6", "c2c4", "e7e6", "b1c3"], &["d7d5", "f8b4"]),
