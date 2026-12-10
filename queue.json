@@ -8,6 +8,14 @@
     {
       "branch": "engine-ft-i8-auto",
       "mode": "nonreg"
+    },
+    {
+      "branch": "tm-first-search-bonus",
+      "mode": "ltc"
+    },
+    {
+      "branch": "tm-base-alloc",
+      "mode": "ltc"
     }
   ],
   "current": {
