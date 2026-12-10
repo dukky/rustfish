@@ -1,0 +1,66 @@
+{
+  "comment": "Search-coupling programme step 2 (plan.md, 'Search coupling brief'): group SPSA at fixed nodes, one group at a time. Needs a `cargo build --release --features tune` engine (the src/tunables.rs knobs are UCI options only in tune builds; spsa.yml builds without it, so run with the local/fixed-node runner or add the feature). value = main's default; min/max = tuning bounds (inside the UCI limits); c_end ~5-10% of the range (>= 0.5 for small integer knobs); r_end = the spsa-params.json default (calibrate first: stage 2b used 0.0126). iteration/total_iterations are placeholders for the runner. Group: History update sizes and capture-history divisors.",
+  "iteration": 0,
+  "total_iterations": 2400,
+  "alpha": 0.602,
+  "gamma": 0.101,
+  "A_ratio": 0.1,
+  "params": {
+    "HistoryBonusMul": {
+      "value": 160,
+      "min": 80,
+      "max": 320,
+      "c_end": 16,
+      "r_end": 0.002
+    },
+    "HistoryBonusMax": {
+      "value": 1132,
+      "min": 600,
+      "max": 2400,
+      "c_end": 100,
+      "r_end": 0.002
+    },
+    "HistoryMalusPct": {
+      "value": 100,
+      "min": 50,
+      "max": 200,
+      "c_end": 10,
+      "r_end": 0.002
+    },
+    "ContHistoryPct": {
+      "value": 100,
+      "min": 50,
+      "max": 200,
+      "c_end": 10,
+      "r_end": 0.002
+    },
+    "CaptureHistoryBonusPct": {
+      "value": 100,
+      "min": 50,
+      "max": 200,
+      "c_end": 10,
+      "r_end": 0.002
+    },
+    "CaptureHistoryMalusPct": {
+      "value": 100,
+      "min": 50,
+      "max": 200,
+      "c_end": 10,
+      "r_end": 0.002
+    },
+    "CaptureHistoryDiv": {
+      "value": 8,
+      "min": 3,
+      "max": 20,
+      "c_end": 1,
+      "r_end": 0.002
+    },
+    "CaptureHistorySeeDiv": {
+      "value": 64,
+      "min": 24,
+      "max": 160,
+      "c_end": 8,
+      "r_end": 0.002
+    }
+  }
+}

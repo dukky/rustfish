@@ -1,0 +1,73 @@
+{
+  "comment": "Search-coupling programme step 2 (plan.md, 'Search coupling brief'): group SPSA at fixed nodes, one group at a time. Needs a `cargo build --release --features tune` engine (the src/tunables.rs knobs are UCI options only in tune builds; spsa.yml builds without it, so run with the local/fixed-node runner or add the feature). value = main's default; min/max = tuning bounds (inside the UCI limits); c_end ~5-10% of the range (>= 0.5 for small integer knobs); r_end = the spsa-params.json default (calibrate first: stage 2b used 0.0126). iteration/total_iterations are placeholders for the runner. Group: Pruning margins and depth limits (tunables + FutilityMarginD1).",
+  "iteration": 0,
+  "total_iterations": 2400,
+  "alpha": 0.602,
+  "gamma": 0.101,
+  "A_ratio": 0.1,
+  "params": {
+    "FutilityMarginD1": {
+      "value": 78,
+      "min": 40,
+      "max": 160,
+      "c_end": 8,
+      "r_end": 0.002
+    },
+    "FutilityBase": {
+      "value": 0,
+      "min": -60,
+      "max": 120,
+      "c_end": 10,
+      "r_end": 0.002
+    },
+    "FutilityMaxDepth": {
+      "value": 8,
+      "min": 5,
+      "max": 11,
+      "c_end": 0.7,
+      "r_end": 0.002
+    },
+    "SeeQuietMaxDepth": {
+      "value": 8,
+      "min": 5,
+      "max": 11,
+      "c_end": 0.7,
+      "r_end": 0.002
+    },
+    "SeeCaptureMaxDepth": {
+      "value": 6,
+      "min": 3,
+      "max": 9,
+      "c_end": 0.7,
+      "r_end": 0.002
+    },
+    "ProbcutMinDepth": {
+      "value": 5,
+      "min": 3,
+      "max": 8,
+      "c_end": 0.6,
+      "r_end": 0.002
+    },
+    "IirMinDepth": {
+      "value": 4,
+      "min": 4,
+      "max": 8,
+      "c_end": 0.6,
+      "r_end": 0.002
+    },
+    "AspirationWidenMul": {
+      "value": 2,
+      "min": 1,
+      "max": 5,
+      "c_end": 0.5,
+      "r_end": 0.002
+    },
+    "AspirationWidenGrowthPct": {
+      "value": 0,
+      "min": 0,
+      "max": 150,
+      "c_end": 15,
+      "r_end": 0.002
+    }
+  }
+}

@@ -105,6 +105,44 @@ tunables! {
     nmp_eval_margin, "NmpEvalMargin", 7, 0, 150;
     // Extra LMR when the static eval is not improving, 1/1024 ply (adds to LmrNotImproving).
     lmr_not_improving_1024, "LmrNotImproving1024", 295, 0, 2048;
+
+    // ---- Search-coupling programme step 1 (plan.md, 7 Dec): the remaining
+    // hard-coded search literals, defaults = the old constants (bench-identical).
+    // Pruning depth limits and offsets.
+    // Move futility: value = static eval + FutilityBase + FutilityMarginD1 * depth / 2, up to this depth.
+    futility_base, "FutilityBase", 0, -100, 200;
+    futility_max_depth, "FutilityMaxDepth", 8, 3, 12;
+    // Quiet / capture SEE prunes apply up to these depths.
+    see_quiet_max_depth, "SeeQuietMaxDepth", 8, 3, 12;
+    see_capture_max_depth, "SeeCaptureMaxDepth", 6, 2, 10;
+    probcut_min_depth, "ProbcutMinDepth", 5, 3, 9;
+    // IIR from this depth (>= 4: futility/RFP/razoring decide on the true depth).
+    iir_min_depth, "IirMinDepth", 4, 4, 10;
+    // Aspiration: each fail widens the failing side by AspirationWindow * AspirationWidenMul,
+    // and that step grows by AspirationWidenGrowthPct % per fail (0 = linear, the old rule).
+    aspiration_widen_mul, "AspirationWidenMul", 2, 1, 8;
+    aspiration_widen_growth_pct, "AspirationWidenGrowthPct", 0, 0, 200;
+    // Time management: a score drop of more than ScoreDropMargin cp vs the last
+    // iteration scales the soft target by ScoreDropExtendPct / 100.
+    score_drop_margin, "ScoreDropMargin", 40, 10, 150;
+    score_drop_extend_pct, "ScoreDropExtendPct", 125, 100, 250;
+    // Correction history (search.rs CorrectionHistory): entry bound, bonus = residual * depth / div,
+    // weights out of 1024 per table.
+    corr_limit, "CorrLimit", 1024, 256, 4096;
+    corr_bonus_depth_div, "CorrBonusDepthDiv", 8, 2, 32;
+    corr_weight_pawn, "CorrWeightPawn", 64, 0, 256;
+    corr_weight_nonpawn, "CorrWeightNonPawn", 56, 0, 256;
+    corr_weight_minor, "CorrWeightMinor", 40, 0, 256;
+    corr_weight_cont, "CorrWeightCont", 40, 0, 256;
+    // Capture history: ordering divisor (vs 16 * SEE) and the capture SEE prune's shift divisor.
+    capture_history_div, "CaptureHistoryDiv", 8, 2, 32;
+    capture_history_see_div, "CaptureHistorySeeDiv", 64, 16, 256;
+    // History updates, in % of history_bonus(depth): malus on the other tried quiets
+    // (main + continuation), the continuation-history share of both, and capture bonus/malus.
+    history_malus_pct, "HistoryMalusPct", 100, 25, 300;
+    cont_history_pct, "ContHistoryPct", 100, 25, 300;
+    capture_history_bonus_pct, "CaptureHistoryBonusPct", 100, 25, 300;
+    capture_history_malus_pct, "CaptureHistoryMalusPct", 100, 25, 300;
 }
 
 #[cfg(test)]
