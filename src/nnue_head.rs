@@ -36,7 +36,7 @@
 //!   contraction in Rust): the same on every target.
 //! - Final: `round(400 * (linear + head))` to the nearest centipawn.
 
-use super::{FtRow, PRow, BUCKETS, H, QA, QB, SCALE};
+use super::{FtRow, BUCKETS, H, QA, QB, SCALE};
 
 /// Nets from `--head pairwise-skip` (no linear output; L1 neuron 15 is
 /// the skip). Must match the net: the file sizes are the same.
@@ -679,9 +679,8 @@ pub(crate) mod kernels {
             let row = |r: &T| r as *const T as *const i16;
             let delta2 = |at: usize| {
                 let mut v = ld2(sp.add(at));
-                if T::PACKED {
-                    let (pa, ps) = (super::super::cast_rows::<T, PRow>(adds), super::super::cast_rows::<T, PRow>(subs));
-                    let d = super::super::ftp::neon::delta16(pa, ps, at);
+                if T::NARROW {
+                    let d = super::super::ftp::neon::delta16(adds, subs, at);
                     v = [vaddq_s16(v[0], d[0]), vaddq_s16(v[1], d[1])];
                 } else {
                     for a in adds {
@@ -1127,11 +1126,6 @@ pub(crate) mod kernels {
                     _mm256_loadu_si256($p as *const __m256i)
                 };
             }
-            let (pa, ps) = if T::PACKED {
-                (super::super::cast_rows::<T, PRow>(&adds[..NA]), super::super::cast_rows::<T, PRow>(&subs[..NS]))
-            } else {
-                (&[][..], &[][..])
-            };
             macro_rules! row {
                 ($r:expr) => {
                     (*$r as *const T as *const i16)
@@ -1141,8 +1135,8 @@ pub(crate) mod kernels {
                 ($o:expr) => {{
                     let o: usize = $o;
                     let mut v = ld!(src.as_ptr().add(o));
-                    if T::PACKED {
-                        v = _mm256_add_epi16(v, super::super::ftp::x86::delta256(pa, ps, o));
+                    if T::NARROW {
+                        v = _mm256_add_epi16(v, super::super::ftp::x86::delta256(&adds[..NA], &subs[..NS], o));
                     } else {
                         for a in &adds[..NA] {
                             v = _mm256_add_epi16(v, ld!(row!(a).add(o)));
@@ -1225,15 +1219,10 @@ pub(crate) mod kernels {
                     let (lo, hi) = (_mm512_setzero_si512(), _mm512_set1_epi16(255));
                     let ld = |p: *const i16| _mm512_loadu_si512(p as *const __m512i);
                     let row = |r: &T| r as *const T as *const i16;
-                    let (pa, ps) = if T::PACKED {
-                        (super::super::cast_rows::<T, PRow>(&adds[..NA]), super::super::cast_rows::<T, PRow>(&subs[..NS]))
-                    } else {
-                        (&[][..], &[][..])
-                    };
                     let mut delta = |o: usize| {
                         let mut v = ld(src.as_ptr().add(o));
-                        if T::PACKED {
-                            v = _mm512_add_epi16(v, super::super::ftp::x86::delta512(pa, ps, o));
+                        if T::NARROW {
+                            v = _mm512_add_epi16(v, super::super::ftp::x86::delta512(&adds[..NA], &subs[..NS], o));
                         } else {
                             for a in &adds[..NA] {
                                 v = _mm512_add_epi16(v, ld(row(a).add(o)));
@@ -1910,48 +1899,56 @@ mod fixture {
         assert!(mean < 1.0 && p95 < 3.0 && worst < 10.0, "engine and trainer disagree beyond quantisation error");
     }
 
-    /// `FtPack` on a real net: every fixture position evaluates the same
-    /// packed and unpacked (from scratch, and after each legal move, which
-    /// goes through the fused incremental update). Ignored (slow in debug):
-    /// `cargo test --release ft_pack_fixture -- --ignored --nocapture`
+    /// `FtStore` on a real net: every fixture position evaluates the same
+    /// with each feature-row layout the net fits (from scratch, and after
+    /// each legal move, which goes through the fused incremental update).
+    /// Ignored (slow in debug):
+    /// `cargo test --release ft_store_fixture -- --ignored --nocapture`
     /// (`RUSTFISH_HEAD_NET` / `RUSTFISH_HEAD_FIXTURE` for other nets).
     #[test]
     #[ignore]
-    fn ft_pack_fixture() {
+    fn ft_store_fixture() {
+        use super::super::{ROW_I8, ROW_PACKED};
         let path = std::env::var("RUSTFISH_HEAD_FIXTURE").unwrap_or_else(|_| FIXTURE.to_string());
         let net = match std::env::var("RUSTFISH_HEAD_NET") {
             Ok(p) => Network::load(&p).unwrap(),
             Err(_) => Network::from_bytes(crate::EMBEDDED_NET).unwrap(),
         };
-        let packed = Arc::new(net.with_ft_packed(true).unwrap());
-        let net = Arc::new(net);
+        let mut nets = vec![Arc::new(net.clone())];
+        for k in [ROW_PACKED, ROW_I8] {
+            match net.with_ft_kind(k) {
+                Ok(n) => nets.push(Arc::new(n)),
+                Err(e) => eprintln!("ft_store_fixture: kind {k} skipped: {e}"),
+            }
+        }
         let text = std::fs::read_to_string(&path).unwrap();
         let (mut evals, mut moves) = (0, Vec::new());
         for line in text.lines().filter(|l| !l.trim().is_empty()) {
             let fen = line.rsplit_once('|').unwrap().0.trim();
             let mut board = Board::new();
             board.set_fen(fen);
-            let mut st = [NnueState::<Active>::new(net.clone(), &board), NnueState::<Active>::new(packed.clone(), &board)];
-            let ev = |st: &[NnueState<Active>; 2], b: &Board| {
+            let mut st: Vec<NnueState<Active>> = nets.iter().map(|n| NnueState::<Active>::new(n.clone(), &board)).collect();
+            let ev = |st: &[NnueState<Active>], b: &Board| {
                 let n = b.bb.occ_all().count_ones();
-                (st[0].evaluate(b.side_to_move, n), st[1].evaluate(b.side_to_move, n))
+                st.iter().map(|s| s.evaluate(b.side_to_move, n)).collect::<Vec<_>>()
             };
-            let (a, b) = ev(&st, &board);
-            assert_eq!(a, b, "{fen}");
+            let e = ev(&st, &board);
+            assert!(e.iter().all(|&x| x == e[0]), "{fen}");
             board.generate_legal_moves(false, &mut moves);
             for &mv in &moves {
                 st.iter_mut().for_each(|s| s.push_move(&board, mv));
                 let undo = board.make_move(mv);
-                let (a, b) = ev(&st, &board);
-                assert_eq!(a, b, "{fen} {}", crate::movegen::move_to_uci(mv));
+                let e = ev(&st, &board);
+                assert!(e.iter().all(|&x| x == e[0]), "{fen} {}", crate::movegen::move_to_uci(mv));
                 board.undo_move(mv, undo);
                 st.iter_mut().for_each(|s| s.pop());
                 evals += 1;
             }
         }
-        eprintln!("ft_pack_fixture: {evals} incremental evals identical packed / unpacked");
+        eprintln!("ft_store_fixture: {evals} incremental evals identical across {} layouts", nets.len());
     }
 }
+
 
 /// Offline FT neuron permutation for pairwise-head nets (exact: the eval
 /// is unchanged bit for bit, only the order of the L1 input changes).
