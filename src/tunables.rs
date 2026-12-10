@@ -95,6 +95,12 @@ tunables! {
     lmr_priority_1024, "LmrPriority1024", 1205, 0, 2048;
     lmr_child_eval_1024, "LmrChildEval1024", 1056, 0, 2048;
     lmr_child_eval_margin, "LmrChildEvalMargin", 13, 0, 100;
+    // LMR safety rule (research/lmr-safety, fitted on oracle labels): at an
+    // expected cut node, an early quiet whose child static eval is within
+    // LmrSafetyMargin of alpha reduces LmrSafety1024 less. 0 = off.
+    lmr_safety_1024, "LmrSafety1024", 0, 0, 2048;
+    lmr_safety_margin, "LmrSafetyMargin", 53, 0, 300;
+    lmr_safety_max_index, "LmrSafetyMaxIndex", 9, 1, 63;
     // Rounding of the summed fractional reduction (512 = to nearest).
     lmr_round_1024, "LmrRound1024", 512, 0, 1023;
     // Razoring margins (depth 1 / 2), split from the move-futility margin they used to share:

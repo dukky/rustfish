@@ -2251,10 +2251,21 @@ fn negamax_body(
                 // A move whose static result already reaches (nearly) alpha is
                 // where a reduction hides a fail high: reduce it one ply less.
                 // The child evaluates itself from the same cache entry anyway.
-                if !gives_check
-                    && -engine.eval_cache.eval(board, child_key) > alpha - crate::tunables::lmr_child_eval_margin()
-                {
-                    r -= crate::tunables::lmr_child_eval_1024();
+                if !gives_check {
+                    let child_eval = -engine.eval_cache.eval(board, child_key);
+                    if child_eval > alpha - crate::tunables::lmr_child_eval_margin() {
+                        r -= crate::tunables::lmr_child_eval_1024();
+                    }
+                    // Safety rule (fitted, research/lmr-safety): reduced quiets
+                    // that hide a fail high concentrate at cut nodes, early
+                    // indices and child evals near alpha.
+                    if crate::tunables::lmr_safety_1024() != 0
+                        && cut_node
+                        && idx <= crate::tunables::lmr_safety_max_index() as usize
+                        && child_eval > alpha - crate::tunables::lmr_safety_margin()
+                    {
+                        r -= crate::tunables::lmr_safety_1024();
+                    }
                 }
                 #[cfg(feature = "lmrlog")]
                 {
