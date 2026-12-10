@@ -75,6 +75,40 @@ options above. `setoption` still accepts them in every build; SPSA builds
 `OwnBook` defaults to off and the `uci` output says so (fixed in
 `1b3d81d`, 2026-11-10), so testers need not change anything.
 
+## How CCRL normalises time, and our ladder's `normalise`
+- CCRL Blitz is "2'+1" on an Intel i7-4770k". Testers use the Stockfish 10
+  `bench` to find their machine's equivalent time control. Hash is 128 or
+  256 MB, ponder is off, and 4-6 piece tablebases are used
+  (https://computerchess.org.uk/ccrl/404/about.html).
+- CCRL publishes no official reference speed. A CCRL member posted 1,917,886
+  nps (bench 3939338) for an i7-4770k; another tester's i7-2600k gave
+  1,308,750 nps. CCRL stopped using the Crafty bench
+  (https://talkchess.com/viewtopic.php?p=918869). Nothing public says whether
+  testers bench with the machine idle or loaded, or how many games they run
+  at once per machine.
+- Our CI plays raw wall-clock time controls on 4-vCPU GitHub runners. The CPU
+  varies by job: EPYC 7763, 9V74 and 9V45, Xeon 8370C and 8573C. Each runner
+  plays `nproc` = 4 games at once.
+- Every game workflow (ladder, SPRT, SPSA, peer match) now writes a runner
+  profile to each shard's job summary and `runner-*.json`
+  (`scripts/runner_profile.py`). The profile has the CPU, the L3 that lscpu
+  reports (the VM's view), the concurrency, the L3 per concurrent game, and a
+  rustfish `bench` run alone and under full load.
+- `ccrl-ladder.yml -f normalise=ccrl` builds Stockfish 10 (sf_10 tag, bmi2) on
+  each shard. It takes the median of 3 single-threaded benches, then scales
+  the clock by factor = 1917886 / measured nps. For example, 120+1 becomes
+  `120f+1f`. `normalise=loaded` instead uses the mean nps of `nproc`
+  simultaneous benches, which includes contention for shared L3 and memory.
+  The factor goes into the job summary and `runners.json`, and the ladder log
+  row records `normalise` and `tc_factor_mean`. The default (`off`) is
+  unchanged.
+- SPRTs: keep raw time controls and only log the runner profile. Both engines
+  in an SPRT share each runner, so runner speed does not bias the comparison.
+  Scaling would make the time control differ between shards and waves, and
+  would break comparisons with past SPRT results. The exception is changes that
+  trade speed for knowledge, such as net size: check those per CPU model using
+  the logged `runner-*.json`.
+
 ## Cutting a release
 1. Make sure `main` is green (CI) and the commit you want is on it.
 2. Tag it and push the tag:

@@ -44,6 +44,11 @@ on:
       engine_ref:
         description: "Git ref or sha to build as the tested rustfish. Empty = the dispatched ref"
         default: ""
+      normalise:
+        description: "Scale tc per shard to the runner's speed as CCRL does: ccrl = Stockfish 10 bench alone (CCRL's published method), loaded = the same bench with nproc copies at once, off = raw wall clock (scripts/runner_profile.py)"
+        type: choice
+        options: ["off", "ccrl", "loaded"]
+        default: "off"
 
 permissions:
   contents: write   # append to tests/ladder-log.jsonl when started by the queue
@@ -54,6 +59,11 @@ env:
   BOOK: 8moves_v3.pgn
   # Same cache entry as sprt.yml (scripts/fetch_syzygy.py, 3-4-5 WDL+DTZ).
   SYZYGY_KEY: syzygy-345-v1
+  # CCRL's speed benchmark (https://computerchess.org.uk/ccrl/404/about.html),
+  # pinned to the sf_10 tag's commit; bmi2, as a tester would run it on the
+  # i7-4770K (Haswell) reference. Built only when normalise is on.
+  SF10_SHA: b4c239b625285307c5871f1104dc3fb80aa6d5d2
+  SF10_ARCH: x86-64-bmi2
 
 jobs:
   plan:
@@ -210,6 +220,32 @@ jobs:
           unzip -q book.zip
           engines/fastchess -version
 
+      - name: Build Stockfish 10 (CCRL speed benchmark)
+        if: inputs.normalise != 'off'
+        run: |
+          git clone --quiet --depth 1 --branch sf_10 https://github.com/official-stockfish/Stockfish.git sf10-src
+          [ "$(git -C sf10-src rev-parse HEAD)" = "$SF10_SHA" ] || { echo "sf_10 tag moved"; exit 1; }
+          make -C sf10-src/src -j"$(nproc)" build ARCH="$SF10_ARCH" COMP=gcc > sf10-build.log 2>&1 \
+            || { tail -20 sf10-build.log; exit 1; }
+          cp sf10-src/src/stockfish engines/sf10
+
+      # Logs CPU, L3, concurrency and a short rustfish bench to the summary; with
+      # normalise on, also measures the Stockfish 10 speed factor and scales tc.
+      - name: Runner profile
+        id: profile
+        env:
+          TC: ${{ inputs.tc }}
+          MODE: ${{ inputs.normalise }}
+          LABEL: ${{ matrix.name }} / shard ${{ matrix.shard }}
+          JSON: runner-${{ matrix.name }}-${{ matrix.shard }}.json
+        run: |
+          sf=(); [ "$MODE" = off ] || sf=(--sf10 engines/sf10 --mode "$MODE")
+          tc=$(python3 -I scripts/runner_profile.py --label "$LABEL" --concurrency "$(nproc)" \
+                 --engine engines/rustfish "${sf[@]}" --tc "$TC" \
+                 --summary "$GITHUB_STEP_SUMMARY" --json "$JSON")
+          echo "tc=$tc" >> "$GITHUB_OUTPUT"
+          echo "playing tc $tc (requested $TC, normalise $MODE)"
+
       - uses: actions/cache/restore@v4
         if: inputs.tb
         with:
@@ -217,12 +253,12 @@ jobs:
           key: ${{ env.SYZYGY_KEY }}
           fail-on-cache-miss: true
 
-      - name: Play ${{ needs.plan.outputs.rounds }} rounds at ${{ inputs.tc }}
+      - name: Play ${{ needs.plan.outputs.rounds }} rounds at ${{ steps.profile.outputs.tc }}
         env:
           NAME: ${{ matrix.name }}
           OPTIONS: ${{ matrix.options }}
           ROUNDS: ${{ needs.plan.outputs.rounds }}
-          TC: ${{ inputs.tc }}
+          TC: ${{ steps.profile.outputs.tc }}
           SEED: ${{ inputs.seed || github.run_id }}${{ matrix.shard }}
           TB: ${{ inputs.tb }}
         run: |
@@ -277,7 +313,9 @@ jobs:
         if: always()
         with:
           name: games-${{ matrix.name }}-${{ matrix.shard }}
-          path: games-*.pgn
+          path: |
+            games-*.pgn
+            runner-*.json
           if-no-files-found: warn
 
   report:
@@ -297,7 +335,7 @@ jobs:
           SEED: ${{ inputs.seed }}
         run: |
           {
-            echo "Commit \`${ENGINE_SHA::7}\`, tc ${{ inputs.tc }}, book $BOOK${SEED:+, seed $SEED}."
+            echo "Commit \`${ENGINE_SHA::7}\`, tc ${{ inputs.tc }}, book $BOOK${SEED:+, seed $SEED}, normalise ${{ inputs.normalise }}."
             if [ "${{ inputs.tb }}" = true ]; then
               echo
               echo "Syzygy 3-4-5 for rustfish and every anchor with a SyzygyPath option (see the play jobs' warnings for any without)."
@@ -307,6 +345,22 @@ jobs:
           python3 scripts/ccrl_ladder.py --anchors "${{ inputs.anchors_file }}" \
             --summary "$GITHUB_STEP_SUMMARY" --json results.json games/*.pgn
           cat games/*.pgn > all-games.pgn
+          # Per-shard runner speed (CPU, L3 per game, bench nps, tc factor).
+          python3 - <<'EOF' >> "$GITHUB_STEP_SUMMARY" || echo "::warning::runner table failed"
+          import glob, json, statistics
+          recs = [json.load(open(f)) for f in sorted(glob.glob("games/runner-*.json"))]
+          json.dump(recs, open("runners.json", "w"), sort_keys=True)
+          if recs:
+              print("\n### Runners\n\n| shard | CPU | L3 | MiB L3/game | rustfish nps alone / loaded | SF10 nps | factor | tc |\n|---|---|---|---|---|---|---|---|")
+              for r in recs:
+                  print(f"| {r['label']} | {r['model']} | {r['l3']} | {r.get('l3_mib_per_game', '')} | "
+                        f"{r.get('rustfish_nps_alone', '')} / {r.get('rustfish_nps_loaded', '')} | "
+                        f"{r.get('sf10_nps_alone', '')} | {r.get('factor', '')} | {r.get('tc_scaled', '')} |")
+              nps = [r["rustfish_nps_loaded"] for r in recs if r.get("rustfish_nps_loaded")]
+              if len(nps) > 1:
+                  print(f"\nrustfish loaded nps: min {min(nps)}, median {statistics.median(nps):.0f}, "
+                        f"max {max(nps)} (max/min {max(nps) / min(nps):.2f}) over {len(nps)} shards")
+          EOF
           # One line per game (shard, game index, anchor, opening, colour,
           # result) for paired deltas; never fails the report.
           python3 scripts/ladder_delta.py extract games/*.pgn > games.jsonl \
@@ -318,6 +372,7 @@ jobs:
             results.json
             all-games.pgn
             games.jsonl
+            runners.json
       - name: Log the result and call the queue back
         if: ${{ always() && inputs.test_id != '' }}
         env:
@@ -326,6 +381,7 @@ jobs:
           ANCHORS_FILE: ${{ inputs.anchors_file }}
           TC: ${{ inputs.tc }}
           TB: ${{ inputs.tb }}
+          NORMALISE: ${{ inputs.normalise }}
           URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           python3 - <<'EOF'
@@ -340,6 +396,12 @@ jobs:
                          note=f"automatic ladder from the merge queue ({tid})")
               if os.environ.get("TB") == "true":
                   row["tb"] = "syzygy-345"
+              if os.environ.get("NORMALISE", "off") != "off":
+                  row["normalise"] = os.environ["NORMALISE"]
+                  if os.path.exists("runners.json"):
+                      factors = [r["factor"] for r in json.load(open("runners.json")) if "factor" in r]
+                      if factors:
+                          row["tc_factor_mean"] = round(sum(factors) / len(factors), 4)
               git = lambda *a: subprocess.run(["git", *a], check=True)
               git("config", "user.name", "rustfish-queue")
               git("config", "user.email", "rustfish-queue@users.noreply.github.com")

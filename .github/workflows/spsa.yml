@@ -127,6 +127,10 @@ jobs:
           SHARD: ${{ matrix.shard }}
           SEED: ${{ github.run_id }}-${{ matrix.shard }}
         run: |
+          # Runner CPU, L3 per concurrent game and a short bench, to the job summary.
+          python3 -I scripts/runner_profile.py --label "shard $SHARD" --concurrency "$(nproc)" \
+            --engine engines/rustfish --summary "$GITHUB_STEP_SUMMARY" --json "runner-$SHARD.json" \
+            || echo "::warning::runner profile failed"
           STATE="spsa-state-$SHARD.json"
           python3 scripts/spsa.py start spsa-base.json --seed "$SEED" --out "$STATE"
           for i in $(seq 1 "$ITERS"); do
@@ -157,6 +161,7 @@ jobs:
           path: |
             spsa-state-*.json
             fastchess-*.log
+            runner-*.json
           if-no-files-found: warn
 
   merge:
