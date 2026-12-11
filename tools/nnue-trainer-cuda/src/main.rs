@@ -192,6 +192,11 @@ impl<T: Copy> HBuf<T> {
         // by nobody, so callers write before they read.
         unsafe { std::slice::from_raw_parts_mut(self.ptr, self.n) }
     }
+    /// Read-only view (after the copy that filled it has completed).
+    fn view(&self) -> &[T] {
+        // SAFETY: as `slice`.
+        unsafe { std::slice::from_raw_parts(self.ptr, self.n) }
+    }
 }
 
 /// One batch's inputs: pinned host staging and the device copies (two of
@@ -432,8 +437,14 @@ struct GpuTrainer {
     csr: DBuf<u32>,
     slot: usize,
     /// The last batch launched whose loss `step` has not returned yet:
-    /// (slot, positions).
-    pending: Option<(usize, usize)>,
+    /// (slot, positions, batch index).
+    pending: Option<(usize, usize, u64)>,
+    /// Batches launched so far (the next batch's index).
+    launched: u64,
+    /// (batch index, slot, positions) of the last loss returned: its
+    /// per-sample losses stay in the slot's `hloss` until the slot's next
+    /// batch (`sample_losses`, for `--loss-select`).
+    returned: Option<(u64, usize, usize)>,
     stream: Handle,
     /// Uploads run here, overlapping the previous batch's kernels.
     copy: Handle,
@@ -581,6 +592,8 @@ impl GpuTrainer {
             csr: DBuf::new(max_ranges * CSRW),
             slot: 0,
             pending: None,
+            launched: 0,
+            returned: None,
             stream,
             copy,
             side,
@@ -1026,16 +1039,27 @@ impl Backend for GpuTrainer {
         mark(13);
         ck(unsafe { cuEventRecord(sl.done, st) }, "event record");
         // Return the previous batch's loss (it runs ahead of this one).
-        let prev = self.pending.replace((si, n));
-        prev.map_or(0.0, |(ps, pn)| self.loss_of(ps, pn))
+        let prev = self.pending.replace((si, n, self.launched));
+        self.launched += 1;
+        prev.map_or(0.0, |(ps, pn, pi)| {
+            self.returned = Some((pi, ps, pn));
+            self.loss_of(ps, pn)
+        })
     }
 
     fn flush(&mut self, _p: &mut [f32], _opt: &mut Adam) -> f64 {
-        let l = self.pending.take().map_or(0.0, |(ps, pn)| self.loss_of(ps, pn));
+        let l = self.pending.take().map_or(0.0, |(ps, pn, pi)| {
+            self.returned = Some((pi, ps, pn));
+            self.loss_of(ps, pn)
+        });
         if let Some(p) = self.prof.as_mut() {
             p.report();
         }
         l
+    }
+
+    fn sample_losses(&self) -> Option<(u64, &[f32])> {
+        self.returned.map(|(i, si, n)| (i, &self.slots[si].hloss.view()[..n]))
     }
 
     fn export(&mut self, p: &mut [f32], opt: &mut Adam) {

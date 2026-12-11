@@ -356,6 +356,166 @@ pub fn wdl_skip_prob(r: &Rec, strength: f32) -> f32 {
     (strength * d * d * d).clamp(0.0, 1.0)
 }
 
+// ---------------------------------------------------------------- loss selection
+
+/// `--loss-select`: cells of the online data selection, from record fields
+/// only (free to compute in the loader): output bucket of 8 (phase) x
+/// |stored score| bin x result vs score sign (agree, draw, disagree).
+pub const SEL_CELLS: usize = 8 * 7 * 3;
+
+/// Selection cell of a record (see `SEL_CELLS`).
+#[inline]
+pub fn sel_cell(r: &Rec) -> usize {
+    let pieces = u64::from_le_bytes(r[..8].try_into().unwrap()).count_ones() as usize;
+    let score = i16::from_le_bytes([r[24], r[25]]) as i32;
+    let a = score.unsigned_abs();
+    let sb = [50u32, 150, 300, 600, 1200, 10000].iter().position(|&t| a < t).unwrap_or(6);
+    let rel = match (r[26], score.signum()) {
+        (1, _) => 1,
+        (2, 1) | (0, -1) => 0,
+        _ => 2,
+    };
+    out_bucket(pieces, 8) * 21 + sb * 3 + rel
+}
+
+/// `--loss-select DROP[,FLOOR[,ALPHA]]` settings.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SelCfg {
+    /// Target fraction of the (post `--wdl-skip`) stream to drop.
+    pub drop: f32,
+    /// Minimum keep probability of any cell (easy cells stay represented).
+    pub floor: f32,
+    /// keep = clamp((cell mean loss / r)^alpha, floor, 1).
+    pub alpha: f32,
+    /// Training progress in [0, 1] from which selection is on (curriculum
+    /// arm: full data first, selected data last); `--loss-select-from`.
+    pub from: f32,
+}
+
+impl SelCfg {
+    pub fn parse(s: &str) -> Self {
+        let v: Vec<f32> = s.split(',').map(|x| x.parse().unwrap_or_else(|_| panic!("--loss-select: bad number {x}"))).collect();
+        let c = SelCfg { drop: v[0], floor: *v.get(1).unwrap_or(&0.1), alpha: *v.get(2).unwrap_or(&0.5), from: 0.0 };
+        assert!(v.len() <= 3, "--loss-select DROP[,FLOOR[,ALPHA]]");
+        assert!((0.0..1.0).contains(&c.drop) && (0.0..=1.0).contains(&c.floor) && c.alpha > 0.0, "--loss-select: DROP in [0, 1), FLOOR in [0, 1], ALPHA > 0");
+        c
+    }
+}
+
+/// Keep probabilities `clamp((loss_c / r)^alpha, floor, 1)` with `r` chosen
+/// so the expected kept fraction `sum mass_c keep_c / sum mass_c` is
+/// `1 - drop` (all `floor` if that is above it). `None` loss = unknown cell:
+/// kept with probability 1 and counted as kept.
+pub fn solve_keep(mass: &[f64], loss: &[Option<f64>], c: &SelCfg) -> Vec<f32> {
+    let total: f64 = mass.iter().sum();
+    let keep_at = |r: f64| -> Vec<f32> {
+        loss.iter().map(|l| l.map_or(1.0, |l| ((l / r).powf(c.alpha as f64) as f32).clamp(c.floor, 1.0))).collect()
+    };
+    if total <= 0.0 || c.drop <= 0.0 {
+        return vec![1.0; mass.len()];
+    }
+    let frac = |k: &[f32]| mass.iter().zip(k).map(|(m, k)| m * *k as f64).sum::<f64>() / total;
+    let target = 1.0 - c.drop as f64;
+    let (mut lo, mut hi) = (1e-12f64, 1e3f64); // frac(lo) = 1 >= target >= frac(hi)
+    for _ in 0..100 {
+        let mid = (lo * hi).sqrt();
+        if frac(&keep_at(mid)) > target {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    keep_at(hi)
+}
+
+/// The online selection state: per-cell loss means of the current model
+/// (from the per-sample losses the backend returns, so no extra forward
+/// pass) and per-cell stream mass (counted by the loader), turned into keep
+/// probabilities the loader reads (`keep`, f32 bits).
+pub struct LossSelect {
+    pub cfg: SelCfg,
+    pub keep: std::sync::Arc<Vec<std::sync::atomic::AtomicU32>>,
+    /// Records per cell the loader has read (after `--wdl-skip`).
+    pub mass: std::sync::Arc<Vec<std::sync::atomic::AtomicU64>>,
+    /// Exponential means of the loss per cell, and the window sums.
+    mean: Vec<Option<f64>>,
+    win: Vec<(f64, u64)>,
+    observed: u64,
+    batches: u64,
+    /// Positions observed before the first keep update (all kept until then).
+    pub warmup: u64,
+    /// Batches per keep update.
+    pub every: u64,
+    /// Minimum window observations for a cell's mean to move.
+    pub min_obs: u64,
+}
+
+impl LossSelect {
+    pub fn new(cfg: SelCfg) -> Self {
+        use std::sync::atomic::{AtomicU32, AtomicU64};
+        LossSelect {
+            cfg,
+            keep: std::sync::Arc::new((0..SEL_CELLS).map(|_| AtomicU32::new(1.0f32.to_bits())).collect()),
+            mass: std::sync::Arc::new((0..SEL_CELLS).map(|_| AtomicU64::new(0)).collect()),
+            mean: vec![None; SEL_CELLS],
+            win: vec![(0.0, 0); SEL_CELLS],
+            observed: 0,
+            batches: 0,
+            warmup: 1 << 24,
+            every: 64,
+            min_obs: 64,
+        }
+    }
+
+    /// Per-sample training losses of a batch (same order as `recs`).
+    pub fn observe(&mut self, recs: &[Rec], losses: &[f32], progress: f64) {
+        assert_eq!(recs.len(), losses.len());
+        for (r, &l) in recs.iter().zip(losses) {
+            let w = &mut self.win[sel_cell(r)];
+            w.0 += l as f64;
+            w.1 += 1;
+        }
+        self.observed += recs.len() as u64;
+        self.batches += 1;
+        if self.batches % self.every == 0 {
+            self.update(progress);
+        }
+    }
+
+    fn update(&mut self, progress: f64) {
+        use std::sync::atomic::Ordering::Relaxed;
+        for (m, w) in self.mean.iter_mut().zip(self.win.iter_mut()) {
+            if w.1 >= self.min_obs {
+                let x = w.0 / w.1 as f64;
+                *m = Some(m.map_or(x, |m| 0.7 * m + 0.3 * x));
+                *w = (0.0, 0);
+            }
+        }
+        let on = self.observed >= self.warmup && progress >= self.cfg.from as f64;
+        let k = if on {
+            let mass: Vec<f64> = self.mass.iter().map(|m| m.load(Relaxed) as f64).collect();
+            solve_keep(&mass, &self.mean, &self.cfg)
+        } else {
+            vec![1.0; SEL_CELLS]
+        };
+        for (a, k) in self.keep.iter().zip(k) {
+            a.store(k.to_bits(), Relaxed);
+        }
+    }
+
+    /// Kept fraction of the stream at the current keep probabilities.
+    pub fn kept_fraction(&self) -> f64 {
+        use std::sync::atomic::Ordering::Relaxed;
+        let (mut t, mut k) = (0.0, 0.0);
+        for (m, p) in self.mass.iter().zip(self.keep.iter()) {
+            let m = m.load(Relaxed) as f64;
+            t += m;
+            k += m * f32::from_bits(p.load(Relaxed)) as f64;
+        }
+        if t > 0.0 { k / t } else { 1.0 }
+    }
+}
+
 /// `--lambda-end`: lambda at progress `t` in [0, 1], linear from `lambda`
 /// to `lambda_end` (None = constant `lambda`).
 #[inline]
@@ -2566,6 +2726,9 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
     // `--chunk-subset k`: train on every k-th chunk of each source only (the
     // records `label --chunk-subset k` relabels); 1 = all.
     let mut chunk_subset = 1usize;
+    // `--loss-select DROP[,FLOOR[,ALPHA]]` (+ `--loss-select-from T`):
+    // online data selection by the current model's per-cell loss.
+    let (mut loss_select, mut select_from, mut select_warmup) = (None::<SelCfg>, 0.0f32, None::<u64>);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut v = || it.next().unwrap_or_else(|| panic!("missing value for {a}")).clone();
@@ -2612,6 +2775,9 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
             "--loader-threads" => loader_threads = v().parse().unwrap(),
             "--stream-stride" => stride = v().parse().unwrap(),
             "--chunk-subset" => chunk_subset = v().parse().unwrap(),
+            "--loss-select" => loss_select = Some(SelCfg::parse(&v())),
+            "--loss-select-from" => select_from = v().parse().unwrap(),
+            "--loss-select-warmup" => select_warmup = Some(v().parse().unwrap()),
             other => panic!("unknown option {other}"),
         }
     }
@@ -2690,6 +2856,15 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
     if chunk_subset > 1 {
         recipe_note += &format!(" chunk-subset={chunk_subset}");
     }
+    let mut select = loss_select.map(|c| {
+        let mut s = LossSelect::new(SelCfg { from: select_from, ..c });
+        s.warmup = select_warmup.unwrap_or(s.warmup);
+        s
+    });
+    if let Some(s) = &select {
+        let c = s.cfg;
+        recipe_note += &format!(" loss-select drop={} floor={} alpha={} from={}", c.drop, c.floor, c.alpha, c.from);
+    }
     println!(
         "train H={} buckets={}{kb_note} params={} epochs={epochs} x {epoch_size} batch={batch} lr {lr}->{lr_end} wd={wd} lambda={lambda} mirror={mirror} threads={threads} val={}{recipe_note}",
         sh.h,
@@ -2718,6 +2893,9 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
     let (tx, rx) = std::sync::mpsc::sync_channel::<(Vec<Rec>, Vec<bool>)>(4);
     // --wdl-skip counters: records read, records dropped.
     let skip_stats = std::sync::Arc::new([std::sync::atomic::AtomicU64::new(0), std::sync::atomic::AtomicU64::new(0)]);
+    // --loss-select: records past --wdl-skip, records dropped by selection.
+    let sel_stats = std::sync::Arc::new([std::sync::atomic::AtomicU64::new(0), std::sync::atomic::AtomicU64::new(0)]);
+    let sel_shared = select.as_ref().map(|s| (s.keep.clone(), s.mass.clone()));
     let loader = {
         let mut feed: Box<dyn Feeder> = if streaming {
             let cap = shuffle_buffer.unwrap_or(stream::DEFAULT_BUFFER);
@@ -2731,10 +2909,46 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
         // are the same as without it; refills until the batch is full.
         let mut skip_rng = Rng::new(seed ^ 0x5EED_D15A_6EE0 ^ seen);
         let skip_stats = skip_stats.clone();
+        let sel_stats = sel_stats.clone();
+        // --loss-select: another RNG stream of its own.
+        let mut sel_rng = Rng::new(seed ^ 0x10_55E1 ^ seen);
         let mut tmp = Vec::new();
         std::thread::spawn(move || loop {
             let mut recs = Vec::with_capacity(batch);
-            if wdl_skip > 0.0 {
+            if let Some((keep, mass)) = &sel_shared {
+                use std::sync::atomic::Ordering::Relaxed;
+                let (mut read, mut dropped, mut passed, mut sdrop) = (0u64, 0u64, 0u64, 0u64);
+                let mut cnt = [0u64; SEL_CELLS];
+                while recs.len() < batch {
+                    feed.batch(&mut tmp, batch - recs.len());
+                    for r in &tmp {
+                        read += 1;
+                        if wdl_skip > 0.0 {
+                            let u = (skip_rng.next_u64() >> 40) as f32 / (1u64 << 24) as f32;
+                            if u < wdl_skip_prob(r, wdl_skip) {
+                                dropped += 1;
+                                continue;
+                            }
+                        }
+                        passed += 1;
+                        let c = sel_cell(r);
+                        cnt[c] += 1;
+                        let u = (sel_rng.next_u64() >> 40) as f32 / (1u64 << 24) as f32;
+                        if u >= f32::from_bits(keep[c].load(Relaxed)) {
+                            sdrop += 1;
+                        } else {
+                            recs.push(*r);
+                        }
+                    }
+                }
+                for (m, c) in mass.iter().zip(cnt) {
+                    m.fetch_add(c, Relaxed);
+                }
+                skip_stats[0].fetch_add(read, Relaxed);
+                skip_stats[1].fetch_add(dropped, Relaxed);
+                sel_stats[0].fetch_add(passed, Relaxed);
+                sel_stats[1].fetch_add(sdrop, Relaxed);
+            } else if wdl_skip > 0.0 {
                 let (mut read, mut dropped) = (0u64, 0u64);
                 while recs.len() < batch {
                     feed.batch(&mut tmp, batch - recs.len());
@@ -2774,6 +2988,8 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
     let mut epoch_n = 0u64;
     let mut ep = seen / epoch_size;
     let mut batches = 0u64;
+    let mut sel_recent = std::collections::VecDeque::<(u64, Vec<Rec>)>::new();
+    let mut sel_last = u64::MAX;
     batch::Pool::with(threads, |pool| {
         while seen < total && batches < max_batches {
             let t = seen as f64 / total as f64;
@@ -2781,6 +2997,24 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
             let cur_lambda = lambda_at(lambda, lambda_end, t);
             let (recs, flags) = rx.recv().unwrap();
             let loss = bt.step(pool, &mut p, &mut opt, &recs, &flags, cur_lambda, kl, cur_lr, wd);
+            if let Some(s) = select.as_mut() {
+                // A pipelined backend returns the losses of an earlier
+                // batch: keep the last few batches' records by index.
+                sel_recent.push_back((batches, recs.clone()));
+                if sel_recent.len() > 4 {
+                    sel_recent.pop_front();
+                }
+                match bt.sample_losses() {
+                    Some((i, l)) => {
+                        if i != sel_last {
+                            sel_last = i;
+                            let r = &sel_recent.iter().find(|x| x.0 == i).expect("--loss-select: losses of an unknown batch").1;
+                            s.observe(r, l, t);
+                        }
+                    }
+                    None => assert!(batches < 4, "--loss-select needs a backend with per-sample losses (the CUDA trainer)"),
+                }
+            }
             seen += recs.len() as u64;
             batches += 1;
             epoch_loss += loss;
@@ -2807,6 +3041,15 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
                 let mut extra = String::new();
                 if lambda_end.is_some() {
                     extra += &format!(" lambda {cur_lambda:.4}");
+                }
+                if let Some(s) = &select {
+                    let passed = sel_stats[0].load(std::sync::atomic::Ordering::Relaxed);
+                    let dropped = sel_stats[1].load(std::sync::atomic::Ordering::Relaxed);
+                    extra += &format!(
+                        " loss-select dropped {dropped}/{passed} ({:.2}%, now keeping {:.1}%)",
+                        100.0 * dropped as f64 / passed.max(1) as f64,
+                        100.0 * s.kept_fraction()
+                    );
                 }
                 if wdl_skip > 0.0 {
                     let read = skip_stats[0].load(std::sync::atomic::Ordering::Relaxed);
@@ -3030,6 +3273,13 @@ pub trait Backend {
     /// `opt`: a paired backend averages its devices' copies here).
     fn flush(&mut self, _p: &mut [f32], _opt: &mut Adam) -> f64 {
         0.0
+    }
+    /// `--loss-select`: the per-sample losses (sample order) of the batch
+    /// whose loss the last `step` or `flush` returned, with that batch's
+    /// index (0 = this backend's first `step`); `None` if the backend does
+    /// not keep them (the CPU trainer) or none was returned yet.
+    fn sample_losses(&self) -> Option<(u64, &[f32])> {
+        None
     }
 }
 
@@ -4254,6 +4504,130 @@ mod tests {
             seen[out_bucket(n, 8)] = true;
         }
         assert!(seen.iter().all(|&s| s));
+    }
+
+    #[test]
+    fn sel_cell_bins_phase_score_and_agreement() {
+        let rec = |fen: &str, score: &str, res: &str| sel_cell(&encode(&format!("{fen} | {score} | {res}")).unwrap());
+        let kk = "4k3/8/8/8/8/8/8/4K3 w - - 0 1";
+        assert_eq!(rec(kk, "0", "0.5"), 1, "bucket 0, |score| < 50, draw");
+        assert_eq!(rec(kk, "100", "1"), 3, "50..150, agrees");
+        assert_eq!(rec(kk, "-100", "1"), 5, "50..150, disagrees");
+        assert_eq!(rec(kk, "-2000", "0"), 15, "1200..10000, agrees");
+        assert_eq!(rec(kk, "0", "1"), 2, "a level score in a decided game counts as disagreeing");
+        assert_eq!(rec(kk, "32000", "1"), 18, "mate scores");
+        let start = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+        assert_eq!(rec(start, "0", "0.5"), 7 * 21 + 1, "32 pieces: last bucket");
+        assert!((0..SEL_CELLS).contains(&rec(start, "-32000", "1")));
+    }
+
+    #[test]
+    fn solve_keep_hits_the_target_and_respects_the_floor() {
+        let mass = [1.0, 1.0, 2.0, 0.0, 1.0];
+        let loss = [Some(0.001), Some(0.01), Some(0.04), Some(0.0), None];
+        let c = SelCfg { drop: 0.3, floor: 0.1, alpha: 0.5, from: 0.0 };
+        let k = solve_keep(&mass, &loss, &c);
+        let kept: f64 = mass.iter().zip(&k).map(|(m, k)| m * *k as f64).sum::<f64>() / 5.0;
+        assert!((kept - 0.7).abs() < 1e-3, "{k:?} keeps {kept}");
+        assert!(k[0] <= k[1] && k[1] <= k[2], "{k:?}");
+        assert!(k.iter().all(|&x| (0.1..=1.0).contains(&x)));
+        assert_eq!(k[4], 1.0, "unknown cell kept");
+        assert_eq!(solve_keep(&mass, &loss, &SelCfg { drop: 0.0, ..c }), vec![1.0; 5]);
+        // Floor above the target: every known cell at the floor.
+        let k = solve_keep(&mass, &loss, &SelCfg { drop: 0.95, floor: 0.2, ..c });
+        assert!(k[..4].iter().all(|&x| x == 0.2), "{k:?}");
+    }
+
+    #[test]
+    fn loss_select_warms_up_then_drops_easy_cells() {
+        use std::sync::atomic::Ordering::Relaxed;
+        let easy = encode("4k3/8/8/8/8/8/8/4K3 w - - 0 1 | 0 | 0.5").unwrap();
+        let hard = encode("4k3/8/8/8/8/8/8/4K3 w - - 0 1 | 300 | 0").unwrap();
+        let mut s = LossSelect::new(SelCfg { drop: 0.3, floor: 0.1, alpha: 1.0, from: 0.0 });
+        (s.warmup, s.every, s.min_obs) = (1000, 2, 1);
+        s.mass[sel_cell(&easy)].store(100, Relaxed);
+        s.mass[sel_cell(&hard)].store(100, Relaxed);
+        let recs: Vec<Rec> = (0..100).map(|i| if i % 2 == 0 { easy } else { hard }).collect();
+        let losses: Vec<f32> = recs.iter().map(|r| if *r == easy { 0.0001 } else { 0.05 }).collect();
+        for _ in 0..8 {
+            s.observe(&recs, &losses, 0.5);
+        }
+        assert_eq!(s.kept_fraction(), 1.0, "warm-up: all kept");
+        for _ in 0..4 {
+            s.observe(&recs, &losses, 0.5);
+        }
+        let k = |r: &Rec| f32::from_bits(s.keep[sel_cell(r)].load(Relaxed));
+        assert!((s.kept_fraction() - 0.7).abs() < 1e-3, "{}", s.kept_fraction());
+        assert!(k(&easy) < 0.5 && k(&hard) == 1.0, "{} {}", k(&easy), k(&hard));
+        // --loss-select-from: off before that progress.
+        let mut s2 = LossSelect::new(SelCfg { from: 0.8, ..s.cfg });
+        (s2.warmup, s2.every, s2.min_obs) = (0, 1, 1);
+        s2.mass[sel_cell(&easy)].store(100, Relaxed);
+        s2.observe(&recs, &losses, 0.5);
+        assert_eq!(s2.kept_fraction(), 1.0);
+        s2.observe(&recs, &losses, 0.9);
+        assert!(s2.kept_fraction() < 1.0);
+    }
+
+    /// A backend that trains nothing: records what it is fed and returns
+    /// per-sample losses one batch late (as the CUDA pipeline does): easy
+    /// (draw, level score) records have a tiny loss.
+    struct SelProbe {
+        fed: std::sync::Arc<std::sync::Mutex<Vec<(usize, usize)>>>,
+        prev: Option<(u64, Vec<f32>)>,
+        cur: Option<(u64, Vec<f32>)>,
+        n: u64,
+    }
+
+    impl Backend for SelProbe {
+        fn describe(&self) -> String {
+            "probe".into()
+        }
+        fn step(&mut self, _: &batch::Pool, _: &mut [f32], _: &mut Adam, recs: &[Rec], _: &[bool], _: f32, _: &KingLayout, _: f32, _: f32) -> f64 {
+            let easy = |r: &Rec| r[26] == 1;
+            self.fed.lock().unwrap().push((recs.iter().filter(|r| easy(r)).count(), recs.len()));
+            self.prev = self.cur.take();
+            self.cur = Some((self.n, recs.iter().map(|r| if easy(r) { 1e-5 } else { 0.05 }).collect()));
+            self.n += 1;
+            0.0
+        }
+        fn export(&mut self, _: &mut [f32], _: &mut Adam) {}
+        fn sample_losses(&self) -> Option<(u64, &[f32])> {
+            self.prev.as_ref().map(|(i, l)| (*i, &l[..]))
+        }
+    }
+
+    #[test]
+    fn train_loss_select_feeds_fewer_easy_records() {
+        let dir = std::env::temp_dir().join(format!("nnue-losssel-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (recs, _) = test_recs(4096);
+        let data = dir.join("d.bin");
+        std::fs::write(&data, recs.concat()).unwrap();
+        let draws = recs.iter().filter(|r| r[26] == 1).count() as f64 / recs.len() as f64;
+        let run = |sel: bool| {
+            let fed = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let f2 = fed.clone();
+            let make = move |_: &BackendCfg| -> Box<dyn Backend> { Box::new(SelProbe { fed: f2.clone(), prev: None, cur: None, n: 0 }) };
+            let mut args: Vec<String> = ["--data", data.to_str().unwrap(), "--out", dir.join("n.bin").to_str().unwrap(), "--hidden", "8", "--batch", "64", "--epochs", "1", "--epoch-size", "40000", "--threads", "1"]
+                .iter()
+                .map(|x| x.to_string())
+                .collect();
+            if sel {
+                args.extend(["--loss-select", "0.3,0.05,1", "--loss-select-warmup", "4096"].iter().map(|x| x.to_string()));
+            }
+            cmd_train(&args, Some(&make));
+            let v = fed.lock().unwrap().clone();
+            // Draw share of the second half of training.
+            let (e, n) = v[v.len() / 2..].iter().fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+            (e as f64 / n as f64, v.len())
+        };
+        let (base, nb) = run(false);
+        let (sel, ns) = run(true);
+        assert_eq!(nb, ns, "same number of full batches");
+        assert!((base - draws).abs() < 0.05, "control feeds the data's draw share: {base} vs {draws}");
+        assert!(sel < base - 0.1, "selection feeds fewer easy records: {sel} vs {base}");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
