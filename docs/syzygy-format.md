@@ -1,6 +1,6 @@
 # Syzygy tablebase format: clean-room notes
 
-Written for rustfish's clean-room Syzygy prober (`src/syzygy.rs`), November
+Written for Rustduck's clean-room Syzygy prober (`src/syzygy.rs`), November
 2026. **Method:** the format was learned only from public prose (forum posts
 by the format's author and others, the Chess Programming Wiki) and from
 inspecting and experimenting with the downloaded 3-4-5 piece files. No code

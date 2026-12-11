@@ -3,7 +3,7 @@
 ## Project goal
 Build a **no-dependency Rust chess engine** that can eventually **beat Stockfish level 17**.
 
-Current engine name: `rustfish`
+Current engine name: **Rustduck** (crate and binary `rustduck`; UCI `id name Rustduck <version>`). It was called rustfish until December 2026: the GitHub repository (`dukky/rustfish`) and machine paths (`~/rustfish-data`, `~/dev/rustfish`) keep the old name; see `docs/rename-rustduck.md`.
 Language: Rust
 Dependencies: none beyond Rust stdlib and project-local scripts using Python stdlib.
 
@@ -83,7 +83,7 @@ printf 'uci\nisready\nposition startpos\ngo depth 4\nquit\n' | cargo run --quiet
 
 With release binary:
 ```bash
-printf 'uci\nisready\nposition startpos\ngo depth 4\nquit\n' | ./target/release/rustfish
+printf 'uci\nisready\nposition startpos\ngo depth 4\nquit\n' | ./target/release/rustduck
 ```
 
 ---
@@ -116,7 +116,7 @@ printf 'selftest 200\nquit\n' | cargo run --quiet
 ## Benchmarking
 Run the benchmark harness on the release binary:
 ```bash
-python3 scripts/bench.py --engine ./target/release/rustfish --depth 5
+python3 scripts/bench.py --engine ./target/release/rustduck --depth 5
 ```
 
 Notes:
@@ -129,7 +129,7 @@ Notes:
 Local pre-push sanity loop (acceptance still needs the SPRT in `docs/development.md`):
 ```bash
 python3 scripts/test_change.py \
-  --baseline ./bin/rustfish_BASELINE \
+  --baseline ./bin/rustduck_BASELINE \
   --games 24 \
   --movetime 20 \
   --parallel 4
@@ -156,7 +156,7 @@ Notes:
 ```bash
 python3 scripts/gauntlet.py \
   --stockfish "$(which stockfish)" \
-  --rustfish ./target/release/rustfish \
+  --rustduck ./target/release/rustduck \
   --games 20 \
   --movetime 50 \
   --max-plies 160 \
@@ -169,7 +169,7 @@ python3 scripts/gauntlet.py \
 ```bash
 python3 scripts/gauntlet.py \
   --stockfish "$(which stockfish)" \
-  --rustfish ./target/release/rustfish \
+  --rustduck ./target/release/rustduck \
   --games 20 \
   --depth 1 \
   --max-plies 160 \
@@ -181,8 +181,8 @@ python3 scripts/gauntlet.py \
 ### Generic A/B gauntlet between frozen versions
 ```bash
 python3 scripts/gauntlet.py \
-  --engine-a ./target/release/rustfish \
-  --engine-b ./bin/rustfish_BASELINE \
+  --engine-a ./target/release/rustduck \
+  --engine-b ./bin/rustduck_BASELINE \
   --engine-a-name candidate \
   --engine-b-name baseline \
   --engine-a-option "OwnBook=false" \
@@ -200,9 +200,9 @@ python3 scripts/gauntlet.py \
 ### Local rating pool across frozen binaries
 ```bash
 python3 scripts/rating_pool.py \
-  --engine current=./bin/rustfish_9b0b346_20260320_225723 \
-  --engine f4143cd=./bin/rustfish_f4143cd_20260320_220450 \
-  --engine old=./bin/rustfish_99bdd5d_20260320_205751 \
+  --engine current=./bin/rustduck_9b0b346_20260320_225723 \
+  --engine f4143cd=./bin/rustduck_f4143cd_20260320_220450 \
+  --engine old=./bin/rustduck_99bdd5d_20260320_205751 \
   --engine sf=/opt/homebrew/bin/stockfish \
   --engine-option current:OwnBook=false \
   --engine-option f4143cd:OwnBook=false \
@@ -221,7 +221,7 @@ Notes:
 - Keep the same openings, hash, thread count, and time control across runs.
 
 ### CCRL-scale rating in GitHub Actions (preferred absolute strength number)
-The `CCRL ladder` workflow (`.github/workflows/ccrl-ladder.yml`) builds rustfish and
+The `CCRL ladder` workflow (`.github/workflows/ccrl-ladder.yml`) builds rustduck and
 the CCRL-rated anchors in `scripts/anchors-elite.json` (the merge queue's 11-anchor set
 from `scripts/queue-settings.json`; `scripts/anchors.json` is the old weak set, useless now), plays them with fastchess at 120+1
 on GitHub runners, and fits one rating with `scripts/ccrl_ladder.py`. Nothing runs
@@ -231,7 +231,7 @@ python3 scripts/ci.py ladder   # same anchors, games and TC as the queue's ladde
 gh run watch   # result lands in the run's job summary + ccrl-ladder-results artifact
 ```
 Notes:
-- Add anchors (e.g. stronger ones as rustfish improves) by editing `scripts/anchors-elite.json` and the `ladder.anchors` list in `scripts/queue-settings.json`
+- Add anchors (e.g. stronger ones as rustduck improves) by editing `scripts/anchors-elite.json` and the `ladder.anchors` list in `scripts/queue-settings.json`
   with ratings from the CCRL Blitz complete list.
 - Use `-f anchors=a,b,c` to rerun a subset; `-f games_per_anchor=32` for a quick look.
 - This is the number to quote; `UCI_Elo` ladders are only a rough cross-check.
@@ -242,12 +242,12 @@ for E in 1600 1700 1800 1900 2000; do
   echo "=== SF ELO $E ==="
   python3 scripts/gauntlet.py \
     --stockfish "$(which stockfish)" \
-    --rustfish ./target/release/rustfish \
+    --rustduck ./target/release/rustduck \
     --games 20 \
     --movetime 30 \
     --max-plies 220 \
     --openings-file ./scripts/openings.txt \
-    --rustfish-option "Hash=256" \
+    --rustduck-option "Hash=256" \
     --stockfish-option "UCI_LimitStrength=true" \
     --stockfish-option "UCI_Elo=$E"
   echo
@@ -258,12 +258,12 @@ for E in 1600 1700 1800 1900 2000; do
 ```bash
 python3 scripts/gauntlet.py \
   --stockfish "$(which stockfish)" \
-  --rustfish ./target/release/rustfish \
+  --rustduck ./target/release/rustduck \
   --games 200 \
   --movetime 200 \
   --max-plies 220 \
   --openings-file ./scripts/openings.txt \
-  --rustfish-option "Hash=256" \
+  --rustduck-option "Hash=256" \
   --stockfish-option "UCI_LimitStrength=true" \
   --stockfish-option "UCI_Elo=1800" \
   --jsonl ./tmp/stockfish-1800.jsonl
@@ -272,8 +272,8 @@ python3 scripts/gauntlet.py \
 ### SPRT early-stop A/B test
 ```bash
 python3 scripts/gauntlet.py \
-  --engine-a ./target/release/rustfish \
-  --engine-b ./bin/rustfish_BASELINE \
+  --engine-a ./target/release/rustduck \
+  --engine-b ./bin/rustduck_BASELINE \
   --engine-a-name candidate \
   --engine-b-name baseline \
   --engine-a-option "OwnBook=false" \
@@ -291,7 +291,7 @@ python3 scripts/gauntlet.py \
 ```
 
 Notes:
-- `gauntlet.py` supports both `--stockfish`/`--rustfish` mode and generic `--engine-a`/`--engine-b` mode.
+- `gauntlet.py` supports both `--stockfish`/`--rustduck` mode and generic `--engine-a`/`--engine-b` mode.
 - Use `--openings-file ./scripts/openings.txt` for diversified tests instead of repeated `startpos`.
 - Use `--jsonl` when you want machine-readable logs.
 - When SPRT is enabled, the runner forces sequential execution for correct early stopping.
@@ -302,8 +302,8 @@ Notes:
 Use `sweep.py` to test multiple candidate option sets against one frozen baseline:
 ```bash
 python3 scripts/sweep.py \
-  --baseline ./bin/rustfish_BASELINE \
-  --candidate ./target/release/rustfish \
+  --baseline ./bin/rustduck_BASELINE \
+  --candidate ./target/release/rustduck \
   --baseline-option "OwnBook=false" \
   --candidate-option "OwnBook=false" \
   --baseline-option "Hash=256" \
@@ -335,8 +335,8 @@ This writes:
 Run gauntlet against that exact binary:
 ```bash
 python3 scripts/gauntlet.py \
-  --engine-a ./target/release/rustfish \
-  --engine-b ./bin/rustfish_BASELINE \
+  --engine-a ./target/release/rustduck \
+  --engine-b ./bin/rustduck_BASELINE \
   --engine-a-name candidate \
   --engine-b-name baseline \
   --engine-a-option "OwnBook=false" \
@@ -352,7 +352,7 @@ python3 scripts/gauntlet.py \
 
 ---
 
-## Important UCI options supported by rustfish
+## Important UCI options supported by rustduck
 - `Hash` — TT size in MB (default 64)
 - `Threads` — Lazy SMP threads (default 1; merged 27 Nov 7353aee: 4 threads +57 vs the old SMP, +80 vs 1 thread, STC)
 - `Clear Hash`
@@ -364,7 +364,7 @@ python3 scripts/gauntlet.py \
 
 Example:
 ```bash
-printf 'uci\nsetoption name OwnBook value false\nsetoption name BookStyle value grinder\nsetoption name Hash value 256\nisready\nquit\n' | ./target/release/rustfish
+printf 'uci\nsetoption name OwnBook value false\nsetoption name BookStyle value grinder\nsetoption name Hash value 256\nisready\nquit\n' | ./target/release/rustduck
 ```
 
 ---
@@ -374,8 +374,8 @@ The release profile sets `strip = true`, so a plain build cannot be profiled.
 Recipe:
 ```bash
 CARGO_PROFILE_RELEASE_STRIP=false CARGO_PROFILE_RELEASE_DEBUG=true cargo build --release
-printf 'position fen <busy middlegame FEN>\ngo movetime 10000\nquit\n' | ./target/release/rustfish > /dev/null 2>&1 &
-sample "$(pgrep -n rustfish)" 7 -file tmp/profile.txt
+printf 'position fen <busy middlegame FEN>\ngo movetime 10000\nquit\n' | ./target/release/rustduck > /dev/null 2>&1 &
+sample "$(pgrep -n rustduck)" 7 -file tmp/profile.txt
 ```
 Notes:
 - Attach by PID (`pgrep`), not by name; name lookup often fails.

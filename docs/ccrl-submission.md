@@ -1,7 +1,7 @@
 # CCRL submission
 
-What CCRL testers need from the engine (Rustduck; the repo and crate are
-still `rustfish` until the rename), how to cut a release that gives it to
+What CCRL testers need from the engine (Rustduck; crate and binary
+`rustduck`, the repository is still `dukky/rustfish`), how to cut a release that gives it to
 them, and what is left before submitting. Updated 3 Dec 2026.
 
 **Release plan (owner, 3 Dec):** the first public release is **Rustduck 1.0**,
@@ -148,9 +148,9 @@ Before tagging 1.0:
    shape): clean-room replacements must pass LTC non-regression and merge.
    SE redesign in progress 3 Dec (`se-cheap-*`); TT and history need new
    designs (their first clean-room versions lost at LTC).
-3. **Rename** `rustfish` -> `rustduck` (crate/binary, scripts, CI, docs; ~460
-   mentions): one mechanical commit in a quiet CI window (nothing running),
-   just before the release. Repo, Dokku app and dashboard renames are the
+3. **Rename** `rustfish` -> `rustduck` (crate/binary, scripts, CI, docs):
+   done on branch `release-rename-rustduck`; checklist and post-merge machine
+   steps in `docs/rename-rustduck.md`. Repo, Dokku app and dashboard renames are the
    owner's call (GitHub redirects the old repo URL).
 4. **Version:** Cargo.toml `version = "1.0.0"` in the release commit (prints
    `Rustduck 1.0`); tag `v1.0`.

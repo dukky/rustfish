@@ -1,6 +1,7 @@
-# rustfish
+# Rustduck
 
-A chess engine in Rust with no dependencies beyond the standard library.
+Rustduck (called rustfish until December 2026; the repository keeps that name) is a
+chess engine in Rust with no dependencies beyond the standard library.
 Stockfish 17 at skill level 17 (the original goal) is passed; the targets are
 now places on the CCRL Blitz list (single-CPU engines, best versions; numbers in
 `scripts/ccrl-targets.json`):
@@ -12,7 +13,7 @@ now places on the CCRL Blitz list (single-CPU engines, best versions; numbers in
 | Next | 3700 | ~23 Elo to go |
 | Long term: top 10 | 3751 | #10 |
 
-rustfish measures **3677** (CCRL ladder 2026-12-12, CI 3662–3692, 440 games at 120+1 against 11 CCRL-rated anchors from 3487 to 3773, main `ecd68ce`: H1536 net on the gen 18 recipe, trained partly on Leela Chess Zero test80 data, plus a tuned search stack). Ladders since 2026-12-11 scale the time control to CCRL's reference machine (runner speed measured under load; factor 1.15 this run). The previous ladder (2026-12-11, g18 net) read 3663. Ladders before 2026-11-21 19:00 used an anchor set mostly below rustfish
+Rustduck measures **3677** (CCRL ladder 2026-12-12, CI 3662–3692, 440 games at 120+1 against 11 CCRL-rated anchors from 3487 to 3773, main `ecd68ce`: H1536 net on the gen 18 recipe, trained partly on Leela Chess Zero test80 data, plus a tuned search stack). Ladders since 2026-12-11 scale the time control to CCRL's reference machine (runner speed measured under load; factor 1.15 this run). The previous ladder (2026-12-11, g18 net) read 3663. Ladders before 2026-11-21 19:00 used an anchor set mostly below rustfish
 and read high; compare only ladders on the current set. History in `tests/ladder-log.jsonl`. In the first run of the
 2026-11-28 ladder the three Koivisto anchors stopped responding with tablebases
 set and forfeited every game (it read 3720); they were replayed without
@@ -32,17 +33,17 @@ Actions, so it never needs updating by hand; redeploy only when
 | How changes are tested and merged | [`docs/development.md`](docs/development.md) |
 | Working on the code | [`AGENTS.md`](AGENTS.md), and [`docs/handoff.md`](docs/handoff.md) for a new agent |
 | Engine | NNUE: (768 inputs x 16 mirrored king buckets -> 1024) x 2 -> pairwise head -> 8 output buckets; PVS alpha-beta search with capture/continuation history, singular extensions, NMP, LMR, ProbCut |
-| Training data | rustfish's own self-play (~9B positions) plus Leela Chess Zero test80 data (from gen 14, ODbL; see CREDITS.md) |
+| Training data | Rustduck's own self-play (~9B positions) plus Leela Chess Zero test80 data (from gen 14, ODbL; see CREDITS.md) |
 | NNUE | [`docs/nnue.md`](docs/nnue.md), experiments in [`docs/nnue-experiments.md`](docs/nnue-experiments.md) |
 
 ## Licence
 
-Apache License 2.0 (see [`LICENSE`](LICENSE)). Credits for the published ideas and the tools rustfish
+Apache License 2.0 (see [`LICENSE`](LICENSE)). Credits for the published ideas and the tools Rustduck
 uses are in [`CREDITS.md`](CREDITS.md).
 
 ## AI disclosure
 
-rustfish is built almost entirely by AI coding agents working under the direction of its maintainer
+Rustduck is built almost entirely by AI coding agents working under the direction of its maintainer
 (dukky), who sets the goals and rules and decides what ships. The earliest versions (March 2026) were
 written with OpenAI models through the pi coding agent (the engine's original `id author` read
 "pi+chatgpt"); since then nearly all code, experiments and documentation have been written by Anthropic's
@@ -106,8 +107,8 @@ Needs only a Rust toolchain (no other dependencies):
 
 ```bash
 RUSTFLAGS="-C target-cpu=native" cargo build --release   # tuned for this CPU
-./target/release/rustfish                                # UCI engine
-printf 'bench\nquit\n' | ./target/release/rustfish
+./target/release/rustduck                                # UCI engine
+printf 'bench\nquit\n' | ./target/release/rustduck
 ```
 
 `target-cpu=native` matters on x86-64: without it the default target lacks POPCNT and AVX2. On Apple

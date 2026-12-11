@@ -18,7 +18,7 @@ below keeps running without a Claude session except the items marked *laptop*.
 
 - **Strength:** 3618 CCRL Blitz (ladder 25 Nov, `eb3b4a4`). Merged since: `small-fixes-stack` +9.4,
   `speed-ec-packed` (speedup). Clover 9.1 at 10+0.1: -166.5; same NPS on short searches,
-  rustfish needs 2.1x the nodes to depth 12 (the main gap: tree size).
+  Rustduck needs 2.1x the nodes to depth 12 (the main gap: tree size).
 - **Running, unattended:**
   - **SPSA** (GitHub, run 45558507472, 40 rounds, ~1.4 h each, ends ~Fri 27 Nov ~14:00): the queue
     runs on 12 test shards meanwhile (`scripts/queue-settings.json` lanes 7/7). At round ~15
@@ -66,7 +66,7 @@ yourself.** Live state is on the dashboard: https://rustfish-dash.dev.duk.im.
    # edit, keeping the diff small and local
    cargo build --release
    cargo test --release
-   printf 'perfttest\nselftest 300\nquit\n' | ./target/release/rustfish   # all pass, "selftest ok"
+   printf 'perfttest\nselftest 300\nquit\n' | ./target/release/rustduck   # all pass, "selftest ok"
    python3 scripts/check_bench.py        # prints the new bench count if behaviour changed
    git commit                            # message: what + why; add "Bench: <nodes>" if it changed
    git push -u origin <idea-name>

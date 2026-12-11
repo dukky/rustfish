@@ -26,8 +26,8 @@ everything else works over HTTPS.
 ```bash
 export RUSTFLAGS="-C target-cpu=native"      # put this in ~/.bashrc
 cargo build --release
-printf 'perfttest\nselftest 100\nquit\n' | ./target/release/rustfish   # 8/8, selftest ok
-python3 scripts/bench.py --engine ./target/release/rustfish --depth 5
+printf 'perfttest\nselftest 100\nquit\n' | ./target/release/rustduck   # 8/8, selftest ok
+python3 scripts/bench.py --engine ./target/release/rustduck --depth 5
 cargo build --release --manifest-path tools/nnue-trainer/Cargo.toml
 cargo test  --release --manifest-path tools/nnue-trainer/Cargo.toml    # 17 tests
 ```
@@ -121,7 +121,7 @@ The queue (CI) then plays the net gate and merges on H1. Nothing else is needed 
 ```bash
 S=2004   # a NEW seed for every run: the file name and the seed both come from $S
 ls D$S.* 2>/dev/null && echo "seed $S already used" || \
-  { echo "datagen D$S.txt 1000000 5000 11 $S 0" | ./target/release/rustfish > D$S.log 2>&1 & }
+  { echo "datagen D$S.txt 1000000 5000 11 $S 0" | ./target/release/rustduck > D$S.log 2>&1 & }
 $T convert D$S.txt D$S.bin       # when done (or in chunks)
 ```
 

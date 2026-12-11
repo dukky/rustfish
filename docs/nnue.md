@@ -55,7 +55,7 @@ Locally:
 
 ```bash
 cargo build --release
-echo 'datagen data.txt 1000 5000 4 1' | ./target/release/rustfish
+echo 'datagen data.txt 1000 5000 4 1' | ./target/release/rustduck
 ```
 
 Progress goes to stderr every 100 games (positions/game, games/s, pos/s, W/D/L,
@@ -86,7 +86,7 @@ a soft limit (~1850). W/D/L and mean |score| differences between these runs
 are within 150-game noise.
 
 ```bash
-echo 'datagen data.txt 1000 10000 4 1 0 softnodes=2000' | ./target/release/rustfish
+echo 'datagen data.txt 1000 10000 4 1 0 softnodes=2000' | ./target/release/rustduck
 ```
 
 ### On GitHub Actions

@@ -1,6 +1,6 @@
 # Development workflow
 
-How to change rustfish so that every change is measured, and later changes
+How to change rustduck so that every change is measured, and later changes
 can't silently erase earlier gains. The laptop does correctness and quick
 sanity; GitHub Actions (public repo, free) does every strength measurement.
 
@@ -60,7 +60,7 @@ cargo build --release
 ### 2. Correctness (laptop, about a minute)
 ```bash
 cargo test --release
-printf 'perfttest\nselftest 300\nquit\n' | ./target/release/rustfish
+printf 'perfttest\nselftest 300\nquit\n' | ./target/release/rustduck
 python3 scripts/check_bench.py
 ```
 `check_bench.py` compares the bench count with the latest `Bench:` trailer:
@@ -75,8 +75,8 @@ fanless M3 drifts), never one before/after pair:
 ```bash
 git worktree add ../rf-main main && cargo build --release --manifest-path ../rf-main/Cargo.toml
 for i in 1 2 3; do
-  printf 'bench\nquit\n' | ../rf-main/target/release/rustfish | grep Nodes/second
-  printf 'bench\nquit\n' | ./target/release/rustfish | grep Nodes/second
+  printf 'bench\nquit\n' | ../rf-main/target/release/rustduck | grep Nodes/second
+  printf 'bench\nquit\n' | ./target/release/rustduck | grep Nodes/second
 done
 ```
 `scripts/pgo-compare.sh <base> <candidate>` does this properly (bench and
@@ -89,7 +89,7 @@ on GitHub's x86 runners, so CI builds stay plain; see plan.md).
 Only to catch crashes, illegal moves or an obviously broken idea before
 spending CI time. It is **not** evidence of strength (24 games is about +-140 Elo):
 ```bash
-python3 scripts/gauntlet.py --engine-a ./target/release/rustfish --engine-b ../rf-main/target/release/rustfish \
+python3 scripts/gauntlet.py --engine-a ./target/release/rustduck --engine-b ../rf-main/target/release/rustduck \
   --engine-a-name candidate --engine-b-name main --engine-a-option OwnBook=false --engine-b-option OwnBook=false \
   --games 24 --movetime 50 --parallel 4 --openings-file ./scripts/openings.txt
 ```
@@ -336,9 +336,9 @@ the download happens once. Off by default everywhere:
 - SPRT: `ci.py sprt <branch> --tb cand` (Syzygy for the candidate only, e.g.
   `ci.py sprt main --ltc --gainer --tb cand` measures the TB gain of main) or
   `--tb both`; settings field `"tb"`. Queue mode `ltc-gainer-tb` is
-  ltc-gainer with TBs for both engines. Play shards fail fast if a rustfish
+  ltc-gainer with TBs for both engines. Play shards fail fast if a rustduck
   binary does not load the tables (`tbprobe` check).
-- Ladder: `ci.py ladder --tb` (input `tb=true`): rustfish and every anchor
+- Ladder: `ci.py ladder --tb` (input `tb=true`): rustduck and every anchor
   whose `uci` output lists `SyzygyPath` get the tables; an anchor without the
   option plays without them and its job prints a warning.
 - No tablebase adjudication in fastchess: games are played out.
@@ -358,7 +358,7 @@ gh workflow run spsa.yml -f ref=main -f params=tune/spsa-params.json \
 gh run watch    # tuned values land in the merge job's summary + spsa-result artifact
 ```
 - One iteration = `pairs` game pairs of theta+c_k*delta vs theta-c_k*delta.
-  Each shard builds rustfish once and runs `iterations` iterations.
+  Each shard builds rustduck once and runs `iterations` iterations.
 - **Parallel approximation:** shards can't share theta mid-run, so each runs
   an independent chain from the same theta with its own seed; the merge job
   takes the iteration-weighted mean of their theta deltas (`combine: mean`:

@@ -7,7 +7,7 @@ Machine-specific details (hostnames, paths, how to reach a machine) are not
 kept here: each machine has a gitignored `CLAUDE.local.md` for those.
 
 ## Engine identity
-- **Training data (owner, 2026-12-05):** rustfish's own self-play plus Lc0
+- **Training data (owner, 2026-12-05):** Rustduck's own self-play plus Lc0
   test80 (T80) data. T80 is ODbL 1.0 / DbCL 1.0: keep the notice in
   CREDITS.md and README, and release notes must not say "from scratch". Never
   train on the held-out T80 March 2024 month. (Was "own data only" from
@@ -67,7 +67,7 @@ kept here: each machine has a gitignored `CLAUDE.local.md` for those.
   `scripts/ci.py sprt`). Local games, loss numbers and node counts screen;
   they never accept.
 - **Absolute strength comes only from the CCRL ladder**, with anchors on both
-  sides of rustfish (none scored above ~75%). Ladders on a set mostly below us
+  sides of Rustduck (none scored above ~75%). Ladders on a set mostly below us
   read high.
 - **Before any hand-dispatched CI run,** compare its settings (anchors, games,
   TC, bounds, base ref) with the last comparable run, check the job list
