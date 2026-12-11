@@ -1,6 +1,11 @@
 {
   "pending": [
     {
+      "branch": "nnue-g18-i8x4",
+      "mode": "net-gate",
+      "front": true
+    },
+    {
       "branch": "main",
       "mode": "ladder",
       "front": true
@@ -25,10 +30,6 @@
       "mode": "verify",
       "sha": "f5e73854e82f24eb00ef16c00aea7ed237abb5d0",
       "base": "c5c0a69b0ac033ad187ace01a31f24b8abfd2212"
-    },
-    {
-      "branch": "nnue-g18-i8x4",
-      "mode": "net-gate"
     }
   ],
   "current": {
@@ -43,7 +44,7 @@
   "check_base": "81d45b8f674d77e1e50d3f8d29d8462f25043ab8",
   "merges_since_check": 4,
   "merges_since_ladder": 4,
-  "next_seed": 452,
+  "next_seed": 453,
   "consecutive_bursts": 0,
   "identical_merges": [
     "b7828e730c21cacd8e24c767b6598c1a3e0bfed3",
