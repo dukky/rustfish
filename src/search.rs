@@ -2519,6 +2519,25 @@ fn quiescence(
             if stage == Stage::Tt && !see_ge(board, mv, 0) {
                 continue;
             }
+            // Futility: a capture that cannot lift stand pat to alpha even
+            // with the whole captured piece and a margin is not searched.
+            // Fail-soft: the node's upper bound must not claim less than the
+            // pruned move's optimistic value.
+            let margin = crate::tunables::qs_fut_margin();
+            if margin > 0 && mv.promotion.is_none() {
+                if let Some(stand_pat) = static_eval {
+                    let gain = if mv.is_en_passant {
+                        piece_value(PieceType::Pawn)
+                    } else {
+                        board.squares[mv.to as usize].map_or(0, |p| piece_value(p.kind))
+                    };
+                    let value = stand_pat + gain + margin;
+                    if value <= alpha {
+                        best = best.max(value);
+                        continue;
+                    }
+                }
+            }
         }
 
         let undo = board.make_move(mv);

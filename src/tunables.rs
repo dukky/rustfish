@@ -74,6 +74,9 @@ tunables! {
     se_tt_depth_slack, "SeTtDepthSlack", 3, 0, 8;
     se_verify_depth_offset, "SeVerifyDepthOffset", 2, -2, 6;
     se_multicut_blend_16, "SeMultiCutBlend16", 0, 0, 16;
+    // Qsearch futility: skip a capture (not in check, not a promotion) when stand pat + the
+    // captured piece's value + this margin cannot reach alpha. 0 = off.
+    qs_fut_margin, "QsFutMargin", 0, 0, 1000;
     // ProbCut margin over beta.
     probcut_margin, "ProbcutMargin", 223, 80, 400;
     // SEE pruning: quiets below -margin * depth^2, captures below -margin * depth.
