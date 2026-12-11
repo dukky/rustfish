@@ -3038,7 +3038,7 @@ fn see(board: &Board, mv: Move) -> i32 {
 /// as much of the swap list as the answer needs. The unwound `see` value is
 /// `min(gain[d], -A[d + 1])` at each ply, so the test alternates between
 /// `gain >= bound` and `gain <= bound`, flipping the bound's sign every ply.
-fn see_ge(board: &Board, mv: Move, threshold: i32) -> bool {
+pub(crate) fn see_ge(board: &Board, mv: Move, threshold: i32) -> bool {
     use crate::bitboard::{bishop_attacks, rook_attacks, KING_ATTACKS, KNIGHT_ATTACKS, PAWN_ATTACKERS};
 
     if mv.is_castle {

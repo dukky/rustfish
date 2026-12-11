@@ -764,3 +764,29 @@ mod tests {
             .unwrap();
     }
 }
+
+/// Research diagnostic (scripts/diag/eval_vs_clover.py): `evalfens <path>`
+/// prints, for each FEN line of `path`, `<static eval stm cp> <in check 0/1>
+/// <tactical 0/1>`: the raw static eval (net output, no correction history,
+/// no rule-50 scaling, no search) and whether the side to move has a capture
+/// or promotion with SEE >= 0 (so the position is not quiet).
+pub(crate) fn handle_evalfens(cmd: &str, board: &mut Board, net: Option<std::sync::Arc<crate::nnue::Network>>) {
+    let Some(path) = cmd.split_whitespace().nth(1) else { return };
+    let Ok(text) = std::fs::read_to_string(path) else {
+        println!("info string cannot read {path}");
+        return;
+    };
+    let mut moves = Vec::new();
+    for line in text.lines().filter(|l| !l.trim().is_empty()) {
+        board.set_fen(line.trim());
+        board.attach_nnue(net.clone());
+        let ev = eval::eval_for_side(board);
+        let check = board.is_in_check(board.side_to_move);
+        board.generate_legal_moves(true, &mut moves);
+        let tactical = moves.iter().any(|&m| crate::search::see_ge(board, m, 0));
+        println!("{} {} {}", ev, check as u8, tactical as u8);
+    }
+    board.attach_nnue(None);
+    board.set_startpos();
+    flush_stdout();
+}
