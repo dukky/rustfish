@@ -395,7 +395,7 @@ pub struct SelCfg {
 impl SelCfg {
     pub fn parse(s: &str) -> Self {
         let v: Vec<f32> = s.split(',').map(|x| x.parse().unwrap_or_else(|_| panic!("--loss-select: bad number {x}"))).collect();
-        let c = SelCfg { drop: v[0], floor: *v.get(1).unwrap_or(&0.1), alpha: *v.get(2).unwrap_or(&0.5), from: 0.0 };
+        let c = SelCfg { drop: v[0], floor: *v.get(1).unwrap_or(&0.1), alpha: *v.get(2).unwrap_or(&1.0), from: 0.0 };
         assert!(v.len() <= 3, "--loss-select DROP[,FLOOR[,ALPHA]]");
         assert!((0.0..1.0).contains(&c.drop) && (0.0..=1.0).contains(&c.floor) && c.alpha > 0.0, "--loss-select: DROP in [0, 1), FLOOR in [0, 1], ALPHA > 0");
         c
@@ -4536,6 +4536,8 @@ mod tests {
         // Floor above the target: every known cell at the floor.
         let k = solve_keep(&mass, &loss, &SelCfg { drop: 0.95, floor: 0.2, ..c });
         assert!(k[..4].iter().all(|&x| x == 0.2), "{k:?}");
+        assert_eq!(SelCfg::parse("0.4"), SelCfg { drop: 0.4, floor: 0.1, alpha: 1.0, from: 0.0 });
+        assert_eq!(SelCfg::parse("0.3,0.25,0.5"), SelCfg { drop: 0.3, floor: 0.25, alpha: 0.5, from: 0.0 });
     }
 
     #[test]
