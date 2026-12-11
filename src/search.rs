@@ -1675,6 +1675,10 @@ fn negamax_body(
     }
 
     if depth <= 0 {
+        // Count the position once: negamax counted it on entry and
+        // quiescence counts it again (it was 15.6% of all nodes,
+        // docs/research-2026-12-11-nodemap.md).
+        search.nodes -= 1;
         return quiescence(board, alpha, beta, search, engine, rep_stack, key, ply, Some(in_check), prev_move);
     }
 
@@ -1748,6 +1752,8 @@ fn negamax_body(
                 crate::tunables::razor_margin_d2()
             };
             if se + margin <= alpha {
+                // Same position: counted once (see the depth <= 0 handover).
+                search.nodes -= 1;
                 return quiescence(board, alpha, beta, search, engine, rep_stack, key, ply, Some(in_check), prev_move);
             }
         }
