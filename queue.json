@@ -1,11 +1,6 @@
 {
   "pending": [
     {
-      "branch": "tuned-stack-1",
-      "mode": "stcm",
-      "front": true
-    },
-    {
       "branch": "tm-first-search-bonus",
       "mode": "ltc",
       "passed_over": 1
@@ -22,7 +17,17 @@
       "base": "548b09125bd17c06477222c61824d52a1c5f66a2"
     }
   ],
-  "current": null,
+  "current": {
+    "branch": "tuned-stack-1",
+    "mode": "stcm",
+    "front": true,
+    "test_id": "q-tuned-stack-1-1211-0551",
+    "sha": "f5e73854e82f24eb00ef16c00aea7ed237abb5d0",
+    "base_sha": "c5c0a69b0ac033ad187ace01a31f24b8abfd2212",
+    "started": "2026-12-11T05:51:49Z",
+    "bench": 190018,
+    "evalhash": "248c85c4a1cc6558"
+  },
   "check_base": "81d45b8f674d77e1e50d3f8d29d8462f25043ab8",
   "merges_since_check": 3,
   "merges_since_ladder": 3,
