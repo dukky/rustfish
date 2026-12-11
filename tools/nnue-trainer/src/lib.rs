@@ -3018,6 +3018,7 @@ pub fn cli(gpu: Option<&MakeBackend>) {
         "eval" => cmd_eval(rest),
         "fen-eval" => cmd_fen_eval(rest),
         "label" => cmd_label(rest),
+        "uncdump" => cmd_uncdump(rest),
         "permute" => cmd_permute(rest),
         "pair-order" => cmd_pair_order(rest),
         "scalecheck" => cmd_scalecheck(rest),
@@ -4187,4 +4188,148 @@ mod tests {
         assert!((lambda_at(0.5, Some(0.0), 1.0) - 0.0).abs() < 1e-6);
         assert!((lambda_at(0.5, Some(0.0), 2.0) - 0.0).abs() < 1e-6);
     }
+}
+
+/// `uncdump --net N --buckets B --king-buckets L --data F.bin [--n 200000]
+/// [--train 100000] [--ridge 1e-3] --out O`: research (eval-uncertainty kill
+/// test). For the first `n` records with |score| < 3000: fits `score ~ c *
+/// eval` (least squares), then a ridge linear probe from the head's input
+/// activations (pairwise or SCReLU, `head_in` floats) to the eval error
+/// `t = |sig(score/400) - sig(c*eval/400)|` and `|score - c*eval|` (cp, capped
+/// 600) on the first `train` records, and writes per record little-endian
+/// f32: score, eval (both side to move, eval*SCALE unscaled), bucket, probe_t,
+/// probe_cp, then the head's L1 (H1) and L2 (H2) pre-activations.
+fn cmd_uncdump(args: &[String]) {
+    let (mut net, mut data, mut out, mut buckets, mut kl) = (None, None, None, 1usize, NO_BUCKETS);
+    let (mut n, mut ntr, mut ridge) = (200_000usize, 100_000usize, 1e-3f64);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let mut v = || it.next().unwrap_or_else(|| panic!("missing value for {a}")).clone();
+        match a.as_str() {
+            "--net" => net = Some(PathBuf::from(v())),
+            "--data" => data = Some(PathBuf::from(v())),
+            "--out" => out = Some(PathBuf::from(v())),
+            "--buckets" => buckets = v().parse().unwrap(),
+            "--king-buckets" => kl = KingLayout::by_name(&v()),
+            "--n" => n = v().parse().unwrap(),
+            "--train" => ntr = v().parse().unwrap(),
+            "--ridge" => ridge = v().parse().unwrap(),
+            other => panic!("unknown option {other}"),
+        }
+    }
+    let (p, sh) = load_net(&net.expect("--net"), buckets, kl.kb());
+    assert!(sh.hd > 0, "uncdump needs a net with a head");
+    let recs: Vec<Rec> = read_recs_n(&data.expect("--data"), n * 2)
+        .into_iter()
+        .filter(|r| (i16::from_le_bytes([r[24], r[25]]) as i32).abs() < 3000)
+        .take(n)
+        .collect();
+    let n = recs.len();
+    let ntr = ntr.min(n);
+    let hin = sh.head_in();
+    let mut acc = vec![0.0f32; 2 * sh.h];
+    let mut x = vec![0.0f32; hin];
+    let mut fw = |r: &Rec, x: &mut [f32], scr: &mut [f32; HS]| -> (f32, f32, usize) {
+        let s = decode(r, 0.5, sh.buckets, false, &kl);
+        let e = forward(&p, sh, &s, &mut acc) * SCALE;
+        for (i, xi) in x.iter_mut().enumerate() {
+            *xi = if sh.pw() { pw_at(&acc, sh.h, i) } else { sq01(acc[i]) };
+        }
+        head_fwd_acc(&p, sh, s.bucket, &acc, None, scr);
+        let sw = i16::from_le_bytes([r[24], r[25]]) as f32;
+        let sc = if r[27] == 1 { -sw } else { sw };
+        (sc, e, s.bucket)
+    };
+    let mut scr = [0.0f32; HS];
+    let t0 = Instant::now();
+    let base: Vec<(f32, f32, usize)> = recs.iter().map(|r| fw(r, &mut x, &mut scr)).collect();
+    let (mut se, mut ee) = (0f64, 0f64);
+    for &(s, e, _) in &base[..ntr] {
+        if s.abs() < 1000.0 {
+            se += (s * e) as f64;
+            ee += (e * e) as f64;
+        }
+    }
+    let c = (se / ee) as f32;
+    let sig = |v: f32| 1.0 / (1.0 + (-v / 400.0).exp());
+    let tgt = |s: f32, e: f32| ((sig(s) - sig(c * e)).abs() as f64, ((s - c * e).abs().min(600.0)) as f64);
+    eprintln!("uncdump: {n} records, scale c = {c:.4}, forward pass {:.1}s", t0.elapsed().as_secs_f64());
+    // Ridge on [x, 1]: accumulate the upper triangle of X^T X.
+    let d = hin + 1;
+    let mut xtx = vec![0f64; d * d];
+    let mut xty = vec![[0f64; 2]; d];
+    let mut xd = vec![0f64; d];
+    for (r, &(s, e, _)) in recs[..ntr].iter().zip(&base[..ntr]) {
+        fw(r, &mut x, &mut scr);
+        for i in 0..hin {
+            xd[i] = x[i] as f64;
+        }
+        xd[hin] = 1.0;
+        let (tt, tc) = tgt(s, e);
+        for i in 0..d {
+            let xi = xd[i];
+            if xi == 0.0 {
+                continue;
+            }
+            xty[i][0] += xi * tt;
+            xty[i][1] += xi * tc;
+            let row = &mut xtx[i * d..i * d + d];
+            for j in i..d {
+                row[j] += xi * xd[j];
+            }
+        }
+    }
+    for i in 0..d {
+        for j in 0..i {
+            xtx[i * d + j] = xtx[j * d + i];
+        }
+        if i < hin {
+            xtx[i * d + i] += ridge * ntr as f64;
+        }
+    }
+    // Cholesky solve (in place, lower triangle).
+    for j in 0..d {
+        let mut s = xtx[j * d + j];
+        for k in 0..j {
+            s -= xtx[j * d + k] * xtx[j * d + k];
+        }
+        let l = s.max(1e-12).sqrt();
+        xtx[j * d + j] = l;
+        for i in j + 1..d {
+            let mut s = xtx[i * d + j];
+            for k in 0..j {
+                s -= xtx[i * d + k] * xtx[j * d + k];
+            }
+            xtx[i * d + j] = s / l;
+        }
+    }
+    let mut wts = [vec![0f64; d], vec![0f64; d]];
+    for (q, w) in wts.iter_mut().enumerate() {
+        let mut y: Vec<f64> = xty.iter().map(|v| v[q]).collect();
+        for i in 0..d {
+            for k in 0..i {
+                y[i] -= xtx[i * d + k] * y[k];
+            }
+            y[i] /= xtx[i * d + i];
+        }
+        for i in (0..d).rev() {
+            for k in i + 1..d {
+                y[i] -= xtx[k * d + i] * y[k];
+            }
+            y[i] /= xtx[i * d + i];
+        }
+        *w = y;
+    }
+    eprintln!("uncdump: probe fitted on {ntr} records, {:.1}s", t0.elapsed().as_secs_f64());
+    let mut o = BufWriter::new(File::create(out.expect("--out")).unwrap());
+    for (r, &(s, e, b)) in recs.iter().zip(&base) {
+        fw(r, &mut x, &mut scr);
+        let pr = |w: &[f64]| (0..hin).map(|i| w[i] * x[i] as f64).sum::<f64>() + w[hin];
+        let mut row = vec![s, e, b as f32, pr(&wts[0]) as f32, pr(&wts[1]) as f32];
+        row.extend_from_slice(&scr[..H1 + H2]);
+        for v in row {
+            o.write_all(&v.to_le_bytes()).unwrap();
+        }
+    }
+    eprintln!("uncdump: wrote {n} rows of {} f32, {:.1}s", 5 + H1 + H2, t0.elapsed().as_secs_f64());
 }
