@@ -1,11 +1,6 @@
 {
   "pending": [
     {
-      "branch": "nnue-g18-i8x4",
-      "mode": "net-gate",
-      "front": true
-    },
-    {
       "branch": "main",
       "mode": "ladder",
       "front": true
@@ -32,7 +27,17 @@
       "base": "c5c0a69b0ac033ad187ace01a31f24b8abfd2212"
     }
   ],
-  "current": null,
+  "current": {
+    "branch": "nnue-g18-i8x4",
+    "mode": "net-gate",
+    "front": true,
+    "test_id": "q-nnue-g18-i8x4-1211-1506",
+    "sha": "d111e89cf70aa713da8be743c95cba45aeed13eb",
+    "base_sha": "11c986987434f6cb675c71a53353e3b3a42fb1eb",
+    "started": "2026-12-11T15:06:42Z",
+    "bench": 212587,
+    "evalhash": "248c85c4a1cc6558"
+  },
   "check_base": "81d45b8f674d77e1e50d3f8d29d8462f25043ab8",
   "merges_since_check": 4,
   "merges_since_ladder": 4,
