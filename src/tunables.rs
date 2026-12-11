@@ -87,13 +87,13 @@ tunables! {
     history_bonus_mul, "HistoryBonusMul", 160, 64, 400;
     history_bonus_max, "HistoryBonusMax", 1132, 512, 4096;
     // LMR: table = round(ln d * ln m * 1000 / div + base / 1000), in plies.
-    lmr_table_div, "LmrTableDiv", 1882, 1200, 3500;
-    lmr_table_base, "LmrTableBase", 500, 0, 1000;
+    lmr_table_div, "LmrTableDiv", 1925, 1200, 3500;
+    lmr_table_base, "LmrTableBase", 448, 0, 1000;
     // LMR adjustments, 1/1024 ply each.
-    lmr_extra_1024, "LmrExtra1024", 1143, 0, 2048;
-    lmr_check_1024, "LmrCheck1024", 963, 0, 2048;
-    lmr_priority_1024, "LmrPriority1024", 1205, 0, 2048;
-    lmr_child_eval_1024, "LmrChildEval1024", 1056, 0, 2048;
+    lmr_extra_1024, "LmrExtra1024", 1114, 0, 2048;
+    lmr_check_1024, "LmrCheck1024", 979, 0, 2048;
+    lmr_priority_1024, "LmrPriority1024", 1246, 0, 2048;
+    lmr_child_eval_1024, "LmrChildEval1024", 1088, 0, 2048;
     lmr_child_eval_margin, "LmrChildEvalMargin", 13, 0, 100;
     // Rounding of the summed fractional reduction (512 = to nearest).
     lmr_round_1024, "LmrRound1024", 512, 0, 1023;
@@ -104,7 +104,7 @@ tunables! {
     // Null move needs static eval >= beta + this.
     nmp_eval_margin, "NmpEvalMargin", 7, 0, 150;
     // Extra LMR when the static eval is not improving, 1/1024 ply (adds to LmrNotImproving).
-    lmr_not_improving_1024, "LmrNotImproving1024", 295, 0, 2048;
+    lmr_not_improving_1024, "LmrNotImproving1024", 192, 0, 2048;
 
     // ---- Search-coupling programme step 1 (plan.md, 7 Dec): the remaining
     // hard-coded search literals, defaults = the old constants (bench-identical).
@@ -128,12 +128,12 @@ tunables! {
     score_drop_extend_pct, "ScoreDropExtendPct", 125, 100, 250;
     // Correction history (search.rs CorrectionHistory): entry bound, bonus = residual * depth / div,
     // weights out of 1024 per table.
-    corr_limit, "CorrLimit", 1024, 256, 4096;
-    corr_bonus_depth_div, "CorrBonusDepthDiv", 8, 2, 32;
-    corr_weight_pawn, "CorrWeightPawn", 64, 0, 256;
-    corr_weight_nonpawn, "CorrWeightNonPawn", 56, 0, 256;
-    corr_weight_minor, "CorrWeightMinor", 40, 0, 256;
-    corr_weight_cont, "CorrWeightCont", 40, 0, 256;
+    corr_limit, "CorrLimit", 1029, 256, 4096;
+    corr_bonus_depth_div, "CorrBonusDepthDiv", 6, 2, 32;
+    corr_weight_pawn, "CorrWeightPawn", 57, 0, 256;
+    corr_weight_nonpawn, "CorrWeightNonPawn", 48, 0, 256;
+    corr_weight_minor, "CorrWeightMinor", 47, 0, 256;
+    corr_weight_cont, "CorrWeightCont", 39, 0, 256;
     // Capture history: ordering divisor (vs 16 * SEE) and the capture SEE prune's shift divisor.
     capture_history_div, "CaptureHistoryDiv", 8, 2, 32;
     capture_history_see_div, "CaptureHistorySeeDiv", 64, 16, 256;
@@ -157,8 +157,8 @@ tunables! {
     // ply), replacing the old LmrPriority1024 step for positive-history quiets; defaults fitted
     // to match that step on average (see search.rs). LmrHistContinuous = 0 restores the old step.
     lmr_hist_continuous, "LmrHistContinuous", 1, 0, 1;
-    lmr_hist_mul_1024, "LmrHistMul1024", 1024, -512, 3072;
-    lmr_hist_offset_1024, "LmrHistOffset1024", 288, -1024, 2048;
+    lmr_hist_mul_1024, "LmrHistMul1024", 1080, -512, 3072;
+    lmr_hist_offset_1024, "LmrHistOffset1024", 321, -1024, 2048;
 }
 
 #[cfg(test)]
