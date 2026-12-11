@@ -7,6 +7,8 @@ license = "Apache-2.0"
 [features]
 # SPSA builds: search constants in src/tunables.rs become UCI spin options.
 tune = []
+# Time-management research: log per-iteration root features.
+tmlog = []
 
 [profile.release]
 lto = true

@@ -378,6 +378,9 @@ pub(crate) struct Search {
     /// searching alone), and how many of `nodes` were already added to it.
     smp: Option<Arc<SmpShared>>,
     flushed_nodes: u64,
+    /// `--features tmlog`: aspiration fail-lows/highs of the current iteration.
+    #[cfg(feature = "tmlog")]
+    tm_fails: (u32, u32),
 }
 
 /// What the threads of one multi-threaded `go` share besides the TT.
@@ -414,6 +417,8 @@ impl Search {
             null_idx: 0,
             smp: None,
             flushed_nodes: 0,
+            #[cfg(feature = "tmlog")]
+            tm_fails: (0, 0),
         }
     }
 
@@ -1131,6 +1136,9 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
         helper_inputs = helpers.iter().map(|_| (board.clone(), rep_stack.clone(), root_moves.clone())).collect();
     }
     let smp = search.smp.clone();
+    // Raw static eval of the root for the tmlog lines (99999 in check).
+    #[cfg(feature = "tmlog")]
+    let tm_static = if board.is_in_check(board.side_to_move) { 99999 } else { engine.eval_cache.eval(board, hash) };
 
     let mut run_main = || {
         for d in 1..=depth.max(1) {
@@ -1138,6 +1146,10 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
                 break;
             }
 
+            #[cfg(feature = "tmlog")]
+            {
+                search.tm_fails = (0, 0);
+            }
             let (score, mv, completed) =
                 aspiration_search(board, d, best_score, hash, &mut search, engine, &mut root_moves, &mut rep_stack);
             if !completed {
@@ -1166,6 +1178,26 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
             let nodes = search.total_nodes();
             if !QUIET_SEARCH.with(|q| q.get()) {
                 print_info(d, best_score, nodes, elapsed, best_move);
+            }
+            // Time-management research log (`--features tmlog`): one line per
+            // completed root iteration with what a stop rule could see.
+            #[cfg(feature = "tmlog")]
+            if let Some(m) = best_move {
+                let frac = if search.nodes > 0 { search.root_nodes[root_node_index(m)] * 1000 / search.nodes } else { 0 };
+                println!(
+                    "info string tmlog d {} nodes {} ms {} bm {} score {} frac {} stable {} fl {} fh {} static {} nroot {}",
+                    d,
+                    search.nodes,
+                    elapsed,
+                    move_to_uci(m),
+                    best_score,
+                    frac,
+                    stable_iterations,
+                    search.tm_fails.0,
+                    search.tm_fails.1,
+                    tm_static,
+                    root_moves.len()
+                );
             }
             if nodes >= SOFT_NODE_LIMIT.with(|s| s.get()) {
                 break;
@@ -1264,11 +1296,19 @@ fn aspiration_search(
             return result;
         }
         if result.0 <= alpha {
+            #[cfg(feature = "tmlog")]
+            {
+                search.tm_fails.0 += 1;
+            }
             alpha = (alpha - widen).max(-INF);
             widen = (widen + widen * crate::tunables::aspiration_widen_growth_pct() / 100).min(INF);
             continue;
         }
         if result.0 >= beta {
+            #[cfg(feature = "tmlog")]
+            {
+                search.tm_fails.1 += 1;
+            }
             beta = (beta + widen).min(INF);
             widen = (widen + widen * crate::tunables::aspiration_widen_growth_pct() / 100).min(INF);
             continue;
