@@ -16,9 +16,10 @@ import argparse, json, re, subprocess, sys
 INFO = re.compile(r'\bdepth (\d+)\b.*?\bnodes (\d+)\b')
 
 
-def search(engine, fen, nodes, hash_mb):
+def search(engine, fen, nodes, hash_mb, options=()):
     p = subprocess.Popen([engine], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
-    p.stdin.write(f'uci\nsetoption name Threads value 1\nsetoption name Hash value {hash_mb}\n'
+    opts = ''.join(f'setoption name {k} value {v}\n' for k, v in (o.split('=', 1) for o in options))
+    p.stdin.write(f'uci\n{opts}setoption name Threads value 1\nsetoption name Hash value {hash_mb}\n'
                   f'setoption name OwnBook value false\nucinewgame\nisready\n'
                   f'position fen {fen}\ngo nodes {nodes}\n')
     p.stdin.flush()
@@ -59,6 +60,7 @@ def main():
     ap.add_argument('--out')
     ap.add_argument('--select', help='drift-suite jsonl: write --fens and exit')
     ap.add_argument('--count', type=int, default=200)
+    ap.add_argument('--option', action='append', default=[], help='UCI option name=value (repeatable)')
     ap.add_argument('--resume', action='store_true', help='append, skipping FENs already in --out')
     a = ap.parse_args()
     if a.select:
@@ -75,7 +77,7 @@ def main():
         for i, fen in enumerate(fens):
             if fen in done:
                 continue
-            r = search(a.engine, fen, a.nodes, a.hash)
+            r = search(a.engine, fen, a.nodes, a.hash, a.option)
             r['fen'] = fen
             out.write(json.dumps(r, separators=(',', ':')) + '\n')
             out.flush()
