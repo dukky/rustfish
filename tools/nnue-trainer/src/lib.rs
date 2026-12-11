@@ -4571,6 +4571,36 @@ mod tests {
         assert!(s2.kept_fraction() < 1.0);
     }
 
+    /// Host cost of `--loss-select` per trained record (observe) and per read
+    /// record (cell + keep draw): `cargo test --release -- --ignored --nocapture loss_select_cost`.
+    #[test]
+    #[ignore]
+    fn loss_select_cost() {
+        use std::sync::atomic::Ordering::Relaxed;
+        let (recs, _) = test_recs(16384);
+        let losses: Vec<f32> = (0..recs.len()).map(|i| (i % 97) as f32 * 1e-4).collect();
+        let mut s = LossSelect::new(SelCfg::parse("0.4"));
+        s.warmup = 0;
+        let t = Instant::now();
+        for _ in 0..200 {
+            let c = recs.clone();
+            s.observe(&c, &losses, 0.5);
+        }
+        let obs = t.elapsed().as_secs_f64() / (200.0 * recs.len() as f64) * 1e9;
+        let mut rng = Rng::new(1);
+        let (t, mut kept) = (Instant::now(), 0u64);
+        for _ in 0..200 {
+            for r in &recs {
+                let c = sel_cell(r);
+                s.mass[c].fetch_add(0, Relaxed);
+                let u = (rng.next_u64() >> 40) as f32 / (1u64 << 24) as f32;
+                kept += (u < f32::from_bits(s.keep[c].load(Relaxed))) as u64;
+            }
+        }
+        let read = t.elapsed().as_secs_f64() / (200.0 * recs.len() as f64) * 1e9;
+        println!("observe (incl. batch copy) {obs:.1} ns/record, loader filter {read:.1} ns/record, kept {kept}");
+    }
+
     /// A backend that trains nothing: records what it is fed and returns
     /// per-sample losses one batch late (as the CUDA pipeline does): easy
     /// (draw, level score) records have a tiny loss.
