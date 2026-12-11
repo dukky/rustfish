@@ -64,7 +64,9 @@ struct Item {
 };
 
 struct AdamC {
-    float c1, c2, lr, decay, inv_batch;
+    // ftc: --ft-clip, the box of plain FT weights, F and the merged rows
+    // (CLIP by default); W and the rest of the net clamp to CLIP.
+    float c1, c2, lr, decay, inv_batch, ftc;
 };
 
 // ---------------------------------------------------------------- forward
@@ -1088,13 +1090,13 @@ extern "C" __global__ void reduce_head(const float *ph, float *grest, int H, int
 
 // ---------------------------------------------------------------- AdamW
 
-__device__ __forceinline__ void adam1(const AdamC &c, float decay, float &p, float &m, float &v, float g) {
+__device__ __forceinline__ void adam1(const AdamC &c, float decay, float &p, float &m, float &v, float g, float clip) {
     const float b1 = 0.9f, b2 = 0.999f, eps = 1e-8f;
     g *= c.inv_batch;
     m = b1 * m + (1.0f - b1) * g;
     v = b2 * v + (1.0f - b2) * g * g;
     float upd = (m / c.c1) / (sqrtf(v / c.c2) + eps);
-    p = fminf(fmaxf(p * decay - c.lr * upd, -CLIP), CLIP);
+    p = fminf(fmaxf(p * decay - c.lr * upd, -clip), clip);
 }
 
 // Rest of the net (flat), gradient `g`.
@@ -1102,7 +1104,7 @@ extern "C" __global__ void adam_flat(AdamC c, float *p, float *m, float *v, cons
     int i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= n) return;
     float pp = p[i], mm = m[i], vv = v[i];
-    adam1(c, c.decay, pp, mm, vv, g[i]);
+    adam1(c, c.decay, pp, mm, vv, g[i], CLIP);
     p[i] = pp;
     m[i] = mm;
     v[i] = vv;
@@ -1137,7 +1139,7 @@ __device__ __forceinline__ void adam_ft_impl(const AdamC &c, float *__restrict__
         float gf = 0.0f;
         for (int b = 0; b < kb; b++) gf += gb[b * GS];
         float pp = pf[e], mm = mf[e], vv = vf[e];
-        adam1(c, c.decay, pp, mm, vv, gf);
+        adam1(c, c.decay, pp, mm, vv, gf, c.ftc);
         pf[e] = pp;
         mf[e] = mm;
         vf[e] = vv;
@@ -1150,11 +1152,14 @@ __device__ __forceinline__ void adam_ft_impl(const AdamC &c, float *__restrict__
         if (lazy && !active[b * INPUTS + f]) continue;
         float decay = (active && !active[b * INPUTS + f]) ? 1.0f : c.decay;
         float pp = pw[i], mm = mw[i], vv = vw[i];
-        adam1(c, decay, pp, mm, vv, gb[b * GS]);
+        adam1(c, decay, pp, mm, vv, gb[b * GS], fac ? CLIP : c.ftc);
+        float w = fac ? fminf(fmaxf(pp + fp, -c.ftc), c.ftc) : pp;
+        // --ft-clip with the factoriser: project W so that W + F stays in
+        // the box (lib.rs `clip_ft`); off by default (ftc = CLIP).
+        if (fac && c.ftc < CLIP) pp = w - fp;
         pw[i] = pp;
         mw[i] = mm;
         vw[i] = vv;
-        float w = fac ? fminf(fmaxf(pp + fp, -CLIP), CLIP) : pp;
         if (wth)
             wth[i] = __float2half_rn(w);
         else
@@ -1207,18 +1212,21 @@ extern "C" __global__ void __launch_bounds__(256) adam_catchup(AdamC *hist, int 
     int col = blockIdx.x * blockDim.x + threadIdx.x;
     size_t i = (size_t)r * H + col;
     float pp = pw[i], mm = mw[i], vv = vw[i];
+    float clip = fac ? CLIP : ct.ftc;
     if (__float_as_uint(mm) == 0u && __float_as_uint(vv) == 0u) {
-        pp = fminf(fmaxf(pp, -CLIP), CLIP);
+        pp = fminf(fmaxf(pp, -clip), clip);
     } else {
         for (int s = l + 1; s <= t; s++) {
             AdamC c = s == t ? ct : hist[s % cap];
-            adam1(c, one, pp, mm, vv, gz);
+            adam1(c, one, pp, mm, vv, gz, clip);
         }
         mw[i] = mm;
         vw[i] = vv;
     }
+    float fv = fac ? pf[(size_t)(r % INPUTS) * H + col] : 0.0f;
+    float w = fac ? fminf(fmaxf(pp + fv, -ct.ftc), ct.ftc) : pp;
+    if (fac && ct.ftc < CLIP) pp = w - fv;
     pw[i] = pp;
-    float w = fac ? fminf(fmaxf(pp + pf[(size_t)(r % INPUTS) * H + col], -CLIP), CLIP) : pp;
     if (wth)
         wth[i] = __float2half_rn(w);
     else

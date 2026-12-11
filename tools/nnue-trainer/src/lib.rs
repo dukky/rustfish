@@ -22,6 +22,17 @@
 //! net); `--init` from a one-bucket net sets `F` = its rows, `W = 0`, so
 //! the start is exactly that net (mirrored layouts: only for an m1 net).
 //!
+//! `--ft-clip c` (default: CLIP = 1.98, unchanged): every exported FT
+//! weight is kept in +-c, so `c = 127/QA` gives an FT that the engine can
+//! store as i8 (`FtStore=i8`); FT biases and the rest stay as before.
+//! Without the factoriser the FT weights simply clamp to +-c in AdamW. With
+//! it the box is on the effective (exported) weight `W + F`: `F` clamps to
+//! +-c, and after each AdamW step each bucket's `W` is projected to
+//! `clamp(W + F, +-c) - F` (|W| <= 2c), so the forward, the training state
+//! and the export agree and no `W + F` drifts outside the box (a dead zone
+//! with no gradient). `--init` / `--resume` starts are projected the same
+//! way (`clip_ft`). Not supported with `NNUE_PAIR` (CUDA).
+//!
 //! `--keep-best` (needs `--val`): `<out>` is the epoch with the lowest
 //! quantised val loss, the start net included, instead of the last one.
 //!
@@ -320,6 +331,41 @@ pub struct Sample {
     pub target: f32,
 }
 
+/// Output (material) bucket of a position with `n` pieces (kings included).
+#[inline]
+pub fn out_bucket(n: usize, buckets: usize) -> usize {
+    if buckets == 1 { 0 } else { ((n.saturating_sub(2)) * buckets / 32).min(buckets - 1) }
+}
+
+/// How strongly a record's stored score contradicts its game result:
+/// `|result - sigmoid(score / SCALE)|` in [0, 1] (the same from either
+/// side's point of view, so White POV is used as stored).
+#[inline]
+pub fn wdl_disagreement(r: &Rec) -> f32 {
+    let score = i16::from_le_bytes([r[24], r[25]]) as f32;
+    (r[26] as f32 / 2.0 - sigmoid(score / SCALE)).abs()
+}
+
+/// `--wdl-skip s`: probability of dropping a record, `s * d^3` with `d` its
+/// `wdl_disagreement` (clamped to [0, 1]). The cube keeps ordinary
+/// disagreement (a level score in a decided game, d ~ 0.5: s/8) mostly in
+/// and drops confident scores the game refuted (d -> 1: up to s).
+#[inline]
+pub fn wdl_skip_prob(r: &Rec, strength: f32) -> f32 {
+    let d = wdl_disagreement(r);
+    (strength * d * d * d).clamp(0.0, 1.0)
+}
+
+/// `--lambda-end`: lambda at progress `t` in [0, 1], linear from `lambda`
+/// to `lambda_end` (None = constant `lambda`).
+#[inline]
+pub fn lambda_at(lambda: f32, lambda_end: Option<f32>, t: f64) -> f32 {
+    match lambda_end {
+        None => lambda,
+        Some(e) => lambda + (e - lambda) * t.clamp(0.0, 1.0) as f32,
+    }
+}
+
 /// `mirror` is the `--mirror` data augmentation (flip the whole board's
 /// files), applied before anything else; `kl` the king-bucket layout.
 #[inline]
@@ -363,7 +409,7 @@ pub fn decode(r: &Rec, lambda: f32, buckets: usize, mirror: bool, kl: &KingLayou
         }
         s.n += 1;
     }
-    s.bucket = if buckets == 1 { 0 } else { ((s.n.saturating_sub(2)) * buckets / 32).min(buckets - 1) };
+    s.bucket = out_bucket(s.n, buckets);
     let mut wdl = r[26] as f32 / 2.0;
     let mut sc = score;
     if stm_black {
@@ -428,6 +474,45 @@ static HEAD_SKIP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool:
 
 pub fn ft_l1() -> f32 {
     f32::from_bits(FT_L1.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// `--ft-clip` as f32 bits (set once by `cmd_train`, read by the kernels):
+/// the box of the effective FT weights; default `CLIP` (no change). With
+/// `c < CLIP` every exported FT weight is in `+-round(c * QA)`, e.g.
+/// `127 / QA` for an i8 FT (engine `FtStore=i8`). See `clip_ft`.
+pub static FT_CLIP: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(CLIP.to_bits());
+
+pub fn ft_clip() -> f32 {
+    f32::from_bits(FT_CLIP.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// `--ft-clip c` (c < CLIP) on a training vector: plain FT weights clamp
+/// to +-c; with the factoriser `F` clamps to +-c and each bucket's `W` is
+/// projected so that `W + F` (the exported weight) is in +-c
+/// (`W = clamp(W + F, +-c) - F`, so `|W| <= 2c <= CLIP`). Used on the
+/// `--init` / `--resume` start; the AdamW steps keep the same invariant.
+fn clip_ft(p: &mut [f32], sh: Shape, fac: Fac) {
+    let c = ft_clip();
+    if c >= CLIP {
+        return;
+    }
+    let (n, ftb) = (sh.len(), sh.ft_b());
+    if !fac.on() {
+        for x in &mut p[..ftb] {
+            *x = x.clamp(-c, c);
+        }
+        return;
+    }
+    let (w, f) = p.split_at_mut(n);
+    let f = &mut f[..fac.fl];
+    for x in f.iter_mut() {
+        *x = x.clamp(-c, c);
+    }
+    for wb in w[..ftb].chunks_mut(fac.fl) {
+        for (x, &y) in wb.iter_mut().zip(f.iter()) {
+            *x = (*x + y).clamp(-c, c) - y;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -601,17 +686,18 @@ impl Fac {
 }
 
 /// Effective net params from the training vector: FT row `f` of bucket `kb`
-/// = `clamp(W[kb][f] + F[f % 768])`, everything else copied.
+/// = `clamp(W[kb][f] + F[f % 768], +-ft_clip)`, everything else copied.
 fn merge_factor(p: &[f32], sh: Shape, fac: Fac, out: &mut [f32]) {
     let n = sh.len();
     let (w, f) = (&p[..sh.ft_b()], &p[n..n + fac.fl]);
+    let c = ft_clip();
     std::thread::scope(|sc| {
         let (ow, rest) = out.split_at_mut(sh.ft_b());
         rest.copy_from_slice(&p[sh.ft_b()..n]);
         for (wb, ob) in w.chunks(fac.fl).zip(ow.chunks_mut(fac.fl)) {
             sc.spawn(move || {
                 for ((o, &a), &b) in ob.iter_mut().zip(wb).zip(f) {
-                    *o = (a + b).clamp(-CLIP, CLIP);
+                    *o = (a + b).clamp(-c, c);
                 }
             });
         }
@@ -831,6 +917,230 @@ fn add_head(p: &[f32], plain: Shape, hd: usize, rng: &mut Rng) -> Vec<f32> {
         out[sh.out_w()..sh.out_b()].fill(0.0);
     }
     out
+}
+
+/// The teacher forward of `label`: `forward` with W1 pre-transposed (the
+/// same products in the same order, so the same result) and, unless
+/// `exact`, the FT accumulators updated incrementally per colour from the
+/// previous record (game-ordered chunks change a few features per ply; a
+/// king-bucket change or a new game refreshes). Incremental sums can differ
+/// from a fresh sum in the last float bits, so labels may differ by 1 cp.
+struct Teacher<'a> {
+    p: &'a [f32],
+    sh: Shape,
+    w1t: &'a [Vec<f32>],
+    exact: bool,
+    /// Per colour (0 = White): accumulator and its sorted feature list.
+    acc: [Vec<f32>; 2],
+    feats: [Vec<u16>; 2],
+    valid: bool,
+    both: Vec<f32>,
+}
+
+impl<'a> Teacher<'a> {
+    fn new(p: &'a [f32], sh: Shape, w1t: &'a [Vec<f32>], exact: bool) -> Self {
+        let h = sh.h;
+        Teacher { p, sh, w1t, exact, acc: [vec![0.0; h], vec![0.0; h]], feats: [Vec::new(), Vec::new()], valid: false, both: vec![0.0; 2 * h] }
+    }
+
+    /// Side-to-move eval (= `forward`) of record `r`.
+    fn eval(&mut self, r: &Rec, kl: &KingLayout) -> f32 {
+        let (p, sh, h) = (self.p, self.sh, self.sh.h);
+        let s = decode(r, 0.0, sh.buckets, false, kl);
+        let fw = &p[..sh.ft_b()];
+        let fb = &p[sh.ft_b()..sh.ft_b() + h];
+        let stm_black = r[27] == 1;
+        for side in 0..2 {
+            let colour = (stm_black as usize) ^ side;
+            let mut cur: Vec<u16> = s.f[side][..s.n].to_vec();
+            if self.exact {
+                // `forward`'s order: bias, then the features as decoded.
+                let a = &mut self.both[side * h..(side + 1) * h];
+                a.copy_from_slice(fb);
+                for &f in &cur {
+                    for (x, w) in a.iter_mut().zip(&fw[f as usize * h..f as usize * h + h]) {
+                        *x += *w;
+                    }
+                }
+                continue;
+            }
+            cur.sort_unstable();
+            let old = &self.feats[colour];
+            let (mut rem, mut add) = (Vec::new(), Vec::new());
+            let (mut i, mut j) = (0, 0);
+            while i < old.len() || j < cur.len() {
+                if j == cur.len() || (i < old.len() && old[i] < cur[j]) {
+                    rem.push(old[i]);
+                    i += 1;
+                } else if i == old.len() || cur[j] < old[i] {
+                    add.push(cur[j]);
+                    j += 1;
+                } else {
+                    i += 1;
+                    j += 1;
+                }
+            }
+            let a = &mut self.acc[colour];
+            if !self.valid || rem.len() + add.len() >= cur.len() {
+                a.copy_from_slice(fb);
+                for &f in &cur {
+                    for (x, w) in a.iter_mut().zip(&fw[f as usize * h..f as usize * h + h]) {
+                        *x += *w;
+                    }
+                }
+            } else {
+                for &f in &rem {
+                    for (x, w) in a.iter_mut().zip(&fw[f as usize * h..f as usize * h + h]) {
+                        *x -= *w;
+                    }
+                }
+                for &f in &add {
+                    for (x, w) in a.iter_mut().zip(&fw[f as usize * h..f as usize * h + h]) {
+                        *x += *w;
+                    }
+                }
+            }
+            self.feats[colour] = cur;
+            self.both[side * h..(side + 1) * h].copy_from_slice(&self.acc[colour]);
+        }
+        self.valid = !self.exact;
+        let acc = &self.both;
+        let ow = &p[sh.out_w() + s.bucket * 2 * h..sh.out_w() + (s.bucket + 1) * 2 * h];
+        let mut out = p[sh.out_b() + s.bucket];
+        let mut sum = 0.0f32;
+        for (x, w) in acc.iter().zip(ow) {
+            let a = x.clamp(0.0, 1.0);
+            sum += a * a * *w;
+        }
+        out += sum;
+        if sh.hd > 0 {
+            let mut scr = [0.0f32; HS];
+            out += head_fwd_acc(p, sh, s.bucket, acc, Some(&self.w1t[s.bucket]), &mut scr);
+        }
+        out
+    }
+}
+
+/// `label --net TEACHER [--buckets B] [--king-buckets L] --data IN --out OUT
+/// [--chunk-subset K] [--max-chunks M] [--threads T] [--exact]`: the teacher-labelling
+/// pass of distillation. Every record of chunks 0, K, 2K, ... of `IN` (a
+/// packed file or a 32-byte `.bin`, read as `train` streams it) gets the
+/// teacher net's float eval (as `eval`, White POV cp, = 400 * out) in its
+/// score field; board, side to move and result are kept. `OUT` ending in
+/// `.rfp` is packed with one output chunk per input chunk, so `train --data
+/// OUT` streams in the same order as `train --data IN --chunk-subset K`
+/// with the same seed (only the scores differ). Any `OUT` not ending in
+/// `.bin` (e.g. `x.rfp.tmp`) is packed; `.bin` gets 32-byte records.
+/// `--exact`: no incremental accumulators (bit for bit `eval`'s forward;
+/// slower). Prints how far the teacher is from the original scores (|score|
+/// < 10000).
+fn cmd_label(args: &[String]) {
+    let (mut net, mut data, mut out, mut buckets) = (None, None, None, 1usize);
+    let (mut k, mut max_chunks, mut threads) = (1usize, usize::MAX, 1usize);
+    let mut kl = NO_BUCKETS;
+    let mut exact = false;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let mut v = || it.next().unwrap_or_else(|| panic!("missing value for {a}")).clone();
+        match a.as_str() {
+            "--net" => net = Some(PathBuf::from(v())),
+            "--data" => data = Some(PathBuf::from(v())),
+            "--out" => out = Some(PathBuf::from(v())),
+            "--buckets" => buckets = v().parse().unwrap(),
+            "--king-buckets" => kl = KingLayout::by_name(&v()),
+            "--chunk-subset" => k = v().parse().unwrap(),
+            "--max-chunks" => max_chunks = v().parse().unwrap(),
+            "--threads" => threads = v().parse().unwrap(),
+            "--exact" => exact = true,
+            other => panic!("unknown option {other}"),
+        }
+    }
+    let (p, sh) = load_net(&net.expect("--net"), buckets, kl.kb());
+    let w1t: Vec<Vec<f32>> = (0..sh.buckets)
+        .map(|b| {
+            let mut t = vec![0.0f32; if sh.hd > 0 { sh.head_in() * H1 } else { 0 }];
+            if sh.hd > 0 {
+                head_w1t(&p, sh, b, &mut t);
+            }
+            t
+        })
+        .collect();
+    let data = data.expect("--data");
+    let out = out.expect("--out");
+    let src = stream::subset(stream::open_sources(std::slice::from_ref(&data)), k).pop().unwrap();
+    let n_chunks = src.chunks().min(max_chunks);
+    let threads = threads.max(1);
+    let file = BufWriter::with_capacity(1 << 22, File::create(&out).unwrap_or_else(|e| panic!("{}: {e}", out.display())));
+    // Packed unless the name ends in `.bin` (10 Dec: a `.rfp.tmp` name used
+    // to select 32-byte output, ~9x the size, and filled the disk).
+    let packed_out = out.extension().and_then(|e| e.to_str()) != Some("bin");
+    let (mut pw, mut raw) = if packed_out { (Some(packed::Writer::new(file, packed::CHUNK_TARGET, false)), None) } else { (None, Some(file)) };
+    // n, sum |teacher|, n with |score| < 10000, sum |score|, sum |teacher - score|.
+    let mut st = [0f64; 5];
+    let t0 = Instant::now();
+    let mut next = 0usize;
+    while next < n_chunks {
+        let end = (next + threads).min(n_chunks);
+        let done: Vec<(Vec<Rec>, [f64; 5])> = std::thread::scope(|sc| {
+            let hs: Vec<_> = (next..end)
+                .map(|i| {
+                    let src = &src;
+                    let (p, w1t) = (&p, &w1t);
+                    sc.spawn(move || {
+                        let mut recs = Vec::new();
+                        src.read_chunk(i, &mut recs).unwrap_or_else(|e| panic!("{e}"));
+                        let mut teacher = Teacher::new(p, sh, w1t, exact);
+                        let mut st = [0f64; 5];
+                        for r in recs.iter_mut() {
+                            let o = (teacher.eval(r, kl) * SCALE).round(); // side to move POV
+                            let t = (if r[27] == 1 { -o } else { o }).clamp(-32000.0, 32000.0) as i16;
+                            let old = i16::from_le_bytes([r[24], r[25]]) as f64;
+                            st[0] += 1.0;
+                            st[1] += (t as f64).abs();
+                            if old.abs() < 10000.0 {
+                                st[2] += 1.0;
+                                st[3] += old.abs();
+                                st[4] += (t as f64 - old).abs();
+                            }
+                            r[24..26].copy_from_slice(&t.to_le_bytes());
+                        }
+                        (recs, st)
+                    })
+                })
+                .collect();
+            hs.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        for (recs, s) in done {
+            match (&mut pw, &mut raw) {
+                (Some(w), _) => w.write_chunk(&recs),
+                (_, Some(w)) => recs.iter().for_each(|r| w.write_all(r).unwrap()),
+                _ => unreachable!(),
+            }
+            for (a, b) in st.iter_mut().zip(s) {
+                *a += b;
+            }
+        }
+        next = end;
+    }
+    if let Some(w) = pw {
+        w.finish();
+    }
+    if let Some(mut w) = raw {
+        w.flush().unwrap();
+    }
+    let secs = t0.elapsed().as_secs_f64();
+    println!(
+        "label {} chunks ({} positions) of {} (every {k}th chunk) -> {}: {:.0} pos/s; mean|teacher| {:.1}cp; on {} records with |score| < 10000: mean|score| {:.1}cp, mean|teacher - score| {:.1}cp",
+        n_chunks,
+        st[0],
+        data.display(),
+        out.display(),
+        st[0] / secs.max(1e-9),
+        st[1] / st[0].max(1.0),
+        st[2],
+        st[3] / st[2].max(1.0),
+        st[4] / st[2].max(1.0)
+    );
 }
 
 /// `fen-eval --net N [--buckets B] [--king-buckets L] --fens FILE`: the
@@ -1237,8 +1547,11 @@ fn is_pw_w1(sh: Shape, i: usize) -> bool {
 
 fn quantize(p: &[f32], sh: Shape) -> Vec<u8> {
     let mut out = Vec::with_capacity(sh.file_bytes());
+    let (fc, ftb) = (ft_clip(), sh.ft_b());
     for (i, &x) in p[..sh.len()].iter().enumerate() {
         let x = if is_pw_w1(sh, i) { q_w1(x) } else { x };
+        // `--ft-clip`: training keeps these in the box already (a guard).
+        let x = if fc < CLIP && i < ftb { x.clamp(-fc, fc) } else { x };
         let scale = if i < sh.out_w() {
             QA
         } else if i < sh.out_b() {
@@ -2152,9 +2465,14 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
     let (mut exact, mut sub_batch, mut max_batches) = (false, 0usize, u64::MAX);
     let (mut factorise, mut wd_active, mut keep_best) = (false, None::<bool>, false);
     let mut half = false;
+    // Recipe options (off by default = the old behaviour, bit for bit).
+    let (mut lambda_end, mut wdl_skip) = (None::<f32>, 0.0f32);
     // Streaming loader (`stream.rs`): packed files, directories, manifests,
     // or any data with `--shuffle-buffer`.
     let (mut shuffle_buffer, mut loader_threads, mut stride) = (None::<usize>, 1usize, 1u64);
+    // `--chunk-subset k`: train on every k-th chunk of each source only (the
+    // records `label --chunk-subset k` relabels); 1 = all.
+    let mut chunk_subset = 1usize;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut v = || it.next().unwrap_or_else(|| panic!("missing value for {a}")).clone();
@@ -2172,6 +2490,8 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
             "--lr-end" => lr_end = v().parse().unwrap(),
             "--wd" => wd = v().parse().unwrap(),
             "--lambda" => lambda = v().parse().unwrap(),
+            "--lambda-end" => lambda_end = Some(v().parse().unwrap()),
+            "--wdl-skip" => wdl_skip = v().parse().unwrap(),
             "--threads" => threads = v().parse().unwrap(),
             "--seed" => seed = v().parse().unwrap(),
             "--mirror" => mirror = true,
@@ -2188,11 +2508,17 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
             "--head" => sh.hd = 1,
             "--head-pairwise" => sh.hd = 2,
             "--head-pairwise-skip" => sh.hd = 3,
+            "--ft-clip" => {
+                let c: f32 = v().parse().unwrap();
+                assert!(c > 0.0 && c <= CLIP, "--ft-clip must be in (0, {CLIP}]");
+                FT_CLIP.store(c.to_bits(), std::sync::atomic::Ordering::Relaxed)
+            }
             "--ft-l1" => FT_L1.store(v().parse::<f32>().unwrap().to_bits(), std::sync::atomic::Ordering::Relaxed),
             "--half" => half = true,
             "--shuffle-buffer" => shuffle_buffer = Some(v().parse().unwrap()),
             "--loader-threads" => loader_threads = v().parse().unwrap(),
             "--stream-stride" => stride = v().parse().unwrap(),
+            "--chunk-subset" => chunk_subset = v().parse().unwrap(),
             other => panic!("unknown option {other}"),
         }
     }
@@ -2201,8 +2527,8 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
     assert!(!factorise || sh.kb > 1, "--factorise needs a king-bucket layout with KB > 1");
     let fac = Fac::new(sh, factorise);
     let wd_active = wd_active.unwrap_or(sh.kb > 1);
-    let streaming = shuffle_buffer.is_some() || stride > 1 || stream::wanted(&data);
-    let sources = if streaming { stream::open_sources(&data) } else { Vec::new() };
+    let streaming = shuffle_buffer.is_some() || stride > 1 || chunk_subset > 1 || stream::wanted(&data);
+    let sources = if streaming { stream::subset(stream::open_sources(&data), chunk_subset) } else { Vec::new() };
     if epoch_size == 0 {
         epoch_size = if streaming {
             sources.iter().map(|s| s.positions()).sum()
@@ -2217,7 +2543,7 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
     if let (None, Some(i)) = (&resume, &init) {
         warn_mirrored_init(i, sh, kl);
     }
-    let (p, mut opt, mut seen) = match (&resume, &init) {
+    let (mut p, mut opt, mut seen) = match (&resume, &init) {
         (Some(r), _) => load_ckpt(r, sh, kl, fac),
         (None, Some(i)) => {
             let p = if fac.on() {
@@ -2241,6 +2567,11 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
             (p, Adam { m: AVec::zeros(n), v: AVec::zeros(n), step: 0 }, 0)
         }
     };
+    if ft_clip() < CLIP {
+        clip_ft(&mut p, sh, fac);
+        assert!(std::env::var_os("NNUE_PAIR").is_none(), "--ft-clip: NNUE_PAIR is not supported");
+        println!("ft-clip {}: exported FT weights within +-{}", ft_clip(), (ft_clip() * QA).round());
+    }
     let mut p = AVec::from(p);
     // Effective (merged) net params; only a separate buffer with the factoriser.
     let mut merged = if fac.on() { vec![0.0f32; sh.len()] } else { Vec::new() };
@@ -2256,8 +2587,18 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
     if wd_active {
         kb_note += " wd-active-only";
     }
+    let mut recipe_note = String::new();
+    if let Some(e) = lambda_end {
+        recipe_note += &format!(" lambda-end={e} (linear in positions seen; val loss uses --lambda)");
+    }
+    if wdl_skip > 0.0 {
+        recipe_note += &format!(" wdl-skip={wdl_skip}");
+    }
+    if chunk_subset > 1 {
+        recipe_note += &format!(" chunk-subset={chunk_subset}");
+    }
     println!(
-        "train H={} buckets={}{kb_note} params={} epochs={epochs} x {epoch_size} batch={batch} lr {lr}->{lr_end} wd={wd} lambda={lambda} mirror={mirror} threads={threads} val={}",
+        "train H={} buckets={}{kb_note} params={} epochs={epochs} x {epoch_size} batch={batch} lr {lr}->{lr_end} wd={wd} lambda={lambda} mirror={mirror} threads={threads} val={}{recipe_note}",
         sh.h,
         sh.buckets,
         sh.len(),
@@ -2282,6 +2623,8 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
     // RNG streams as before: `seed_b` from `rng`, one RNG per 256-record
     // chunk), a few batches ahead of the trainer.
     let (tx, rx) = std::sync::mpsc::sync_channel::<(Vec<Rec>, Vec<bool>)>(4);
+    // --wdl-skip counters: records read, records dropped.
+    let skip_stats = std::sync::Arc::new([std::sync::atomic::AtomicU64::new(0), std::sync::atomic::AtomicU64::new(0)]);
     let loader = {
         let mut feed: Box<dyn Feeder> = if streaming {
             let cap = shuffle_buffer.unwrap_or(stream::DEFAULT_BUFFER);
@@ -2291,9 +2634,32 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
             Box::new(Feed::new(data, seed ^ 0xF00D ^ seen))
         };
         let mut rng = Rng(rng.0);
+        // --wdl-skip: its own RNG stream, so the shuffle and mirror streams
+        // are the same as without it; refills until the batch is full.
+        let mut skip_rng = Rng::new(seed ^ 0x5EED_D15A_6EE0 ^ seen);
+        let skip_stats = skip_stats.clone();
+        let mut tmp = Vec::new();
         std::thread::spawn(move || loop {
             let mut recs = Vec::with_capacity(batch);
-            feed.batch(&mut recs, batch);
+            if wdl_skip > 0.0 {
+                let (mut read, mut dropped) = (0u64, 0u64);
+                while recs.len() < batch {
+                    feed.batch(&mut tmp, batch - recs.len());
+                    for r in &tmp {
+                        read += 1;
+                        let u = (skip_rng.next_u64() >> 40) as f32 / (1u64 << 24) as f32;
+                        if u < wdl_skip_prob(r, wdl_skip) {
+                            dropped += 1;
+                        } else {
+                            recs.push(*r);
+                        }
+                    }
+                }
+                skip_stats[0].fetch_add(read, std::sync::atomic::Ordering::Relaxed);
+                skip_stats[1].fetch_add(dropped, std::sync::atomic::Ordering::Relaxed);
+            } else {
+                feed.batch(&mut recs, batch);
+            }
             let seed_b = rng.next_u64();
             let mut flags = vec![false; recs.len()];
             if mirror {
@@ -2319,8 +2685,9 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
         while seen < total && batches < max_batches {
             let t = seen as f64 / total as f64;
             let cur_lr = lr_end + 0.5 * (lr - lr_end) * (1.0 + (std::f64::consts::PI * t).cos() as f32);
+            let cur_lambda = lambda_at(lambda, lambda_end, t);
             let (recs, flags) = rx.recv().unwrap();
-            let loss = bt.step(pool, &mut p, &mut opt, &recs, &flags, lambda, kl, cur_lr, wd);
+            let loss = bt.step(pool, &mut p, &mut opt, &recs, &flags, cur_lambda, kl, cur_lr, wd);
             seen += recs.len() as u64;
             batches += 1;
             epoch_loss += loss;
@@ -2344,8 +2711,17 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
                     *b = (ql, ep, q.clone());
                 }
                 save_ckpt(&ckpt, sh, kl, fac, &p, &opt, seen);
+                let mut extra = String::new();
+                if lambda_end.is_some() {
+                    extra += &format!(" lambda {cur_lambda:.4}");
+                }
+                if wdl_skip > 0.0 {
+                    let read = skip_stats[0].load(std::sync::atomic::Ordering::Relaxed);
+                    let dropped = skip_stats[1].load(std::sync::atomic::Ordering::Relaxed);
+                    extra += &format!(" wdl-skip dropped {dropped}/{read} ({:.2}%)", 100.0 * dropped as f64 / read.max(1) as f64);
+                }
                 println!(
-                    "epoch {ep} lr {cur_lr:.2e} train {:.6} val {vl:.6} (quantized {ql:.6}) mean|eval| {ve:.1}cp {:.0} pos/s -> {}",
+                    "epoch {ep} lr {cur_lr:.2e} train {:.6} val {vl:.6} (quantized {ql:.6}) mean|eval| {ve:.1}cp {:.0} pos/s -> {}{extra}",
                     epoch_loss / epoch_n as f64,
                     (seen - start_seen) as f64 / secs,
                     path.display()
@@ -2367,6 +2743,181 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
     }
     File::create(&out).unwrap().write_all(&q).unwrap();
     println!("wrote {} ({} bytes, H={} buckets={}{kb_note})", out.display(), q.len(), sh.h, sh.buckets);
+}
+
+/// `buckets` statistics of a sample: output-bucket counts, results and
+/// the expected `--wdl-skip` drop fraction per strength.
+#[derive(Clone, Default)]
+struct BucketStats {
+    n: u64,
+    counts: Vec<u64>,
+    /// White wins, draws (White POV).
+    wins: u64,
+    draws: u64,
+    /// Sum of drop probabilities per `--wdl-skip` strength.
+    drop: Vec<f64>,
+}
+
+impl BucketStats {
+    fn new(buckets: usize, strengths: usize) -> Self {
+        Self { counts: vec![0; buckets], drop: vec![0.0; strengths], ..Default::default() }
+    }
+    fn add(&mut self, r: &Rec, strengths: &[f32]) {
+        let pieces = u64::from_le_bytes(r[..8].try_into().unwrap()).count_ones() as usize;
+        let b = self.counts.len();
+        self.counts[out_bucket(pieces, b)] += 1;
+        self.n += 1;
+        self.wins += (r[26] == 2) as u64;
+        self.draws += (r[26] == 1) as u64;
+        for (d, &st) in self.drop.iter_mut().zip(strengths) {
+            *d += wdl_skip_prob(r, st) as f64;
+        }
+    }
+    fn merge(&mut self, o: &Self) {
+        self.n += o.n;
+        self.wins += o.wins;
+        self.draws += o.draws;
+        self.counts.iter_mut().zip(&o.counts).for_each(|(a, b)| *a += b);
+        self.drop.iter_mut().zip(&o.drop).for_each(|(a, b)| *a += b);
+    }
+    fn line(&self, name: &str, strengths: &[f32]) -> String {
+        let n = self.n.max(1) as f64;
+        let mut l = format!("{name:<40} n={:<11}", self.n);
+        for c in &self.counts {
+            l += &format!(" {:5.1}", 100.0 * *c as f64 / n);
+        }
+        let losses = self.n - self.wins - self.draws;
+        l += &format!(
+            " | W {:4.1} D {:4.1} L {:4.1} |",
+            100.0 * self.wins as f64 / n,
+            100.0 * self.draws as f64 / n,
+            100.0 * losses as f64 / n
+        );
+        for (d, st) in self.drop.iter().zip(strengths) {
+            l += &format!(" skip{st}={:.2}%", 100.0 * d / n);
+        }
+        l
+    }
+}
+
+/// Up to about `max` records of `path` spread evenly over the file (whole
+/// packed chunks / 1M-record blocks at even spacing), or all of it.
+/// Returns the file's total position count.
+fn sample_file(path: &Path, max: u64, mut f: impl FnMut(&Rec)) -> u64 {
+    if packed::is_packed(path) {
+        let pf = packed::PackedFile::open(path).unwrap_or_else(|e| panic!("{e}"));
+        let file = File::open(path).unwrap();
+        let nc = pf.chunks.len().max(1);
+        let avg = (pf.positions / nc as u64).max(1);
+        let k = (max.div_ceil(avg).min(nc as u64) as usize).max(1);
+        let (mut buf, mut recs) = (Vec::new(), Vec::new());
+        for j in 0..k.min(pf.chunks.len()) {
+            recs.clear();
+            pf.read_chunk(&file, j * nc / k, &mut buf, &mut recs).unwrap_or_else(|e| panic!("{e}"));
+            recs.iter().for_each(&mut f);
+        }
+        pf.positions
+    } else if path.extension().and_then(|e| e.to_str()) == Some("bin") {
+        use std::io::Seek;
+        const BLOCK: u64 = 1 << 20;
+        let total = std::fs::metadata(path).unwrap().len() / REC as u64;
+        let nb = total.div_ceil(BLOCK).max(1);
+        let k = max.div_ceil(BLOCK).clamp(1, nb);
+        let mut file = File::open(path).unwrap();
+        let mut raw = vec![0u8; (BLOCK as usize) * REC];
+        for j in 0..k {
+            let start = j * nb / k * BLOCK;
+            let n = BLOCK.min(total.saturating_sub(start)) as usize;
+            file.seek(std::io::SeekFrom::Start(start * REC as u64)).unwrap();
+            file.read_exact(&mut raw[..n * REC]).unwrap();
+            raw[..n * REC].chunks_exact(REC).for_each(|c| f(c.try_into().unwrap()));
+        }
+        total
+    } else {
+        let mut n = 0;
+        packed::for_each_record(path.to_str().unwrap(), |r| {
+            n += 1;
+            f(r)
+        });
+        n
+    }
+}
+
+/// `buckets [--buckets 8] [--max-per-file N] [--wdl-skip s1,s2,..]
+/// [--threads 1] ([--source LABEL] --data PATH...)...` (`--source` and
+/// `--max-per-file` apply to the `--data` after them): the distribution of
+/// positions over the output (material) buckets, by the trainer's bucket
+/// function, per file, per source (`--source` labels the `--data` after
+/// it; default: the file's parent directory) and overall, with the result
+/// mix and the expected `--wdl-skip` drop fraction at each strength (the
+/// mean drop probability, no sampling). `--data` takes files, directories
+/// and manifests like `train`.
+fn cmd_buckets(args: &[String]) {
+    let (mut buckets, mut max, mut threads) = (8usize, u64::MAX, 1usize);
+    let mut strengths: Vec<f32> = Vec::new();
+    let mut label: Option<String> = None;
+    let mut files: Vec<(String, PathBuf, u64)> = Vec::new();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let mut v = || it.next().unwrap_or_else(|| panic!("missing value for {a}")).clone();
+        match a.as_str() {
+            "--buckets" => buckets = v().parse().unwrap(),
+            "--max-per-file" => max = v().parse().unwrap(),
+            "--threads" => threads = v().parse().unwrap(),
+            "--wdl-skip" => strengths = v().split(',').map(|x| x.parse().unwrap()).collect(),
+            "--source" => label = Some(v()),
+            "--data" => {
+                for f in stream::expand(&[PathBuf::from(v())]) {
+                    let l = label.clone().unwrap_or_else(|| {
+                        f.parent().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+                    });
+                    files.push((l, f, max));
+                }
+            }
+            other => panic!("unknown option {other}"),
+        }
+    }
+    assert!(!files.is_empty(), "--data required");
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let results = std::sync::Mutex::new(vec![None::<(BucketStats, u64)>; files.len()]);
+    std::thread::scope(|sc| {
+        for _ in 0..threads.max(1) {
+            sc.spawn(|| loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if i >= files.len() {
+                    return;
+                }
+                let mut st = BucketStats::new(buckets, strengths.len());
+                let total = sample_file(&files[i].1, files[i].2, |r| st.add(r, &strengths));
+                results.lock().unwrap()[i] = Some((st, total));
+            });
+        }
+    });
+    let results = results.into_inner().unwrap();
+    let mut head = format!("{:<40} {:<13}", "file / [source]", "sampled");
+    for b in 0..buckets {
+        head += &format!(" {:>5}", format!("b{b}"));
+    }
+    println!("{head}  (% of sampled positions per output bucket)");
+    let mut sources: Vec<(String, BucketStats, u64)> = Vec::new();
+    let mut all = BucketStats::new(buckets, strengths.len());
+    for ((l, f, _), r) in files.iter().zip(&results) {
+        let (st, total) = r.as_ref().unwrap();
+        println!("{}  of {total}", st.line(&f.file_name().unwrap().to_string_lossy(), &strengths));
+        match sources.iter_mut().find(|s| &s.0 == l) {
+            Some(s) => {
+                s.1.merge(st);
+                s.2 += total;
+            }
+            None => sources.push((l.clone(), st.clone(), *total)),
+        }
+        all.merge(st);
+    }
+    println!("-- per source");
+    for (l, st, total) in &sources {
+        println!("{}  of {total}", st.line(&format!("[{l}]"), &strengths));
+    }
+    println!("{}", all.line("[all]", &strengths));
 }
 
 /// The gradient + AdamW implementation behind `train`: the CPU batch
@@ -2458,7 +3009,7 @@ fn head_args(args: Vec<String>) -> Vec<String> {
 
 pub fn cli(gpu: Option<&MakeBackend>) {
     let args = head_args(std::env::args().skip(1).collect());
-    let usage = "usage: nnue-trainer <convert|shuffle|train|eval|fen-eval|permute|scalecheck|rescale|pack|unpack|stream|shuffle-check> ... (see the module docs)";
+    let usage = "usage: nnue-trainer <convert|shuffle|train|eval|fen-eval|label|permute|scalecheck|rescale|pack|unpack|stream|shuffle-check|buckets> ... (see the module docs)";
     let (cmd, rest) = args.split_first().unwrap_or_else(|| panic!("{usage}"));
     match cmd.as_str() {
         "convert" => cmd_convert(rest),
@@ -2466,6 +3017,7 @@ pub fn cli(gpu: Option<&MakeBackend>) {
         "train" => cmd_train(rest, gpu),
         "eval" => cmd_eval(rest),
         "fen-eval" => cmd_fen_eval(rest),
+        "label" => cmd_label(rest),
         "permute" => cmd_permute(rest),
         "pair-order" => cmd_pair_order(rest),
         "scalecheck" => cmd_scalecheck(rest),
@@ -2474,6 +3026,7 @@ pub fn cli(gpu: Option<&MakeBackend>) {
         "unpack" => packed::cmd_unpack(rest),
         "shuffle-check" => stream::cmd_shuffle_check(rest),
         "stream" => stream::cmd_stream(rest),
+        "buckets" => cmd_buckets(rest),
         _ => panic!("{usage}"),
     }
 }
@@ -3296,6 +3849,86 @@ mod tests {
     }
 
     #[test]
+    fn label_relabels_a_chunk_subset_and_keeps_the_chunks() {
+        let kl = KingLayout::by_name("kb4");
+        let sh = Shape { h: 32, buckets: 8, kb: kl.kb(), hd: 2 };
+        let mut rng = Rng::new(5);
+        let net = quantize(&init_params(sh, &mut rng), sh);
+        let p = dequantize(&net, sh);
+        let dir = std::env::temp_dir().join(format!("nnue-label-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (np, ni, no, nb) = (dir.join("t.bin"), dir.join("in.rfp"), dir.join("out.rfp"), dir.join("out.bin"));
+        std::fs::write(&np, &net).unwrap();
+        let (recs, _) = test_recs(50);
+        // Five chunks of 10; --chunk-subset 2 keeps chunks 0, 2, 4.
+        let mut w = packed::Writer::new(BufWriter::new(File::create(&ni).unwrap()), 1 << 16, true);
+        recs.chunks(10).for_each(|c| w.write_chunk(c));
+        w.finish();
+        let s = |x: &Path| x.to_str().unwrap().to_string();
+        for (out, threads, exact) in [(&no, "2", "--exact"), (&nb, "1", "--exact")] {
+            let args: Vec<String> = ["--net", &s(&np), "--buckets", "8", "--king-buckets", "kb4", "--data", &s(&ni), "--out", &s(out), "--chunk-subset", "2", "--threads", threads, exact]
+                .iter()
+                .map(|x| x.to_string())
+                .collect();
+            cmd_label(&args);
+        }
+        let want: Vec<Rec> = recs
+            .chunks(10)
+            .step_by(2)
+            .flatten()
+            .map(|r| {
+                let mut acc = vec![0.0; 2 * sh.h];
+                let o = (forward(&p, sh, &decode(r, 0.0, 8, false, kl), &mut acc) * SCALE).round();
+                let t = (if r[27] == 1 { -o } else { o }) as i16;
+                let mut q = *r;
+                q[24..26].copy_from_slice(&t.to_le_bytes());
+                q
+            })
+            .collect();
+        let mut got = Vec::new();
+        packed::for_each_record(&s(&no), |r| got.push(*r));
+        assert_eq!(got, want);
+        let raw = std::fs::read(&nb).unwrap();
+        assert_eq!(raw.chunks_exact(REC).map(|c| -> Rec { c.try_into().unwrap() }).collect::<Vec<_>>(), want);
+        // Incremental accumulators: within 1 cp of the exact forward.
+        let args: Vec<String> = ["--net", &s(&np), "--buckets", "8", "--king-buckets", "kb4", "--data", &s(&ni), "--out", &s(&no), "--chunk-subset", "2", "--threads", "2"]
+            .iter()
+            .map(|x| x.to_string())
+            .collect();
+        cmd_label(&args);
+        let mut inc = Vec::new();
+        packed::for_each_record(&s(&no), |r| inc.push(*r));
+        assert_eq!(inc.len(), want.len());
+        for (a, b) in inc.iter().zip(&want) {
+            assert_eq!(a[..24], b[..24]);
+            assert_eq!(a[26..], b[26..]);
+            let (x, y) = (i16::from_le_bytes([a[24], a[25]]), i16::from_le_bytes([b[24], b[25]]));
+            assert!((x - y).abs() <= 1, "{x} vs {y}");
+        }
+        // A temporary name (not `.bin`) is still packed: about 1/K of the
+        // input's size, not 32 bytes per position.
+        let nt = dir.join("out.rfp.tmp");
+        let args: Vec<String> = ["--net", &s(&np), "--buckets", "8", "--king-buckets", "kb4", "--data", &s(&ni), "--out", &s(&nt), "--chunk-subset", "2"]
+            .iter()
+            .map(|x| x.to_string())
+            .collect();
+        cmd_label(&args);
+        assert!(packed::is_packed(&nt));
+        let (in_len, t_len) = (std::fs::metadata(&ni).unwrap().len(), std::fs::metadata(&nt).unwrap().len());
+        assert!(t_len < (want.len() * REC) as u64 && t_len * 4 < in_len * 3, "{t_len} vs input {in_len}");
+        std::fs::remove_file(&nt).unwrap();
+        // The relabelled copy has the subset's chunk structure.
+        let sub = stream::subset(stream::open_sources(&[ni.clone()]), 2);
+        let lab = stream::open_sources(&[no.clone()]);
+        assert_eq!(sub[0].chunks(), 3);
+        assert_eq!((0..3).map(|i| sub[0].chunk_len(i)).collect::<Vec<_>>(), (0..lab[0].chunks()).map(|i| lab[0].chunk_len(i)).collect::<Vec<_>>());
+        for f in [&np, &ni, &no, &nb] {
+            std::fs::remove_file(f).unwrap();
+        }
+        std::fs::remove_dir(&dir).unwrap();
+    }
+
+    #[test]
     fn pairwise_skip_warm_start_and_quantisation() {
         let kl = KingLayout::by_name("kb4");
         let plain = Shape { h: 32, buckets: 8, kb: kl.kb(), hd: 0 };
@@ -3413,6 +4046,83 @@ mod tests {
         }
     }
 
+    /// `--ft-clip` sets a process-wide value, so this test runs its body
+    /// (`ft_clip_child`) in a child process: the other tests keep CLIP.
+    #[test]
+    fn ft_clip_exports_an_i8_ft() {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "tests::ft_clip_child", "--ignored", "--test-threads", "1"])
+            .env("NNUE_FT_CLIP_CHILD", "1")
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success() && log.contains("1 passed"), "child failed:\n{log}");
+    }
+
+    #[test]
+    #[ignore = "run by ft_clip_exports_an_i8_ft in a child process"]
+    fn ft_clip_child() {
+        if std::env::var_os("NNUE_FT_CLIP_CHILD").is_none() {
+            return;
+        }
+        FT_CLIP.store((127.0 / QA).to_bits(), std::sync::atomic::Ordering::Relaxed);
+        let (recs, mirror) = test_recs(300);
+        for (kl, factorise) in [(NO_BUCKETS, false), (KingLayout::by_name("kb4m"), true)] {
+            for fused in [false, true] {
+                let sh = Shape { h: 32, buckets: 8, kb: kl.kb(), hd: 0 };
+                let fac = Fac::new(sh, factorise);
+                let mut rng = Rng::new(5);
+                let mut p = if factorise { init_factor(sh, &mut rng) } else { init_params(sh, &mut rng) };
+                // A start far outside the i8 box (as an --init net at the
+                // 1.98 clip): W and F up to +-CLIP.
+                let (n, ftb) = (sh.len(), sh.ft_b());
+                for (i, x) in p.iter_mut().enumerate() {
+                    if i < ftb || i >= n {
+                        *x = (rng.uniform(1.0) * 2.0 * CLIP).clamp(-CLIP, CLIP);
+                    }
+                }
+                clip_ft(&mut p, sh, fac);
+                let len = p.len();
+                let mut p = AVec::from(p);
+                let mut opt = Adam { m: AVec::zeros(len), v: AVec::zeros(len), step: 0 };
+                let mut bt = batch::BatchTrainer::new(sh, 64, false, fac.fl, factorise);
+                batch::Pool::with(2, |pool| {
+                    for k in 0..6 {
+                        let (r, m) = (&recs[k * 50..k * 50 + 50], &mirror[k * 50..k * 50 + 50]);
+                        if fused {
+                            bt.step(pool, &mut p, &mut opt, r, m, 0.5, &kl, 0.05, 0.0);
+                        } else {
+                            bt.batch(pool, &p, r, m, 0.5, &kl);
+                            bt.adam(pool, &mut p, &mut opt, 0.05, 0.0, 1.0 / 50.0);
+                        }
+                    }
+                    bt.export(&mut p, &mut opt);
+                });
+                let mut merged = vec![0.0f32; n];
+                let pm: &[f32] = if factorise {
+                    merge_factor(&p, sh, fac, &mut merged);
+                    // The projection keeps W + F in the box before the
+                    // merge clamp (up to one rounding).
+                    let c = ft_clip();
+                    for i in 0..ftb {
+                        let raw = p[i] + p[n + i % fac.fl];
+                        assert!(raw.abs() <= c * (1.0 + 1e-6), "W + F = {raw} at {i}");
+                    }
+                    &merged
+                } else {
+                    &p
+                };
+                let q = quantize(pm, sh);
+                let ft = q[..2 * ftb].chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]));
+                let (max, at) = ft.fold((0, 0), |(m, a), w| (m.max(w.unsigned_abs()), a + (w.unsigned_abs() == 127) as usize));
+                assert!(max <= 127, "{} fac={factorise} fused={fused}: max |FT weight| {max}", kl.name);
+                assert!(at > 0, "the clip should bind in this test");
+                // Biases stay i16 and are not clipped to the FT box.
+                assert!(p[ftb..ftb + sh.h].iter().all(|x| x.abs() <= CLIP));
+            }
+        }
+    }
+
     #[test]
     fn batch_trainer_is_deterministic() {
         let sh = Shape { h: 96, buckets: 8, kb: 1, hd: 0 };
@@ -3434,5 +4144,47 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn out_bucket_matches_decode_and_spans_all_buckets() {
+        let r = encode("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1 | 10 | 0.5").unwrap();
+        assert_eq!(decode(&r, 0.5, 8, false, NO_BUCKETS).bucket, out_bucket(32, 8));
+        assert_eq!(out_bucket(32, 8), 7);
+        assert_eq!(out_bucket(2, 8), 0);
+        assert_eq!(out_bucket(5, 8), 0);
+        assert_eq!(out_bucket(6, 8), 1);
+        assert_eq!(out_bucket(20, 1), 0);
+        let mut seen = [false; 8];
+        for n in 2..=32 {
+            seen[out_bucket(n, 8)] = true;
+        }
+        assert!(seen.iter().all(|&s| s));
+    }
+
+    #[test]
+    fn wdl_skip_prob_grows_with_disagreement() {
+        let rec = |score: &str, res: &str| encode(&format!("4k3/8/8/8/8/8/8/4K3 w - - 0 1 | {score} | {res}")).unwrap();
+        // Agreeing: level score in a draw, big score in a win.
+        assert!(wdl_disagreement(&rec("0", "0.5")) < 1e-6);
+        assert!(wdl_disagreement(&rec("2000", "1")) < 0.01);
+        // Point-of-view free: a Black-to-move record is stored White POV.
+        let b = encode("4k3/8/8/8/8/8/8/4K3 b - - 0 1 | 2000 | 0").unwrap();
+        assert!((wdl_disagreement(&b) - wdl_disagreement(&rec("2000", "0"))).abs() < 1e-6);
+        // Monotone in the disagreement, 0 at strength 0, capped at 1.
+        let ps: Vec<f32> = ["0", "200", "400", "800", "3000"].iter().map(|s| wdl_skip_prob(&rec(s, "0"), 1.0)).collect();
+        assert!(ps.windows(2).all(|w| w[0] < w[1]), "{ps:?}");
+        assert!((ps[0] - 0.125).abs() < 1e-4, "level score, lost game: d = 0.5 -> s/8");
+        assert!(wdl_skip_prob(&rec("3000", "0"), 0.0) == 0.0);
+        assert!(wdl_skip_prob(&rec("32000", "0"), 4.0) == 1.0);
+    }
+
+    #[test]
+    fn lambda_schedule_is_linear_and_constant_when_off() {
+        assert_eq!(lambda_at(0.5, None, 0.7), 0.5);
+        assert_eq!(lambda_at(0.5, Some(1.0), 0.0), 0.5);
+        assert!((lambda_at(0.5, Some(1.0), 0.5) - 0.75).abs() < 1e-6);
+        assert!((lambda_at(0.5, Some(0.0), 1.0) - 0.0).abs() < 1e-6);
+        assert!((lambda_at(0.5, Some(0.0), 2.0) - 0.0).abs() < 1e-6);
     }
 }

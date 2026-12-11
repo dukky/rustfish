@@ -89,6 +89,38 @@ impl ChunkSource for RawSource {
     }
 }
 
+/// Every `k`-th chunk of a source (chunks 0, k, 2k, ...), renumbered
+/// 0, 1, 2, ...: `train --chunk-subset k` and `label --chunk-subset k`
+/// select the same records, and `label` keeps the chunk structure, so a
+/// relabelled copy streams in the same order as the subset of the original.
+pub struct Subset {
+    inner: Arc<dyn ChunkSource>,
+    k: usize,
+}
+
+impl ChunkSource for Subset {
+    fn name(&self) -> String {
+        format!("{} (every {}th chunk)", self.inner.name(), self.k)
+    }
+    fn chunks(&self) -> usize {
+        self.inner.chunks().div_ceil(self.k)
+    }
+    fn chunk_len(&self, i: usize) -> u64 {
+        self.inner.chunk_len(i * self.k)
+    }
+    fn read_chunk(&self, i: usize, out: &mut Vec<Rec>) -> Result<(), String> {
+        self.inner.read_chunk(i * self.k, out)
+    }
+}
+
+/// `sources` restricted to every `k`-th chunk (`k` <= 1: unchanged).
+pub fn subset(sources: Vec<Arc<dyn ChunkSource>>, k: usize) -> Vec<Arc<dyn ChunkSource>> {
+    if k <= 1 {
+        return sources;
+    }
+    sources.into_iter().map(|inner| -> Arc<dyn ChunkSource> { Arc::new(Subset { inner, k }) }).collect()
+}
+
 /// Expands `--data` arguments: files, directories (their `*.rfp` and
 /// `*.bin` files, sorted) and manifests (`*.txt` / `*.list`: one path per
 /// line, relative to the manifest, `#` comments).
@@ -361,7 +393,8 @@ pub fn cmd_shuffle_check(args: &[String]) {
     );
 }
 
-/// `stream --data <..>... [--shuffle-buffer N] [--threads 1] [--seed 1]`:
+/// `stream --data <..>... [--shuffle-buffer N] [--threads 1] [--seed 1]
+/// [--stream-stride S] [--chunk-subset K]`:
 /// writes the shuffled stream as 32-byte records to stdout until the reader
 /// closes it. For trainers with their own pool reader (Metal): `mkfifo f;
 /// nnue-trainer stream --data dir > f & <trainer> train --data f
@@ -369,6 +402,7 @@ pub fn cmd_shuffle_check(args: &[String]) {
 pub fn cmd_stream(args: &[String]) {
     use std::io::Write;
     let (mut data, mut cap, mut threads, mut seed, mut stride) = (Vec::new(), DEFAULT_BUFFER, 1usize, 1u64, 1u64);
+    let mut k = 1usize;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut v = || it.next().unwrap_or_else(|| panic!("missing value for {a}")).clone();
@@ -378,10 +412,11 @@ pub fn cmd_stream(args: &[String]) {
             "--threads" => threads = v().parse().unwrap(),
             "--seed" => seed = v().parse().unwrap(),
             "--stream-stride" => stride = v().parse().unwrap(),
+            "--chunk-subset" => k = v().parse().unwrap(),
             other => panic!("unknown option {other}"),
         }
     }
-    let mut s = Stream::with_stride(open_sources(&data), cap, threads, seed, stride);
+    let mut s = Stream::with_stride(subset(open_sources(&data), k), cap, threads, seed, stride);
     eprintln!("stream: {} positions per pass, shuffle buffer {cap}", s.positions);
     let mut out = std::io::BufWriter::with_capacity(1 << 22, std::io::stdout().lock());
     let mut recs = Vec::new();

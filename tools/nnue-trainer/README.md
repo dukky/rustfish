@@ -44,6 +44,43 @@ $T shuffle-check --data packed/ --shuffle-buffer 16777216           # loader spe
 
 Plain `.bin` files without `--shuffle-buffer` still use the old pool feed.
 
+## Recipe options (off by default; the CUDA trainer shares them)
+
+- `--lambda-end X`: lambda (the result weight in the target) moves linearly
+  in positions seen from `--lambda` to `X` over the run; the epoch line logs
+  the current value. Validation loss keeps using `--lambda`, so val losses
+  stay comparable across arms.
+- `--wdl-skip S`: the loader drops a position with probability
+  `min(1, S * d^3)`, `d = |result - sigmoid(score / 400)|` (how strongly the
+  game result contradicts the stored score), and refills the batch. Its own
+  RNG stream (from `--seed`), so the run is deterministic and shuffle /
+  mirror draws are unchanged; `seen` and `--epoch-size` count kept
+  positions. The epoch line logs the dropped fraction.
+- `buckets --data D... [--source LABEL] [--max-per-file N] [--wdl-skip 1,2,4]
+  [--threads N]`: the distribution over the 8 output (material) buckets per
+  file, per source and overall (the trainer's bucket function), with the
+  W/D/L mix and the expected `--wdl-skip` drop fraction per strength.
+
+- `--chunk-subset K` (streaming): train on chunks 0, K, 2K, ... of every
+  source only (renumbered; the in-chunk `--stream-stride` and the pass order
+  work on the subset as on any source). 1 (default) = all chunks.
+
+## Teacher labels for distillation (`label`)
+
+`label --net TEACHER --buckets 8 --king-buckets kb16m --data IN --out OUT
+[--chunk-subset K] [--max-chunks M] [--threads T]` (default 1 thread) writes
+chunks 0, K, 2K, ... of `IN` with each record's score replaced by the
+teacher's float eval (exactly what `eval` computes, White POV cp; board, side
+to move and result kept). The output is packed (any name not ending in `.bin`;
+`.bin` = 32-byte records) with one chunk per input chunk,
+so `train --data OUT` and `train --data IN --chunk-subset K` see the same
+chunks in the same order for the same seed: a raw-label vs teacher-label A/B
+on identical positions with no second copy on disk. `--wdl-skip` then
+measures disagreement with the teacher's score. CPU only (a scalar-plus-
+autovectorised float forward, no incremental accumulators); the summary
+line gives pos/s and the mean |teacher - score|. Build with `--features h1-32`
+for H1 32 nets, as for `eval`.
+
 ## Speed (batch kernels, `src/batch.rs`)
 
 The forward pass runs by samples over 64-float column tiles of a tile-major
@@ -100,6 +137,17 @@ kb8m H 512, 3 x 2M positions: val 0.037560 (quantized 0.037757) vs f32
 0.037563 (0.037791). Deterministic across ISAs and threads (unit tests check
 the software conversion against the hardware one); not bit-identical to
 f32 runs.
+
+`--ft-clip c` (default 1.98 = no change, bit-identical; also in the CUDA
+trainer): every exported FT weight stays in `+-round(c * 255)`; `c =
+127/255 = 0.498039` exports an i8-exact FT for the engine's `FtStore=i8`
+(~+6-10% NPS). FT biases stay i16. Plain FT weights clamp to +-c in AdamW;
+with `--factorise` the box is on the exported `W + F`: `F` clamps to +-c and
+each bucket's `W` is projected to `clamp(W + F, +-c) - F` after its step
+(and at an `--init`/`--resume` start), so training, checkpoint and export
+agree. GPU lazy AdamW projects a skipped row at its catch-up (not
+bit-equal to dense then; `NNUE_CUDA_NO_LAZY=1` for the CPU order). Test:
+`ft_clip_exports_an_i8_ft`.
 
 The batch's units run as one dependency-ordered stream (no barriers;
 +2-4%, 3 sub-batches in flight: 4 was 5% slower).
