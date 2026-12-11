@@ -84,8 +84,8 @@ tunables! {
     // Root aspiration half-window (widened by 2x this per fail).
     aspiration_window, "AspirationWindow", 30, 10, 100;
     // History bonus = min(mul * depth, max).
-    history_bonus_mul, "HistoryBonusMul", 160, 64, 400;
-    history_bonus_max, "HistoryBonusMax", 1132, 512, 4096;
+    history_bonus_mul, "HistoryBonusMul", 166, 64, 400;
+    history_bonus_max, "HistoryBonusMax", 1146, 512, 4096;
     // LMR: table = round(ln d * ln m * 1000 / div + base / 1000), in plies.
     lmr_table_div, "LmrTableDiv", 1925, 1200, 3500;
     lmr_table_base, "LmrTableBase", 448, 0, 1000;
@@ -110,18 +110,18 @@ tunables! {
     // hard-coded search literals, defaults = the old constants (bench-identical).
     // Pruning depth limits and offsets.
     // Move futility: value = static eval + FutilityBase + FutilityMarginD1 * depth / 2, up to this depth.
-    futility_base, "FutilityBase", 0, -100, 200;
+    futility_base, "FutilityBase", -21, -100, 200;
     futility_max_depth, "FutilityMaxDepth", 8, 3, 12;
     // Quiet / capture SEE prunes apply up to these depths.
     see_quiet_max_depth, "SeeQuietMaxDepth", 8, 3, 12;
     see_capture_max_depth, "SeeCaptureMaxDepth", 6, 2, 10;
     probcut_min_depth, "ProbcutMinDepth", 5, 3, 9;
     // IIR from this depth (>= 4: futility/RFP/razoring decide on the true depth).
-    iir_min_depth, "IirMinDepth", 4, 4, 10;
+    iir_min_depth, "IirMinDepth", 6, 4, 10;
     // Aspiration: each fail widens the failing side by AspirationWindow * AspirationWidenMul,
     // and that step grows by AspirationWidenGrowthPct % per fail (0 = linear, the old rule).
     aspiration_widen_mul, "AspirationWidenMul", 2, 1, 8;
-    aspiration_widen_growth_pct, "AspirationWidenGrowthPct", 0, 0, 200;
+    aspiration_widen_growth_pct, "AspirationWidenGrowthPct", 13, 0, 200;
     // Time management: a score drop of more than ScoreDropMargin cp vs the last
     // iteration scales the soft target by ScoreDropExtendPct / 100.
     score_drop_margin, "ScoreDropMargin", 40, 10, 150;
@@ -136,11 +136,11 @@ tunables! {
     corr_weight_cont, "CorrWeightCont", 39, 0, 256;
     // Capture history: ordering divisor (vs 16 * SEE) and the capture SEE prune's shift divisor.
     capture_history_div, "CaptureHistoryDiv", 8, 2, 32;
-    capture_history_see_div, "CaptureHistorySeeDiv", 64, 16, 256;
+    capture_history_see_div, "CaptureHistorySeeDiv", 63, 16, 256;
     // History updates, in % of history_bonus(depth): malus on the other tried quiets
     // (main + continuation), the continuation-history share of both, and capture bonus/malus.
-    history_malus_pct, "HistoryMalusPct", 100, 25, 300;
-    cont_history_pct, "ContHistoryPct", 100, 25, 300;
+    history_malus_pct, "HistoryMalusPct", 98, 25, 300;
+    cont_history_pct, "ContHistoryPct", 103, 25, 300;
     capture_history_bonus_pct, "CaptureHistoryBonusPct", 100, 25, 300;
     capture_history_malus_pct, "CaptureHistoryMalusPct", 100, 25, 300;
 
@@ -150,9 +150,9 @@ tunables! {
     // default, neutral); positive = good history prunes less, bad history more.
     // Quiet SEE threshold and futility value: + h * Mul / 16384 cp; LMP limit: + h * Mul16 / 16
     // / 16384 moves.
-    see_quiet_hist_mul, "SeeQuietHistMul", 0, -64, 256;
-    futility_hist_mul, "FutilityHistMul", 0, -64, 256;
-    lmp_hist_mul_16, "LmpHistMul16", 0, -64, 128;
+    see_quiet_hist_mul, "SeeQuietHistMul", 3, -64, 256;
+    futility_hist_mul, "FutilityHistMul", 9, -64, 256;
+    lmp_hist_mul_16, "LmpHistMul16", -5, -64, 128;
     // LMR for non-killer quiets: r -= LmrHistOffset1024 + h * LmrHistMul1024 / 16384 (1/1024
     // ply), replacing the old LmrPriority1024 step for positive-history quiets; defaults fitted
     // to match that step on average (see search.rs). LmrHistContinuous = 0 restores the old step.
