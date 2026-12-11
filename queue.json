@@ -118,11 +118,5 @@
     "2a17e0106e0a0fa6d2e06ccb230acf4968dbbf50",
     "7d8e6f3eaba0ee1543d8109ce4a37ab83a010cc7",
     "c34be715bf041e2c34d8e4764019c3def70c83f6"
-  ],
-  "cancel_sweep": [
-    {
-      "prefix": "SPRT q-bot-time-fix-1210-1046 ",
-      "until": "2026-12-11T03:06:31Z"
-    }
   ]
 }
