@@ -283,7 +283,8 @@ impl std::ops::Deref for AlignedI16 {
 }
 
 /// i8 feature rows (`FtI8`), each H bytes, 64-byte aligned (H % 64 == 0);
-/// empty when off. Only for nets whose weights all fit i8 (exact).
+/// empty when off. Only for nets whose weights all fit i8, or (`ROW_I8X4`)
+/// are all multiples of 4 whose quarters fit i8 (exact either way).
 #[derive(Clone)]
 struct I8Rows {
     lines: crate::hugemem::HugeBuf<Line>,
@@ -296,16 +297,17 @@ impl I8Rows {
         Self { lines: unsafe { crate::hugemem::HugeBuf::<Line>::zeroed(0) }, rows: 0 }
     }
 
-    /// `None` if a weight is outside [-128, 127].
-    fn new(ft_w: &[i16]) -> Option<Self> {
-        if ft_w.iter().any(|w| !(-128..=127).contains(w)) {
+    /// Rows of `w >> shift` (shift 0 or 2); `None` unless every weight
+    /// is a multiple of `1 << shift` and `w >> shift` fits [-128, 127].
+    fn new(ft_w: &[i16], shift: u32) -> Option<Self> {
+        if !fits_i8(ft_w, shift) {
             return None;
         }
         // SAFETY: all-zero is a valid `Line`.
         let mut lines = unsafe { crate::hugemem::HugeBuf::<Line>::zeroed(ft_w.len() / 64) };
         // SAFETY: the buffer holds ft_w.len() bytes.
         let b = unsafe { std::slice::from_raw_parts_mut(lines.as_mut_ptr() as *mut i8, ft_w.len()) };
-        b.iter_mut().zip(ft_w).for_each(|(b, &w)| *b = w as i8);
+        b.iter_mut().zip(ft_w).for_each(|(b, &w)| *b = (w >> shift) as i8);
         Some(Self { lines, rows: ft_w.len() / H })
     }
 
@@ -317,11 +319,40 @@ impl I8Rows {
     }
 }
 
+/// Whether every weight is a multiple of `1 << shift` with `w >> shift`
+/// in [-128, 127].
+fn fits_i8(ft_w: &[i16], shift: u32) -> bool {
+    let m = (1i16 << shift) - 1;
+    ft_w.iter().all(|&w| w & m == 0 && (-128..=127).contains(&(w >> shift)))
+}
+
 /// Feature-row storage kinds (`FtRow::KIND`), and `FtStore`'s default
-/// `FT_AUTO` (i8 when every feature weight fits, else i16).
+/// `FT_AUTO` (i8 when every feature weight fits, else i8x4 when every
+/// weight is a multiple of 4 whose quarter fits, else i16).
 pub(crate) const ROW_I16: u8 = 0;
 pub(crate) const ROW_I8: u8 = 2;
+pub(crate) const ROW_I8X4: u8 = 3;
 pub(crate) const FT_AUTO: u8 = 255;
+
+/// `FtStore` name of a row kind.
+pub(crate) fn ft_kind_name(kind: u8) -> &'static str {
+    match kind {
+        ROW_I8 => "i8",
+        ROW_I8X4 => "i8x4",
+        _ => "i16",
+    }
+}
+
+/// The narrowest exact row kind for these feature weights.
+fn auto_kind(ft_w: &[i16]) -> u8 {
+    if fits_i8(ft_w, 0) {
+        ROW_I8
+    } else if fits_i8(ft_w, 2) {
+        ROW_I8X4
+    } else {
+        ROW_I16
+    }
+}
 
 /// A feature row as the update kernels read it: `[i16; H]` (the net file's
 /// weights) or `[i8; H]` (nets whose feature weights all fit i8). Kernels
@@ -330,6 +361,9 @@ pub(crate) const FT_AUTO: u8 = 255;
 pub(crate) trait FtRow: Sync + 'static {
     const KIND: u8;
     const NARROW: bool = Self::KIND != ROW_I16;
+    /// Narrow rows hold `w >> 2` (`ROW_I8X4`): kernels shift the summed
+    /// delta left by 2, which equals summing the weights (wrapping i16).
+    const SHL2: bool = false;
     fn get(net: &Network, f: usize) -> &Self;
     /// Weight `i` of the row.
     fn val(&self, i: usize) -> i16;
@@ -356,6 +390,25 @@ impl FtRow for [i8; H] {
     #[inline(always)]
     fn val(&self, i: usize) -> i16 {
         self[i] as i16
+    }
+}
+
+/// An i8 row holding each weight divided by 4 (`ROW_I8X4`), same layout
+/// as `[i8; H]`.
+#[repr(transparent)]
+pub(crate) struct I8x4(pub(crate) [i8; H]);
+
+impl FtRow for I8x4 {
+    const KIND: u8 = ROW_I8X4;
+    const SHL2: bool = true;
+    #[inline(always)]
+    fn get(net: &Network, f: usize) -> &Self {
+        // SAFETY: `I8x4` is a transparent `[i8; H]`.
+        unsafe { &*(net.ft8.row(f) as *const [i8; H] as *const I8x4) }
+    }
+    #[inline(always)]
+    fn val(&self, i: usize) -> i16 {
+        (self.0[i] as i16) << 2
     }
 }
 
@@ -423,8 +476,10 @@ impl Network {
         }
         // FtStore auto: i8 rows when every feature weight fits (exact, half
         // the bytes per row); other nets keep the original i16 kernels.
-        if let Some(r) = I8Rows::new(&net.ft_w) {
-            (net.ft8, net.ft_kind) = (r, ROW_I8);
+        let kind = auto_kind(&net.ft_w);
+        if kind != ROW_I16 {
+            net.ft8 = I8Rows::new(&net.ft_w, if kind == ROW_I8X4 { 2 } else { 0 }).unwrap();
+            net.ft_kind = kind;
         }
         Ok(net)
     }
@@ -455,13 +510,12 @@ impl Network {
         self.ft_kind
     }
 
-    /// The storage `FtStore` setting `store` (`ROW_I16`, `ROW_I8` or
-    /// `FT_AUTO`) picks for this net: auto is i8 when every feature
-    /// weight fits i8, else i16.
+    /// The storage `FtStore` setting `store` (`ROW_I16`, `ROW_I8`,
+    /// `ROW_I8X4` or `FT_AUTO`) picks for this net: auto is the narrowest
+    /// exact kind (`auto_kind`).
     pub(crate) fn ft_kind_for(&self, store: u8) -> u8 {
         match store {
-            FT_AUTO if self.ft_kind == ROW_I8 || self.ft_w.iter().all(|w| (-128..=127).contains(w)) => ROW_I8,
-            FT_AUTO => ROW_I16,
+            FT_AUTO => auto_kind(&self.ft_w),
             k => k,
         }
     }
@@ -473,7 +527,10 @@ impl Network {
         let mut n = self.clone();
         (n.ft8, n.ft_kind) = (I8Rows::empty(), kind);
         match kind {
-            ROW_I8 => n.ft8 = I8Rows::new(&self.ft_w).ok_or("a feature weight is outside [-128, 127]")?,
+            ROW_I8 => n.ft8 = I8Rows::new(&self.ft_w, 0).ok_or("a feature weight is outside [-128, 127]")?,
+            ROW_I8X4 => {
+                n.ft8 = I8Rows::new(&self.ft_w, 2).ok_or("a feature weight is not a multiple of 4 in [-512, 508]")?
+            }
             _ => n.ft_kind = ROW_I16,
         }
         Ok(n)
@@ -482,7 +539,7 @@ impl Network {
     /// Bytes of the feature weights the update kernels read.
     pub(crate) fn ft_bytes(&self) -> usize {
         match self.ft_kind {
-            ROW_I8 => self.ft8.rows * H,
+            ROW_I8 | ROW_I8X4 => self.ft8.rows * H,
             _ => self.ft_w.len() * 2,
         }
     }
@@ -572,6 +629,7 @@ impl Accumulator {
     pub(crate) fn refresh_with<L: Layout>(net: &Network, board: &Board) -> Self {
         match net.ft_kind() {
             ROW_I8 => Self::refresh_t::<L, [i8; H]>(net, board),
+            ROW_I8X4 => Self::refresh_t::<L, I8x4>(net, board),
             _ => Self::refresh_t::<L, [i16; H]>(net, board),
         }
     }
@@ -868,7 +926,7 @@ impl<L: Layout> NnueState<L> {
             for &(sq, p) in d.add[..d.n_add].iter().chain(d.sub[..d.n_sub].iter()) {
                 let f = feature(persp, p.unwrap(), sq, k);
                 match net.ft_kind() {
-                    ROW_I8 => prefetch_row(<[i8; H] as FtRow>::get(net, f)),
+                    ROW_I8 | ROW_I8X4 => prefetch_row(<[i8; H] as FtRow>::get(net, f)),
                     _ => prefetch_row(net.row(f)),
                 }
             }
@@ -970,8 +1028,23 @@ fn apply_delta_with<L: Layout, const EVAL: bool>(
 ) -> i64 {
     match net.ft_kind() {
         ROW_I16 => apply_delta_t::<L, EVAL, [i16; H]>(net, src, dst, cache, stm, b, act),
-        _ => apply_delta_i8::<L, EVAL>(net, src, dst, cache, stm, b, act),
+        ROW_I8 => apply_delta_i8::<L, EVAL>(net, src, dst, cache, stm, b, act),
+        _ => apply_delta_i8x4::<L, EVAL>(net, src, dst, cache, stm, b, act),
     }
+}
+
+/// The i8x4-row instance, out of line like `apply_delta_i8`.
+#[inline(never)]
+fn apply_delta_i8x4<L: Layout, const EVAL: bool>(
+    net: &Network,
+    src: &Accumulator,
+    dst: &mut Slot,
+    cache: &RefCell<Vec<CacheEntry>>,
+    stm: Color,
+    b: usize,
+    act: Option<&mut head::Scratch>,
+) -> i64 {
+    apply_delta_t::<L, EVAL, I8x4>(net, src, dst, cache, stm, b, act)
 }
 
 /// The i8-row instance, out of line so the i16 path's inlined code stays
@@ -1154,12 +1227,13 @@ fn update(out: &mut [i16; H], src: &[i16; H], adds: &[&[i16; H]], subs: &[&[i16;
 }
 
 /// Update kernels for narrow feature rows (`FtRow::NARROW`, i.e.
-/// `[i8; H]`): `out = src + Σ adds - Σ subs` with every row sign-extended
-/// to its exact i16 weights, so the results equal the i16 kernels' bit for
-/// bit. The `delta*` helpers are shared with the fused head update
+/// `[i8; H]` or `I8x4`): `out = src + Σ adds - Σ subs` with every row
+/// sign-extended to i16 (and the summed delta shifted left by 2 for
+/// `I8x4`, exact in wrapping i16), so the results equal the i16 kernels'
+/// bit for bit. The `delta*` helpers are shared with the fused head update
 /// (`nnue_head.rs`).
 pub(crate) mod ftp {
-    use super::{cast_rows, FtRow, H};
+    use super::{FtRow, H};
 
     #[inline(always)]
     pub(crate) fn update<R: FtRow>(out: &mut [i16; H], src: &[i16; H], adds: &[&R], subs: &[&R]) {
@@ -1178,10 +1252,12 @@ pub(crate) mod ftp {
         unsafe { run::<true, R>(out, out2, src, adds, subs) }
     }
 
-    /// i8 rows as `[i8; H]`s (for `R::KIND == ROW_I8` only).
+    /// Narrow rows as `[i8; H]`s (for `R::NARROW` only).
     #[inline(always)]
     fn bytes<'a, 'b, R: FtRow>(r: &'b [&'a R]) -> &'b [&'a [i8; H]] {
-        cast_rows::<R, [i8; H]>(r)
+        assert!(R::NARROW);
+        // SAFETY: both narrow row types are (transparent) `[i8; H]`s.
+        unsafe { std::mem::transmute::<&'b [&'a R], &'b [&'a [i8; H]]>(r) }
     }
 
     #[inline(always)]
@@ -1268,6 +1344,9 @@ pub(crate) mod ftp {
                     let b = vld1q_s8(r.as_ptr().add(o));
                     (d0, d1) = (vsubq_s16(d0, vmovl_s8(vget_low_s8(b))), vsubq_s16(d1, vmovl_high_s8(b)));
                 }
+                if R::SHL2 {
+                    (d0, d1) = (vshlq_n_s16::<2>(d0), vshlq_n_s16::<2>(d1));
+                }
                 [d0, d1]
             }
         }
@@ -1295,6 +1374,9 @@ pub(crate) mod ftp {
                 for r in bytes(subs) {
                     d = _mm256_sub_epi16(d, _mm256_cvtepi8_epi16(_mm_loadu_si128(r.as_ptr().add(o) as *const __m128i)));
                 }
+                if R::SHL2 {
+                    d = _mm256_slli_epi16::<2>(d);
+                }
                 d
             }
         }
@@ -1314,6 +1396,9 @@ pub(crate) mod ftp {
                 }
                 for r in bytes(subs) {
                     d = _mm512_sub_epi16(d, _mm512_cvtepi8_epi16(_mm256_loadu_si256(r.as_ptr().add(o) as *const __m256i)));
+                }
+                if R::SHL2 {
+                    d = _mm512_slli_epi16::<2>(d);
                 }
                 d
             }
@@ -2591,6 +2676,71 @@ mod tests {
     #[test]
     fn ft_store_kernels_match_scalar() {
         ft_kernels_match_scalar::<[i8; H]>(&Network::random_kb(32, 127, 100, KB).with_ft_kind(ROW_I8).unwrap());
+        ft_kernels_match_scalar::<I8x4>(&times4(Network::random_kb(33, 127, 100, KB)).with_ft_kind(ROW_I8X4).unwrap());
+    }
+
+    /// `net` with every feature weight multiplied by 4 (wrapping).
+    fn times4(mut net: Network) -> Network {
+        let w: Vec<i16> = net.ft_w.iter().map(|w| w.wrapping_mul(4)).collect();
+        net.ft_w = AlignedI16::new(&w);
+        net
+    }
+
+    /// i8x4 rows: exact against i16 rows of the same weights (multiples of
+    /// 4 up to the limits [-512, 508]), from scratch and incrementally;
+    /// auto picks them only when every weight is on the grid and the
+    /// narrower i8 does not fit.
+    #[test]
+    fn ft_store_i8x4_is_exact() {
+        let mut base = times4(Network::random_kb(34, 127, 100, KB));
+        let mut w = base.ft_w.to_vec();
+        (w[0], w[1], w[2]) = (-512, 508, -4);
+        base.ft_w = AlignedI16::new(&w);
+        assert_eq!(base.ft_kind_for(FT_AUTO), ROW_I8X4);
+        assert!(base.with_ft_kind(ROW_I8).is_err());
+        let net = base.with_ft_kind(ROW_I8X4).unwrap();
+        assert_eq!(net.ft_bytes() * 2, base.ft_bytes());
+        for f in 0..base.ft_w.len() / H {
+            let (r, p) = (base.row(f), <I8x4 as FtRow>::get(&net, f));
+            assert!((0..H).all(|i| p.val(i) == r[i]), "row {f}");
+        }
+        let auto = Network::from_bytes(&base.to_bytes()).unwrap();
+        assert_eq!(auto.ft_kind(), ROW_I8X4);
+        let net = Arc::new(net);
+        incremental_matches_refresh_net::<Active>(34, net.clone());
+        let base = Arc::new(base);
+        let mut next = rng(34);
+        let mut legal = Vec::new();
+        for fen in FENS {
+            let mut board = Board::new();
+            board.set_fen(fen);
+            let (a, b) = (Accumulator::refresh(&net, &board), Accumulator::refresh(&base, &board));
+            assert!(a.v == b.v, "{fen}");
+            let mut sa = NnueState::<Active>::new(net.clone(), &board);
+            let mut sb = NnueState::<Active>::new(base.clone(), &board);
+            for ply in 0..40 {
+                let n = board.bb.occ_all().count_ones();
+                assert_eq!(sa.evaluate(board.side_to_move, n), sb.evaluate(board.side_to_move, n), "{fen} ply {ply}");
+                board.generate_legal_moves(false, &mut legal);
+                if legal.is_empty() {
+                    break;
+                }
+                let mv = legal[next() as usize % legal.len()];
+                sa.push_move(&board, mv);
+                sb.push_move(&board, mv);
+                board.make_move(mv);
+            }
+        }
+        // Off the grid (one weight not a multiple of 4), or a quarter
+        // outside i8: auto keeps i16 rows.
+        for bad in [6i16, 512] {
+            let mut off = times4(Network::random_kb(35, 127, 100, KB));
+            let mut w = off.ft_w.to_vec();
+            w[7] = bad;
+            off.ft_w = AlignedI16::new(&w);
+            assert_eq!(off.ft_kind_for(FT_AUTO), ROW_I16, "{bad}");
+            assert!(off.with_ft_kind(ROW_I8X4).is_err());
+        }
     }
 
     #[test]
