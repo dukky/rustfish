@@ -6,7 +6,16 @@ workstreams, their decision points and ideas not yet scheduled. Written
 3 Dec 2026 from the owner's direction that evening; update it when a
 decision point resolves.
 
-## Update 4 Dec (read first; the sections below are from 3 Dec)
+## Update 11 Dec (read first; supersedes the 4 Dec sections below)
+
+- **Data:** T80 is accepted and in the mix since gen 14; volume is no longer the limit. Fresh own datagen added nothing in g20 (-4.8 at 200k nodes) and stays off. Data work is now selection/efficiency, not volume.
+- **Eval vs search:** pure static eval is level-to-better than Clover 9.1 (log-loss -0.0079, ranking tied); at depth 1 we are +78, at 200k nodes -94.8. The deficit is search: roughly 2x shallow-tree cost, qsearch 34.7% of nodes, 15.6% node double-counting and 17% aspiration re-searches. Search/selectivity is the main workstream.
+- **Net:** g18 WDL-skip 4 is main (+6.03 STC); H1024 recipes are near flat (g21 gate +2.59, failed); H512 distillation was killed (no game gain and H512 is not faster in the engine). H1536 is the one live net bet: full run due 12 Dec, gate the unrounded net first. GPU idles by default after H1536 and loss-select; a net job needs a stated expected gain.
+- **Killed; do not reschedule:** learned LMR/prune rules (1.7% precision), eval-uncertainty margins, learned time management (+2.8% vs a 10% bar), the drift suite as a pre-queue screen, i8x4 rounding at H1024 (-6.4), and the full learned policy/ordering path (cost/precision envelope closed).
+- **Strength and targets:** current estimate ~3678-3681 CCRL (last unscaled ladder 3669 plus g18, coupling-history and stack 1); the first CCRL-normalised ladder is a new baseline. 3700 is a release milestone, not the end: top 10 is ~3751, strongest from-scratch/own-trainer ~3770+, and Stockfish-class zero-dependency >3791. The calendar runs into 2027, not a December 2026 finish.
+- **Measurement:** fixed-node move-choice screens are triage only; CI game gates and SPRTs decide. Ladders are CCRL-normalised from 11 Dec; do not compare the old 3669 with the new baseline.
+
+## Update 4 Dec (historical; sections below are from 3 Dec)
 
 - **T80 arms:** own + T80 mix won (+28.7 at 200k nodes); T80 alone lost (scale and coverage mismatch with our search).
   Labels-vs-positions test runs Sat 5 Dec; the owner decides T80 after it.
@@ -116,10 +125,7 @@ decision point resolves.
 
 - Fully fractional LMR table (tune the base formula in 1/1024 ply, not only
   the adjustments).
-- A small learned move-protection scorer in LMR (the LMR-protection data
-  exists).
-- Larger capacity once data allows: H1536 must first win +20 at 200k nodes
-  at reduced scale.
-- DFRC and opening diversity in datagen; hard-example weighting; an
-  uncertainty head.
-- Lichess bot redeploy and a public release once the owner decides.
+- A small learned move-protection scorer in LMR: **closed** (1.7% precision; bets 0+4 killed).
+- Larger capacity: H1536 shape LTC passed +6.85; full net due 12 Dec, gate unrounded first. GPU idles after H1536 and loss-select unless a stated expected gain.
+- DFRC and opening diversity in datagen; hard-example weighting: lower priority. Accuracy/uncertainty head: **killed in this form** (weak predictability, no in-search gain).
+- Lichess bot redeploy: black-book fix only; time fix failed nonreg; public release still owner-gated.
