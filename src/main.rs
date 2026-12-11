@@ -8,6 +8,8 @@ mod eval_params;
 mod hugemem;
 mod movegen;
 mod nnue;
+#[cfg(feature = "nodemap")]
+mod nodemap;
 mod psqt;
 mod search;
 mod syzygy;

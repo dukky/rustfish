@@ -7,6 +7,8 @@ license = "Apache-2.0"
 [features]
 # SPSA builds: search constants in src/tunables.rs become UCI spin options.
 tune = []
+# Research builds: count where search nodes go (src/nodemap.rs); Threads = 1 only.
+nodemap = []
 
 [profile.release]
 lto = true

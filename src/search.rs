@@ -269,6 +269,12 @@ pub(crate) static ACTIVE_GO: AtomicU64 = AtomicU64::new(0);
 /// Set by the stdin reader when it reads `quit` (see the `go infinite` wait).
 pub(crate) static QUIT_SEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+// Node-map hooks (src/nodemap.rs): compiled only with `--features nodemap`.
+#[cfg(feature = "nodemap")]
+macro_rules! nm { ($($t:tt)*) => { { #[allow(unused_imports)] use crate::nodemap as M; $($t)* } } }
+#[cfg(not(feature = "nodemap"))]
+macro_rules! nm { ($($t:tt)*) => {} }
+
 fn stop_requested() -> bool {
     let active = ACTIVE_GO.load(Ordering::Relaxed);
     active != 0 && STOP_UPTO.load(Ordering::Relaxed) >= active
@@ -1066,6 +1072,7 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
 
     let start = Instant::now();
     let mut search = Search::new(deadline);
+    nm! { M::reset(); }
     search.node_limit = node_limit.unwrap_or(u64::MAX);
     let mut best_score = -INF;
 
@@ -1228,6 +1235,7 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
 
     // Exact: every helper has added its last nodes before the join returned.
     engine.last_search_nodes = search.total_nodes();
+    nm! { println!("info string nodemap {}", M::json(engine.last_search_nodes)); }
     LAST_SEARCH_SCORE.with(|s| s.set(best_score));
     LAST_SEARCH_DEPTH.with(|s| s.set(completed_depth));
     best_move.map(move_to_uci)
@@ -1258,8 +1266,15 @@ fn aspiration_search(
     // Widening step per fail; it grows by AspirationWidenGrowthPct % per fail
     // (default 0: linear widening, the original rule).
     let mut widen = crate::tunables::aspiration_window() * crate::tunables::aspiration_widen_mul();
+    #[cfg(feature = "nodemap")]
+    let mut nm_fails = 0u64;
     loop {
+        #[cfg(feature = "nodemap")]
+        let nm_n0 = search.nodes;
         let result = search_root(board, d, alpha, beta, hash, search, engine, root_moves, rep_stack);
+        nm! { if nm_fails > 0 { M::cost(M::C_ASP_RE, d, search.nodes - nm_n0); } }
+        nm! { if result.2 && (d < 4 || (result.0 > alpha && result.0 < beta)) { M::nm().iters.push((d, search.nodes, nm_fails)); } }
+        nm! { nm_fails += 1; }
         if !result.2 || d < 4 {
             return result;
         }
@@ -1450,6 +1465,8 @@ fn search_root(
                 None,
                 true,
             );
+            #[cfg(feature = "nodemap")]
+            let nm_r0 = search.nodes;
             if reduction > 0 && score > alpha {
                 // The reduced search says this move might beat alpha; verify it
                 // at full depth before accepting the score.
@@ -1486,6 +1503,7 @@ fn search_root(
                     false,
                 );
             }
+            nm! { if search.nodes > nm_r0 { M::cost(M::C_ROOT_RE, depth, search.nodes - nm_r0); } }
         }
 
         rep_stack.pop();
@@ -1554,7 +1572,39 @@ pub(crate) fn print_info(depth: i32, score: i32, nodes: u64, time_ms: u64, best:
     flush_stdout();
 }
 
+#[cfg(not(feature = "nodemap"))]
+use self::negamax_impl as negamax;
+
+/// Node-map shim: classifies every negamax call by depth, expected and
+/// observed type, exit reason and subtree size.
+#[cfg(feature = "nodemap")]
+#[allow(clippy::too_many_arguments)]
 fn negamax(
+    board: &mut Board,
+    depth: i32,
+    alpha: i32,
+    beta: i32,
+    ply: usize,
+    search: &mut Search,
+    engine: &mut EngineState,
+    rep_stack: &mut Vec<u64>,
+    key: u64,
+    prev_move: Option<Move>,
+    allow_null: bool,
+    known_in_check: Option<bool>,
+    cut_node: bool,
+) -> i32 {
+    let n0 = search.nodes;
+    crate::nodemap::exit(crate::nodemap::X_DRAW);
+    let s = negamax_impl(
+        board, depth, alpha, beta, ply, search, engine, rep_stack, key, prev_move, allow_null, known_in_check,
+        cut_node,
+    );
+    crate::nodemap::on_node(depth, ply, alpha, beta, cut_node, s, search.nodes - n0);
+    s
+}
+
+fn negamax_impl(
     board: &mut Board,
     depth: i32,
     alpha: i32,
@@ -1675,16 +1725,22 @@ fn negamax_body(
     }
 
     if depth <= 0 {
+        nm! { M::exit(M::X_QS); }
         return quiescence(board, alpha, beta, search, engine, rep_stack, key, ply, Some(in_check), prev_move);
     }
 
     let alpha_orig = alpha;
     let pv_node = beta - alpha > 1;
+    #[cfg(feature = "nodemap")]
+    let nm_exp = crate::nodemap::expected(alpha, beta, cut_node);
+    #[cfg(feature = "nodemap")]
+    let nm_d = depth;
     // Singular verification search: same node, minus this move. The TT entry
     // describes the full node, so it must not cut off or be overwritten here.
     let excluded = search.excluded[ply];
     let tt_entry = engine.tt.probe(key);
     let mut tt_move = None;
+    nm! { let t = &mut M::nm().tt[M::db(depth)]; t[0] += 1; if tt_entry.is_some() { t[1] += 1; } }
 
     if let Some(entry) = tt_entry {
         tt_move = entry.best;
@@ -1694,6 +1750,10 @@ fn negamax_body(
         let needed = if iir { depth - 1 } else { depth };
         if excluded.is_none() && !pv_node && entry.depth as i32 >= needed {
             let tt_score = score_from_tt(entry.score, ply);
+            nm! {
+                let cut = match entry.bound { Bound::Exact => true, Bound::Lower => tt_score >= beta, Bound::Upper => tt_score <= alpha };
+                if cut { M::exit(M::X_TT); M::nm().tt[M::db(depth)][2] += 1; }
+            }
             match entry.bound {
                 Bound::Exact => return tt_score,
                 Bound::Lower if tt_score >= beta => return tt_score,
@@ -1708,6 +1768,7 @@ fn negamax_body(
     // the root (root moves are filtered with DTZ instead).
     if engine.syzygy.is_some() && ply > 0 && board.halfmove_clock == 0 && excluded.is_none() {
         if let Some(score) = syzygy_cutoff(board, depth, alpha, beta, ply, engine, key) {
+            nm! { M::exit(M::X_OTHER); }
             return score;
         }
     }
@@ -1747,7 +1808,9 @@ fn negamax_body(
             } else {
                 crate::tunables::razor_margin_d2()
             };
+            nm! { M::rule(M::R_RAZOR, depth, nm_exp, se + margin <= alpha); }
             if se + margin <= alpha {
+                nm! { M::exit(M::X_RAZOR); }
                 return quiescence(board, alpha, beta, search, engine, rep_stack, key, ply, Some(in_check), prev_move);
             }
         }
@@ -1765,7 +1828,9 @@ fn negamax_body(
             if improving {
                 margin -= margin / 4;
             }
+            nm! { M::rule(M::R_RFP, depth, nm_exp, se - margin >= beta); }
             if se - margin >= beta {
+                nm! { M::exit(M::X_RFP); }
                 return se;
             }
         }
@@ -1804,6 +1869,8 @@ fn negamax_body(
             let null_idx_before = search.null_idx;
             search.null_idx = rep_stack.len() - 1;
             let reduction = params.null_reduction_base + depth / params.null_reduction_depth_div;
+            #[cfg(feature = "nodemap")]
+            let nm_n0 = search.nodes;
             let score = -negamax(
                 board,
                 depth - 1 - reduction,
@@ -1826,11 +1893,13 @@ fn negamax_body(
             board.halfmove_clock = old_halfmove;
             board.fullmove_number = old_fullmove;
             board.side_to_move = old_side;
+            nm! { M::cost(M::C_NMP, depth, search.nodes - nm_n0); M::rule(M::R_NMP, depth, nm_exp, score >= beta); }
 
             if search.stop {
                 return 0;
             }
             if score >= beta {
+                nm! { M::exit(M::X_NMP); }
                 // A mate found after passing is not proven for the real
                 // position (and its distance counts the null ply): fail high
                 // with beta instead.
@@ -1857,6 +1926,8 @@ fn negamax_body(
             })
             .unwrap_or(false);
         if let (false, Some(se)) = (tt_says_no, static_eval) {
+            #[cfg(feature = "nodemap")]
+            let nm_n0 = search.nodes;
             let see_threshold = probcut_beta - se;
             let mut picker = MovePicker::new(
                 board,
@@ -1913,6 +1984,7 @@ fn negamax_body(
                     return 0;
                 }
                 if score >= probcut_beta {
+                    nm! { M::cost(M::C_PROBCUT, depth, search.nodes - nm_n0); M::rule(M::R_PROBCUT, depth, nm_exp, true); M::exit(M::X_PROBCUT); }
                     engine.tt.store(
                         key,
                         depth - 3,
@@ -1924,6 +1996,7 @@ fn negamax_body(
                     return score;
                 }
             }
+            nm! { M::cost(M::C_PROBCUT, depth, search.nodes - nm_n0); M::rule(M::R_PROBCUT, depth, nm_exp, false); }
         }
     }
 
@@ -1941,11 +2014,15 @@ fn negamax_body(
         &mut search.move_buf,
     );
     if picker.is_empty() {
+        nm! { M::exit(M::X_NOMOVES); }
         if in_check {
             return -MATE_SCORE + ply as i32;
         }
         return 0;
     }
+    nm! { if tt_move.is_some() { M::nm().tt_move[M::db(nm_d)][0] += 1; } }
+    #[cfg(feature = "nodemap")]
+    let mut nm_pruned = 0u64;
 
     let threats = picker.threats;
     let mut best = -INF;
@@ -1978,6 +2055,8 @@ fn negamax_body(
                 {
                     let singular_beta = tt_score - crate::tunables::se_margin_per_depth_16() * depth / 16;
                     search.excluded[ply] = Some(mv);
+                    #[cfg(feature = "nodemap")]
+                    let nm_n0 = search.nodes;
                     // `depth` already carries this node's check extension and
                     // the verification search re-enters this node, which adds
                     // it again: take it off here so it counts once.
@@ -1997,6 +2076,7 @@ fn negamax_body(
                         cut_node,
                     );
                     search.excluded[ply] = None;
+                    nm! { M::cost(M::C_SE, depth, search.nodes - nm_n0); M::rule(M::R_SE, depth, nm_exp, s < singular_beta); }
                     if search.stop {
                         return 0;
                     }
@@ -2005,6 +2085,7 @@ fn negamax_body(
                     } else if singular_beta >= beta && beta - alpha <= 1 {
                         // Multi-cut: the TT move and at least one alternative
                         // both beat beta.
+                        nm! { M::exit(M::X_MULTICUT); }
                         return singular_beta
                             - (singular_beta - beta) * crate::tunables::se_multicut_blend_16() / 16;
                     } else if tt_score >= beta {
@@ -2066,7 +2147,9 @@ fn negamax_body(
             // `max(1)`: LmpLimit* = 0 (allowed by the UCI option) would also
             // prune the first move, and a node with every move pruned returns
             // -INF to its parent.
+            nm! { M::rule(M::R_LMP, depth, nm_exp, idx >= limit.max(1)); }
             if idx >= limit.max(1) {
+                nm! { nm_pruned += 1; }
                 continue;
             }
         }
@@ -2096,9 +2179,11 @@ fn negamax_body(
                 let ci = check_info.get_or_insert_with(|| CheckInfo::new(board));
                 if !ci.gives_check(board, mv) {
                     best = best.max(futility_value);
+                    nm! { nm_pruned += 1; M::rule(M::R_FUT, depth, nm_exp, true); }
                     continue;
                 }
             }
+            nm! { M::rule(M::R_FUT, depth, nm_exp, false); }
         }
 
         // Quiet SEE pruning: skip late, unremarkable quiets that hang material
@@ -2118,7 +2203,10 @@ fn negamax_body(
             } else {
                 0
             };
-            if !see_ge(board, mv, -(crate::tunables::see_quiet_margin() * depth * depth + history_margin)) {
+            let see_prune = !see_ge(board, mv, -(crate::tunables::see_quiet_margin() * depth * depth + history_margin));
+            nm! { M::rule(M::R_SEEQ, depth, nm_exp, see_prune); }
+            if see_prune {
+                nm! { nm_pruned += 1; }
                 continue;
             }
         }
@@ -2136,12 +2224,17 @@ fn negamax_body(
             && depth <= crate::tunables::see_capture_max_depth()
             && idx > 0
             && best > -(MATE_SCORE - 1000)
-            && !see_ge(
-                board,
-                mv,
-                -crate::tunables::see_capture_margin() * depth - capture_history_score(engine, side, board, mv) / crate::tunables::capture_history_see_div(),
-            )
+            && {
+                let fire = !see_ge(
+                    board,
+                    mv,
+                    -crate::tunables::see_capture_margin() * depth - capture_history_score(engine, side, board, mv) / crate::tunables::capture_history_see_div(),
+                );
+                nm! { M::rule(M::R_SEEC, depth, nm_exp, fire); }
+                fire
+            }
         {
+            nm! { nm_pruned += 1; }
             continue;
         }
 
@@ -2160,6 +2253,10 @@ fn negamax_body(
         }
         rep_stack.push(child_key);
         let gives_check = board.is_in_check(board.side_to_move);
+        #[cfg(feature = "nodemap")]
+        let nm_c0 = search.nodes;
+        #[cfg(feature = "nodemap")]
+        let mut nm_r = 0i32;
 
         let mut score;
         if idx == 0 {
@@ -2245,6 +2342,7 @@ fn negamax_body(
             };
             let reduced = reduction > 0;
             let reduced_depth = (depth - 1 - reduction).max(0);
+            nm! { nm_r = reduction; }
 
             score = -negamax(
                 board,
@@ -2262,6 +2360,9 @@ fn negamax_body(
                 reduced || !cut_node,
             );
 
+            nm! { M::cost(M::C_FIRST, depth, search.nodes - nm_c0); }
+            #[cfg(feature = "nodemap")]
+            let nm_l0 = search.nodes;
             if reduced && score > alpha {
                 score = -negamax(
                     board,
@@ -2278,7 +2379,10 @@ fn negamax_body(
                     Some(gives_check),
                     !cut_node,
                 );
+                nm! { M::cost(M::C_LMR_RE, depth, search.nodes - nm_l0); }
             }
+            #[cfg(feature = "nodemap")]
+            let nm_p0 = search.nodes;
 
             if score > alpha && score < beta {
                 score = -negamax(
@@ -2296,7 +2400,19 @@ fn negamax_body(
                     Some(gives_check),
                     false,
                 );
+                nm! { M::cost(M::C_PVS_RE, depth, search.nodes - nm_p0); }
             }
+        }
+        nm! {
+            let m = M::nm();
+            let d = M::db(depth);
+            let sub = search.nodes - nm_c0;
+            let c = &mut m.child_idx[d][idx.min(M::I - 1)];
+            c[0] += 1;
+            c[1] += sub;
+            let c = &mut m.child_r[d][(nm_r.max(0) as usize).min(M::R - 1)];
+            c[0] += 1;
+            c[1] += sub;
         }
 
         rep_stack.pop();
@@ -2314,6 +2430,12 @@ fn negamax_body(
             alpha = score;
         }
         if alpha >= beta {
+            nm! {
+                let m = M::nm();
+                m.cut_idx[M::db(nm_d)][nm_exp][idx.min(M::I - 1)] += 1;
+                if idx == 0 && tt_move == Some(mv) { m.tt_move[M::db(nm_d)][1] += 1; }
+                M::exit(M::X_LOOP_CUT);
+            }
             let bonus = history_bonus(depth);
             // Update sizes in % of the bonus (all 100 by default, which is exact).
             let malus = bonus * crate::tunables::history_malus_pct() / 100;
@@ -2365,6 +2487,13 @@ fn negamax_body(
         idx += 1;
     }
 
+    nm! {
+        let l = &mut M::nm().loop_all[M::db(nm_d)];
+        l[0] += 1;
+        l[1] += idx as u64;
+        l[2] += nm_pruned;
+        M::exit(if excluded.is_some() { M::X_OTHER } else { M::X_LOOP_END });
+    }
     if excluded.is_some() {
         // Only the excluded move was legal: alternatives are "infinitely" bad.
         return if best == -INF { alpha } else { best };
@@ -2415,6 +2544,7 @@ fn quiescence(
     prev_move: Option<Move>,
 ) -> i32 {
     search.nodes += 1;
+    nm! { let m = M::nm(); m.q_nodes += 1; m.q_by_ply[ply.min(M::P - 1)] += 1; }
     if search.should_stop() {
         return 0;
     }
