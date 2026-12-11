@@ -1,6 +1,11 @@
 {
   "pending": [
     {
+      "branch": "tuned-stack-1",
+      "mode": "stcm",
+      "front": true
+    },
+    {
       "branch": "tm-first-search-bonus",
       "mode": "ltc",
       "passed_over": 1
