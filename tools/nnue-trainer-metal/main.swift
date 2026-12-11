@@ -1,4 +1,4 @@
-// Metal (GPU) NNUE trainer for rustfish: same nets, data, maths, RNG streams,
+// Metal (GPU) NNUE trainer for rustduck: same nets, data, maths, RNG streams,
 // export and log format as tools/nnue-trainer (v2), see README.md.
 
 import Foundation

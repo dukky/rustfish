@@ -1253,6 +1253,13 @@ impl EngineState {
     }
 }
 
+/// Reads the developer/test environment variable `RUSTDUCK_<name>`, falling
+/// back to its pre-rename spelling `RUSTFISH_<name>` (kept for one release).
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))] // only x86 kernels read it outside tests
+pub(crate) fn env_var(name: &str) -> Result<String, std::env::VarError> {
+    std::env::var(format!("RUSTDUCK_{name}")).or_else(|_| std::env::var(format!("RUSTFISH_{name}")))
+}
+
 /// Single-threaded search runs on the thread that reads commands, so give it
 /// the same 8 MB stack the Lazy SMP workers get. Linux and macOS give the
 /// main thread 8 MB, but Windows gives it only 1 MB, which deep searches
@@ -1474,7 +1481,7 @@ mod legal_filter_tests {
     /// The fused legal generator must reproduce the pseudo-generate-then-
     /// filter reference element for element (move ordering ties depend on
     /// the order). Walks full trees from perft/tactical positions; set
-    /// RUSTFISH_MOVEGEN_FENS to a `FEN;result` file to also check its first
+    /// RUSTDUCK_MOVEGEN_FENS to a `FEN;result` file to also check its first
     /// 20k positions and their children.
     #[test]
     fn fused_legal_movegen_matches_reference() {
@@ -1496,8 +1503,8 @@ mod legal_filter_tests {
             walk(&mut board, depth, fen);
         }
 
-        if let Ok(path) = std::env::var("RUSTFISH_MOVEGEN_FENS") {
-            let text = std::fs::read_to_string(&path).expect("read RUSTFISH_MOVEGEN_FENS");
+        if let Ok(path) = env_var("MOVEGEN_FENS") {
+            let text = std::fs::read_to_string(&path).expect("read RUSTDUCK_MOVEGEN_FENS");
             let mut n = 0usize;
             for line in text.lines().take(20_000) {
                 let fen = line.split(';').next().unwrap();

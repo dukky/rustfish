@@ -1,6 +1,6 @@
 name: CCRL ladder
 
-# Plays rustfish against CCRL-rated anchors (scripts/anchors.json) with
+# Plays rustduck against CCRL-rated anchors (scripts/anchors.json) with
 # fastchess and fits one CCRL Blitz-scale rating. Started by hand, or by the
 # merge queue every few merges (`test_id` set): then the report job also
 # appends the result to tests/ladder-log.jsonl on main and calls the queue back.
@@ -35,14 +35,14 @@ on:
         description: "Set by the merge queue: log the result and call the queue back"
         default: ""
       tb:
-        description: "Syzygy 3-4-5 for every engine (rustfish and each anchor that has a SyzygyPath option), as CCRL plays"
+        description: "Syzygy 3-4-5 for every engine (rustduck and each anchor that has a SyzygyPath option), as CCRL plays"
         type: boolean
         default: false
       seed:
         description: "fastchess -srand base (each shard appends its index). Empty = the run id. Two runs with the same seed, anchors, tc and games_per_anchor play the same openings and colours per shard (scripts/ladder_delta.py)"
         default: ""
       engine_ref:
-        description: "Git ref or sha to build as the tested rustfish. Empty = the dispatched ref"
+        description: "Git ref or sha to build as the tested rustduck. Empty = the dispatched ref"
         default: ""
       normalise:
         description: "Scale tc per shard to the runner's speed as CCRL does: ccrl = Stockfish 10 bench alone (CCRL's published method), loaded = the same bench with nproc copies at once, off = raw wall clock (scripts/runner_profile.py)"
@@ -149,14 +149,15 @@ jobs:
           ref: ${{ needs.plan.outputs.engine_sha }}
           path: engine-src
 
-      - name: Build rustfish
+      - name: Build rustduck
         env:
           RUSTFLAGS: -C target-cpu=native
           SRC: ${{ inputs.engine_ref != '' && 'engine-src' || '.' }}
         run: |
           (cd "$SRC" && cargo build --release)
-          printf 'uci\nisready\nposition startpos\ngo depth 4\nquit\n' | "$SRC/target/release/rustfish" | tail -1
-          mkdir -p engines && cp "$SRC/target/release/rustfish" engines/rustfish
+          bin=$(sed -n 's/^name *= *"\(.*\)"/\1/p' "$SRC/Cargo.toml" | head -1)   # rustduck; rustfish before the rename
+          printf 'uci\nisready\nposition startpos\ngo depth 4\nquit\n' | "$SRC/target/release/$bin" | tail -1
+          mkdir -p engines && cp "$SRC/target/release/$bin" engines/rustduck
 
       - uses: actions/setup-go@v5
         if: matrix.kind == 'go'
@@ -229,7 +230,7 @@ jobs:
             || { tail -20 sf10-build.log; exit 1; }
           cp sf10-src/src/stockfish engines/sf10
 
-      # Logs CPU, L3, concurrency and a short rustfish bench to the summary; with
+      # Logs CPU, L3, concurrency and a short rustduck bench to the summary; with
       # normalise on, also measures the Stockfish 10 speed factor and scales tc.
       - name: Runner profile
         id: profile
@@ -241,7 +242,7 @@ jobs:
         run: |
           sf=(); [ "$MODE" = off ] || sf=(--sf10 engines/sf10 --mode "$MODE")
           tc=$(python3 -I scripts/runner_profile.py --label "$LABEL" --concurrency "$(nproc)" \
-                 --engine engines/rustfish "${sf[@]}" --tc "$TC" \
+                 --engine engines/rustduck "${sf[@]}" --tc "$TC" \
                  --summary "$GITHUB_STEP_SUMMARY" --json "$JSON")
           echo "tc=$tc" >> "$GITHUB_OUTPUT"
           echo "playing tc $tc (requested $TC, normalise $MODE)"
@@ -265,10 +266,10 @@ jobs:
           # Syzygy (input tb): both arrays stay empty when it is off.
           rf_tb=(); anchor_tb=(); tb_log=()
           if [ "$TB" = true ]; then
-            out=$(printf 'setoption name SyzygyPath value %s\nposition fen 8/8/8/4k3/8/8/8/R3K3 w - - 0 1\ntbprobe\nquit\n' "$PWD/syzygy" | engines/rustfish)
-            echo "rustfish: $out"
+            out=$(printf 'setoption name SyzygyPath value %s\nposition fen 8/8/8/4k3/8/8/8/R3K3 w - - 0 1\ntbprobe\nquit\n' "$PWD/syzygy" | engines/rustduck)
+            echo "rustduck: $out"
             grep -q 'tables found' <<<"$out" && ! grep -q ': 0 tables found' <<<"$out" \
-              || { echo "rustfish did not load the tablebases"; exit 1; }
+              || { echo "rustduck did not load the tablebases"; exit 1; }
             rf_tb=("option.SyzygyPath=$PWD/syzygy")
             uci=$( (printf 'uci\n'; sleep 2; printf 'quit\n') | "engines/$NAME" 2>&1 ) || true
             if grep -qi '^option name SyzygyPath ' <<<"$uci"; then
@@ -290,7 +291,7 @@ jobs:
           fi
           # OPTIONS is intentionally unquoted: it holds space-separated option.X=Y words.
           engines/fastchess \
-            -engine cmd=engines/rustfish name=rustfish option.OwnBook=false "${rf_tb[@]}" \
+            -engine cmd=engines/rustduck name=rustduck option.OwnBook=false "${rf_tb[@]}" \
             -engine cmd="engines/$NAME" name="$NAME" $OPTIONS "${anchor_tb[@]}" \
             -each proto=uci tc="$TC" option.Hash=64 \
             -rounds "$ROUNDS" -repeat \
@@ -338,7 +339,7 @@ jobs:
             echo "Commit \`${ENGINE_SHA::7}\`, tc ${{ inputs.tc }}, book $BOOK${SEED:+, seed $SEED}, normalise ${{ inputs.normalise }}."
             if [ "${{ inputs.tb }}" = true ]; then
               echo
-              echo "Syzygy 3-4-5 for rustfish and every anchor with a SyzygyPath option (see the play jobs' warnings for any without)."
+              echo "Syzygy 3-4-5 for rustduck and every anchor with a SyzygyPath option (see the play jobs' warnings for any without)."
             fi
             echo
           } >> "$GITHUB_STEP_SUMMARY"
@@ -351,14 +352,14 @@ jobs:
           recs = [json.load(open(f)) for f in sorted(glob.glob("games/runner-*.json"))]
           json.dump(recs, open("runners.json", "w"), sort_keys=True)
           if recs:
-              print("\n### Runners\n\n| shard | CPU | L3 | MiB L3/game | rustfish nps alone / loaded | SF10 nps | factor | tc |\n|---|---|---|---|---|---|---|---|")
+              print("\n### Runners\n\n| shard | CPU | L3 | MiB L3/game | rustduck nps alone / loaded | SF10 nps | factor | tc |\n|---|---|---|---|---|---|---|---|")
               for r in recs:
                   print(f"| {r['label']} | {r['model']} | {r['l3']} | {r.get('l3_mib_per_game', '')} | "
                         f"{r.get('rustfish_nps_alone', '')} / {r.get('rustfish_nps_loaded', '')} | "
                         f"{r.get('sf10_nps_alone', '')} | {r.get('factor', '')} | {r.get('tc_scaled', '')} |")
               nps = [r["rustfish_nps_loaded"] for r in recs if r.get("rustfish_nps_loaded")]
               if len(nps) > 1:
-                  print(f"\nrustfish loaded nps: min {min(nps)}, median {statistics.median(nps):.0f}, "
+                  print(f"\nrustduck loaded nps: min {min(nps)}, median {statistics.median(nps):.0f}, "
                         f"max {max(nps)} (max/min {max(nps) / min(nps):.2f}) over {len(nps)} shards")
           EOF
           # One line per game (shard, game index, anchor, opening, colour,

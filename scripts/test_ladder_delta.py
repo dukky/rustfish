@@ -51,8 +51,8 @@ class Extract(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "games-a1-1.pgn")
             with open(path, "w") as fh:
-                fh.write(game(1, "a1", "rustfish", "0-1", "e4") + game(1, "rustfish", "a1", "1/2-1/2", "e4")
-                         + game(2, "rustfish", "a1", "0-1"))
+                fh.write(game(1, "a1", "rustduck", "0-1", "e4") + game(1, "rustduck", "a1", "1/2-1/2", "e4")
+                         + game(2, "rustduck", "a1", "0-1"))
             rows = ld.extract([path])
         self.assertEqual([(r["game"], r["colour"], r["score"], r["opening"], r["shard"]) for r in rows],
                          [("1.2", "black", 1.0, "e4 Nf6", 1), ("1.1", "white", 0.5, "e4 Nf6", 1),
@@ -62,7 +62,7 @@ class Extract(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "games-a1-0.pgn")
             with open(path, "w") as fh:
-                fh.write(game(1, "a2", "rustfish", "0-1"))
+                fh.write(game(1, "a2", "rustduck", "0-1"))
             with self.assertRaises(SystemExit):
                 ld.extract([path])
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Report what is in flight on the laptop to the rustfish dashboard.
+"""Report what is in flight on the laptop to the rustduck dashboard.
 
 Read-only: inspects processes and the logs in ~/rustfish-data, then POSTs a
 small JSON payload to https://rustfish-dash.dev.duk.im/api/laptop with
@@ -129,7 +129,7 @@ def chains(procs):
 def datagen(procs):
     gate_line = tail(os.path.join(DATA, "datagen-gate.log"))
     gate_running = any("datagen-gate.sh" in c for _, _, _, c in procs)
-    engines = [(s, e, c) for _, s, e, c in procs if re.search(r"(^|\s|/)\.\./bin/rustfish-\S+", c)]
+    engines = [(s, e, c) for _, s, e, c in procs if re.search(r"(^|\s|/)\.\./bin/rust(?:duck|fish)-\S+", c)]
     r = {"gate_running": gate_running, "gate_last": trim(gate_line[0] if gate_line else ""),
          "running": bool(engines), "state": None, "elapsed": None, "file": None, "bytes": None}
     if engines:
@@ -231,7 +231,7 @@ def main():
         return 2
     req = urllib.request.Request(args.url, data=body, method="POST", headers={
         "Content-Type": "application/json", "Authorization": f"Bearer {tok}",
-        "User-Agent": "rustfish-laptop-status"})
+        "User-Agent": "rustduck-laptop-status"})
     try:
         with urllib.request.urlopen(req, timeout=20) as resp:
             resp.read()

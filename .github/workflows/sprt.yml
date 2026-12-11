@@ -100,7 +100,8 @@ jobs:
             name=${side%%:*}; sha=${side#*:}
             git worktree add --detach "wt-$name" "$sha"
             cargo build --release --manifest-path "wt-$name/Cargo.toml"
-            cp "wt-$name/target/release/rustfish" "engines/$name"
+            bin=$(sed -n 's/^name *= *"\(.*\)"/\1/p' "wt-$name/Cargo.toml" | head -1)   # rustduck; rustfish before the rename
+            cp "wt-$name/target/release/$bin" "engines/$name"
             printf 'bench\nquit\n' | "engines/$name" | grep 'Nodes searched'
           done
       - name: Fetch fastchess and openings

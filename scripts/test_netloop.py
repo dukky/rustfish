@@ -225,7 +225,7 @@ class EmbedRecords(unittest.TestCase):
 
             def fake_sub(cmd, **kw):
                 cmd = [str(c) for c in cmd]
-                out = "perfttest summary: ok\n" if cmd[0].endswith("rustfish") else ""
+                out = "perfttest summary: ok\n" if cmd[0].endswith("rustduck") else ""
                 return subprocess.CompletedProcess(cmd, 1 if "rev-parse" in cmd else 0, stdout=out, stderr="")
 
             bench = mock.Mock(run_bench=lambda e: (123, 456))

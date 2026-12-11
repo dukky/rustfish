@@ -426,17 +426,17 @@ def build_matchup(args: argparse.Namespace) -> tuple[EngineCfg, EngineCfg, list[
     if not args.stockfish:
         raise ValueError("either pass --engine-a/--engine-b or provide --stockfish")
 
-    rust_path = resolve_engine_path(args.rustfish)
-    if rust_path == args.rustfish and not os.path.exists(rust_path):
-        debug_candidate = "./target/debug/rustfish"
+    rust_path = resolve_engine_path(args.rustduck)
+    if rust_path == args.rustduck and not os.path.exists(rust_path):
+        debug_candidate = "./target/debug/rustduck"
         if os.path.exists(debug_candidate):
             rust_path = debug_candidate
 
     sf_path = resolve_engine_path(args.stockfish)
     return (
-        EngineCfg("rustfish", [rust_path]),
+        EngineCfg("rustduck", [rust_path]),
         EngineCfg("stockfish", [sf_path]),
-        args.rustfish_option,
+        args.rustduck_option,
         args.stockfish_option,
     )
 
@@ -663,7 +663,7 @@ def main() -> int:
     ap.add_argument("--sprt-beta", type=float, default=0.05, help="SPRT type-II error rate")
     ap.add_argument("--sprt-min-games", type=int, default=24, help="Minimum games before an SPRT stop")
 
-    ap.add_argument("--rustfish", default="./target/release/rustfish")
+    ap.add_argument("--rustduck", "--rustfish", dest="rustduck", default="./target/release/rustduck")
     ap.add_argument("--stockfish", default=None)
     ap.add_argument(
         "--stockfish-option",
@@ -672,10 +672,11 @@ def main() -> int:
         help="UCI option for Stockfish, e.g. Skill Level=5 or UCI_Elo=1800",
     )
     ap.add_argument(
+        "--rustduck-option",
         "--rustfish-option",
         action="append",
         default=[],
-        help="UCI option for rustfish, e.g. Hash=128",
+        help="UCI option for rustduck, e.g. Hash=128",
     )
 
     ap.add_argument("--engine-a", default=None, help="Generic engine A path for A/B testing")

@@ -7,7 +7,7 @@ because scripts/queue.py shadows the stdlib queue). It records:
 - CPU model, logical CPUs, threads per core and L3 as lscpu reports it (a VM's
   view: on shared hosts other tenants may use the same L3);
 - the fastchess concurrency and the L3 per concurrently running game;
-- a short fixed rustfish `bench` (a fraction of a second), once alone and once
+- a short fixed rustduck `bench` (a fraction of a second), once alone and once
   with `concurrency` copies at the same time (what games see under load).
 
 With `--sf10` it also runs the Stockfish 10 `bench` (default settings: 1 thread,
@@ -98,7 +98,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--label", default="", help="shard label for the summary")
     ap.add_argument("--concurrency", type=int, required=True, help="fastchess -concurrency")
-    ap.add_argument("--engine", help="rustfish binary for the short bench")
+    ap.add_argument("--engine", help="rustduck binary for the short bench")
     ap.add_argument("--sf10", help="Stockfish 10 binary: measure the CCRL speed factor")
     ap.add_argument("--mode", choices=["ccrl", "loaded"], default="ccrl")
     ap.add_argument("--tc", help="time control to scale; printed on stdout")
@@ -154,7 +154,7 @@ def main():
                 f"- L3 (lscpu, VM view): {l3 or '?'}; concurrency {a.concurrency}"
                 + (f"; {rec['l3_mib_per_game']} MiB L3 per concurrent game" if "l3_mib_per_game" in rec else "")]
         if a.engine:
-            rows.append(f"- rustfish bench ({rec['rustfish_bench_nodes']} nodes): {rec['rustfish_nps_alone']} nps alone, "
+            rows.append(f"- rustduck bench ({rec['rustfish_bench_nodes']} nodes): {rec['rustfish_nps_alone']} nps alone, "
                         f"{rec['rustfish_nps_loaded']} nps per process with {a.concurrency} at once")
         if a.sf10:
             rows.append(f"- Stockfish 10 bench: {rec['sf10_nps_alone']} nps alone (median of 3), "

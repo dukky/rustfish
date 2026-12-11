@@ -420,7 +420,10 @@ def cmd_embed(args):
         # cheaper than a branch that ends needs-human there.
         if subprocess.run(["cargo", "test", "--release", "--quiet"], cwd=wt).returncode != 0:
             die("cargo test --release failed on the embedded branch")
-        engine = wt / "target/release/rustfish"
+        # The package name of the tree being built (rustduck; rustfish before the rename).
+        cargo = wt / "Cargo.toml"
+        m = re.search(r'^name\s*=\s*"([^"]+)"', cargo.read_text(), re.M) if cargo.exists() else None
+        engine = wt / "target/release" / (m.group(1) if m else "rustduck")
         t = subprocess.run([str(engine)], input="perfttest\nselftest 100\nquit\n",
                            capture_output=True, text=True, check=True).stdout
         if "FAIL" in t or "perfttest summary" not in t:

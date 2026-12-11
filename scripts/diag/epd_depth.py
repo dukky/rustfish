@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """For each EPD position with `am` (and the game move in UCI as c4), run one fresh
-rustfish search (1 thread) and report the depth/nodes from which the best move is no
+rustduck search (1 thread) and report the depth/nodes from which the best move is no
 longer the avoid-move for every later depth. Lower is better.
 
-    python3 scripts/diag/epd_depth.py --engine ./target/release/rustfish \
+    python3 scripts/diag/epd_depth.py --engine ./target/release/rustduck \
         --epd scripts/diag/clover-misses.epd --nodes 20000000
 """
 import argparse, re, subprocess, statistics

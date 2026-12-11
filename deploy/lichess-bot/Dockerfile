@@ -1,4 +1,4 @@
-# Lichess bot image: rustfish behind the official lichess-bot bridge.
+# Lichess bot image: rustduck behind the official lichess-bot bridge.
 # Built by Dokku from the repo root (see deploy/lichess-bot/README.md).
 
 FROM rust:1-slim AS build
@@ -20,7 +20,7 @@ root = tar.getmembers()[0].name.split('/')[0]; \
 [setattr(m, 'name', m.name.split('/', 1)[1]) for m in tar.getmembers() if '/' in m.name]; \
 tar.extractall('/app', members=[m for m in tar.getmembers() if m.name != root], filter='data')" \
  && pip install --no-cache-dir -r requirements.txt
-COPY --from=build /src/target/release/rustfish /app/engines/rustfish
+COPY --from=build /src/target/release/rustduck /app/engines/rustduck
 COPY deploy/lichess-bot/config.yml /app/config.yml
 # Same relative path as in the repo, so Dokku's procfile-path resolves whether
 # it reads the Procfile from the repo or from the image WORKDIR.

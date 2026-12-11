@@ -26,12 +26,12 @@ jobs:
         run: cargo test --release
       - name: Perft suite
         run: |
-          out=$(printf 'perfttest\nquit\n' | ./target/release/rustfish)
+          out=$(printf 'perfttest\nquit\n' | ./target/release/rustduck)
           echo "$out" | tail -1
           grep -qE 'perfttest summary ([0-9]+)/\1 passed' <<<"$out"
       - name: Selftest
         run: |
-          out=$(printf 'selftest 300\nquit\n' | ./target/release/rustfish)
+          out=$(printf 'selftest 300\nquit\n' | ./target/release/rustduck)
           echo "$out" | tail -1
           grep -q 'selftest ok' <<<"$out"
       - name: Bench signature

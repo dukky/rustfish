@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Interleaved speed comparison of two rustfish binaries that must search
+# Interleaved speed comparison of two rustduck binaries that must search
 # identically (e.g. a plain and a PGO build):
 #
 #   scripts/pgo-compare.sh <base> <candidate> [rounds] [bench-depth] [datagen-games] [datagen-threads]

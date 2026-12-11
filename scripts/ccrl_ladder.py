@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fit a CCRL-scale rating from fastchess PGNs played against scripts/anchors.json.
 
-Every game must involve the engine under test (default name "rustfish") and one
+Every game must involve the engine under test (default name "rustduck") and one
 anchor whose PGN name matches an anchor "name". Results are aggregated per
 anchor and fed to the same maximum-likelihood fit as fit_rating.py.
 
@@ -72,6 +72,15 @@ def iter_games(path):
         yield done()
 
 
+# The engine's PGN name before and after the rename to Rustduck: old ladder
+# PGNs (artifacts, recomputes) say "rustfish" and count as the engine.
+ENGINE_NAMES = ("rustduck", "rustfish")
+
+
+def canon(name, engine):
+    return engine if engine in ENGINE_NAMES and name in ENGINE_NAMES else name
+
+
 def collect(paths, engine, anchors):
     """Per-anchor counts from PGN files.
 
@@ -82,7 +91,7 @@ def collect(paths, engine, anchors):
     time_losses = 0
     for path in paths:
         for g in iter_games(path):
-            white, black, result = g.get("White"), g.get("Black"), g.get("Result")
+            white, black, result = canon(g.get("White"), engine), canon(g.get("Black"), engine), g.get("Result")
             if engine not in (white, black) or result not in ("1-0", "0-1", "1/2-1/2"):
                 continue
             opp = black if white == engine else white
@@ -227,7 +236,7 @@ def analyse(rows, default_err=DEFAULT_ANCHOR_ERR, binomial=True):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--anchors", required=True)
-    ap.add_argument("--engine", default="rustfish")
+    ap.add_argument("--engine", default="rustduck")
     ap.add_argument("--summary", help="write a markdown summary here")
     ap.add_argument("--json", help="write machine-readable results here")
     ap.add_argument("pgns", nargs="+")

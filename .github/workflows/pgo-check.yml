@@ -31,7 +31,7 @@ jobs:
           RUSTFLAGS: -C target-cpu=x86-64-v3
         run: |
           s=$(date +%s); cargo build --release; echo "plain build $(( $(date +%s) - s ))s" | tee build-times.txt
-          cp target/release/rustfish plain
+          cp target/release/rustduck plain
       - name: PGO build
         env:
           RUSTFLAGS: -C target-cpu=x86-64-v3

@@ -6,12 +6,12 @@ time-to-depth) and `go movetime M` (steady-state NPS), alternating the
 engine order over repeats so runner drift hits both alike. Positions are the
 50-FEN OpenBench bench set (as used by Clover, Ethereal and others).
 
-    python3 scripts/peer_nps.py --engine rustfish=engines/rustfish \
+    python3 scripts/peer_nps.py --engine rustduck=engines/rustduck \
         --engine clover=engines/clover --option Hash=16 \
         --depth 12 --movetime 1000 --repeats 2
 
 Each engine runs single-threaded with the same Hash, ucinewgame before every
-position. Node counts follow each engine's own convention (rustfish and
+position. Node counts follow each engine's own convention (rustduck and
 Clover both count one node per negamax and per quiescence entry), so
 nodes-to-depth reflects how much each engine prunes and what its "depth"
 means, not only speed. Python stdlib only.

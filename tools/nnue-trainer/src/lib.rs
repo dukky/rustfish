@@ -1,4 +1,4 @@
-//! NNUE trainer for rustfish (v2).
+//! NNUE trainer for rustduck (v2).
 //!
 //! Trains `(KB*768 -> H) x 2 -> B` SCReLU networks (B = output buckets by
 //! piece count, KB = king (input) buckets from `--king-buckets`; KB = B = 1

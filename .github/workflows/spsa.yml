@@ -1,8 +1,8 @@
 name: SPSA
 
-# SPSA tuning of rustfish's UCI spin options (scripts/spsa.py, tune/*.json).
+# SPSA tuning of rustduck's UCI spin options (scripts/spsa.py, tune/*.json).
 #
-# Each shard builds rustfish once, then loops `iterations` times: perturb theta
+# Each shard builds rustduck once, then loops `iterations` times: perturb theta
 # by +-c_k, play `pairs` game pairs plus-vs-minus with fastchess, update theta.
 # Shards can't share theta mid-run, so each runs an independent SPSA chain from
 # the same starting theta (different seeds); the merge job combines the
@@ -89,7 +89,7 @@ jobs:
         with:
           name: spsa-base
 
-      - name: Build rustfish
+      - name: Build rustduck
         env:
           RUSTFLAGS: -C target-cpu=native
           SHA: ${{ needs.plan.outputs.sha }}
@@ -99,11 +99,12 @@ jobs:
           # Tunables are UCI options only under the `tune` feature (src/tunables.rs); older commits lack it.
           FEAT=""; grep -qE '^tune *=' wt-engine/Cargo.toml && FEAT="--features tune"
           cargo build --release --manifest-path wt-engine/Cargo.toml $FEAT
-          cp wt-engine/target/release/rustfish engines/rustfish
-          printf 'bench\nquit\n' | engines/rustfish | grep 'Nodes searched'
+          bin=$(sed -n 's/^name *= *"\(.*\)"/\1/p' "wt-engine/Cargo.toml" | head -1)   # rustduck; rustfish before the rename
+          cp "wt-engine/target/release/$bin" engines/rustduck
+          printf 'bench\nquit\n' | engines/rustduck | grep 'Nodes searched'
           # Every tuned name must be a real spin option, or fastchess would
           # silently tune nothing.
-          printf 'uci\nquit\n' | engines/rustfish > uci.txt
+          printf 'uci\nquit\n' | engines/rustduck > uci.txt
           python3 -c "
           import json, sys
           opts = open('uci.txt').read()
@@ -129,7 +130,7 @@ jobs:
         run: |
           # Runner CPU, L3 per concurrent game and a short bench, to the job summary.
           python3 -I scripts/runner_profile.py --label "shard $SHARD" --concurrency "$(nproc)" \
-            --engine engines/rustfish --summary "$GITHUB_STEP_SUMMARY" --json "runner-$SHARD.json" \
+            --engine engines/rustduck --summary "$GITHUB_STEP_SUMMARY" --json "runner-$SHARD.json" \
             || echo "::warning::runner profile failed"
           STATE="spsa-state-$SHARD.json"
           python3 scripts/spsa.py start spsa-base.json --seed "$SEED" --out "$STATE"
@@ -137,8 +138,8 @@ jobs:
             python3 scripts/spsa.py perturb "$STATE" --plus-file plus.opts --minus-file minus.opts
             # Unquoted on purpose: each file is a list of option.X=v words.
             engines/fastchess \
-              -engine cmd=engines/rustfish name=plus $(cat plus.opts) \
-              -engine cmd=engines/rustfish name=minus $(cat minus.opts) \
+              -engine cmd=engines/rustduck name=plus $(cat plus.opts) \
+              -engine cmd=engines/rustduck name=minus $(cat minus.opts) \
               -each proto=uci tc="$TC" option.Hash="$HASH" option.OwnBook=false \
               -rounds "$PAIRS" -repeat \
               -concurrency "$(nproc)" \

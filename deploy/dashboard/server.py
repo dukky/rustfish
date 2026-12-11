@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""rustfish progress dashboard: a stdlib-only HTTP server.
+"""rustduck progress dashboard: a stdlib-only HTTP server.
 
 Serves index.html and /api/status, a JSON digest of the public repo
 dukky/rustfish built from raw.githubusercontent.com files and the
@@ -792,7 +792,7 @@ TTL_LICHESS = 300
 LICHESS_SPEEDS = ("bullet", "blitz", "rapid", "classical")
 LICHESS_GAMES = 10
 LICHESS_HISTORY_POINTS = 60  # last N rating-history points per speed, for the sparklines
-LICHESS_UA = "rustfish-dashboard/1.0 (+https://github.com/dukky/rustfish; status page for the rustfish bot)"
+LICHESS_UA = "rustfish-dashboard/1.0 (+https://github.com/dukky/rustfish; status page for the rustduck bot)"
 LICHESS_LOCK = threading.Lock()  # one refresh at a time, so requests share fetches
 
 
@@ -974,5 +974,5 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", "5000"))
     machines_load()
-    print(f"rustfish dashboard on :{port}", flush=True)
+    print(f"rustduck dashboard on :{port}", flush=True)
     ThreadingHTTPServer(("", port), Handler).serve_forever()

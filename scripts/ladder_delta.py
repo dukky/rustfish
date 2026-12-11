@@ -10,7 +10,7 @@ With the same `seed` input, ccrl-ladder.yml gives every shard the same fastchess
 -srand, so round i of shard s against anchor a opens with the same book line in
 both runs, and the colours inside a -repeat pair follow the same order. Games
 therefore pair up by (anchor, shard, game index), where the game index is
-"<round>.<1|2>" (1 = rustfish White, the first game of fastchess's pair). The
+"<round>.<1|2>" (1 = rustduck White, the first game of fastchess's pair). The
 pairing checks that anchor, opening and colour agree and fails loudly if any
 paired game differs: then the runs were not comparable.
 
@@ -22,7 +22,7 @@ The report also gives each run's own rating, the correlation of paired game
 scores and the unpaired CI the same games would give, which shows what the
 pairing bought. Stdlib only.
 
-  python3 scripts/ladder_delta.py extract --engine rustfish games/*.pgn > games.jsonl
+  python3 scripts/ladder_delta.py extract --engine rustduck games/*.pgn > games.jsonl
   python3 scripts/ladder_delta.py compare old/games.jsonl new/games.jsonl \\
       --anchors scripts/anchors-elite.json [--json delta.json]
 """
@@ -35,7 +35,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from ccrl_ladder import game_sd, iter_games, ml_rating  # noqa: E402
+from ccrl_ladder import canon, game_sd, iter_games, ml_rating  # noqa: E402
 
 Z95 = 1.96
 FILE_RE = re.compile(r"games-(.+)-(\d+)\.pgn$")
@@ -50,7 +50,7 @@ def delta_anchors(anchors_file, center=CURRENT_CCRL, window=WINDOW):
     return [a["name"] for a in anchors if abs(a["ccrl"] - center) <= window]
 
 
-def extract(paths, engine="rustfish"):
+def extract(paths, engine="rustduck"):
     """Rows {shard, game, anchor, opening, colour, result, score} for each
     finished game in ladder PGNs named games-<anchor>-<shard>.pgn."""
     rows = []
@@ -60,7 +60,7 @@ def extract(paths, engine="rustfish"):
             sys.exit(f"{path}: not a ladder PGN name (games-<anchor>-<shard>.pgn)")
         anchor, shard = m.group(1), int(m.group(2))
         for g in iter_games(path):
-            white, black, result = g.get("White"), g.get("Black"), g.get("Result")
+            white, black, result = canon(g.get("White"), engine), canon(g.get("Black"), engine), g.get("Result")
             if engine not in (white, black) or result not in ("1-0", "0-1", "1/2-1/2"):
                 continue
             opp = black if white == engine else white
@@ -214,7 +214,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     ex = sub.add_parser("extract")
-    ex.add_argument("--engine", default="rustfish")
+    ex.add_argument("--engine", default="rustduck")
     ex.add_argument("pgns", nargs="+")
     cp = sub.add_parser("compare")
     cp.add_argument("old")

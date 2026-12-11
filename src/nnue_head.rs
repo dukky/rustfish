@@ -830,7 +830,7 @@ pub(crate) mod kernels {
     fn vnni() -> u8 {
         static HAVE: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
         *HAVE.get_or_init(|| {
-            if std::env::var("RUSTFISH_NO_VNNI").is_ok() {
+            if crate::env_var("NO_VNNI").is_ok() {
                 0
             } else if is_x86_feature_detected!("avxvnni") {
                 1
@@ -1032,8 +1032,8 @@ pub(crate) mod kernels {
     /// >= 0x1A; Zen 4 splits them in two and measured -2.9%). Intel is
     /// left on the 256-bit kernels (+0.4% on Granite Rapids, and older
     /// AVX-512 Xeons lower the clock for 512-bit work).
-    /// `RUSTFISH_PW512=0` / `=1` overrides the CPU choice (A/B tests);
-    /// `RUSTFISH_NO_AVX512` turns it off with the other AVX-512 kernels.
+    /// `RUSTDUCK_PW512=0` / `=1` overrides the CPU choice (A/B tests);
+    /// `RUSTDUCK_NO_AVX512` turns it off with the other AVX-512 kernels.
     #[inline(always)]
     pub(crate) fn pw512() -> u8 {
         static HAVE: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
@@ -1041,14 +1041,14 @@ pub(crate) mod kernels {
             if !crate::nnue::avx512::enabled() {
                 return 0;
             }
-            let on = match std::env::var("RUSTFISH_PW512").ok().as_deref() {
+            let on = match crate::env_var("PW512").ok().as_deref() {
                 Some("0") => false,
                 Some("1") => true,
                 _ => amd_family() >= 0x1A,
             };
             if !on {
                 0
-            } else if is_x86_feature_detected!("avx512vnni") && std::env::var("RUSTFISH_NO_VNNI").is_err() {
+            } else if is_x86_feature_detected!("avx512vnni") && crate::env_var("NO_VNNI").is_err() {
                 2
             } else {
                 1
@@ -1832,7 +1832,7 @@ mod tests {
 /// embedded net (`<FEN> | <cp>` lines from `nnue-trainer fen-eval`, 2000
 /// validation positions; `scripts/head_check.py --write-fixture` makes it)
 /// and the engine agrees with them: mean |diff| < 1 cp, p95 < 3 cp, max
-/// < 10 cp. `RUSTFISH_HEAD_FIXTURE` / `RUSTFISH_HEAD_NET` override the
+/// < 10 cp. `RUSTDUCK_HEAD_FIXTURE` / `RUSTDUCK_HEAD_NET` override the
 /// fixture / net.
 #[cfg(test)]
 mod fixture {
@@ -1848,8 +1848,8 @@ mod fixture {
         if !HEAD {
             return;
         }
-        let path = std::env::var("RUSTFISH_HEAD_FIXTURE").unwrap_or_else(|_| FIXTURE.to_string());
-        let net = match std::env::var("RUSTFISH_HEAD_NET") {
+        let path = crate::env_var("HEAD_FIXTURE").unwrap_or_else(|_| FIXTURE.to_string());
+        let net = match crate::env_var("HEAD_NET") {
             Ok(p) => Network::load(&p).unwrap(),
             Err(_) => Network::from_bytes(crate::EMBEDDED_NET).unwrap(),
         };
@@ -1900,13 +1900,13 @@ mod fixture {
     }
 
     /// Writes the fixture's FENs with this engine's evals of a net (`FEN |
-    /// cp` lines) to `RUSTFISH_DUMP_OUT`: a reference for comparing
+    /// cp` lines) to `RUSTDUCK_DUMP_OUT`: a reference for comparing
     /// requantised copies of a net whose trainer fixture is not at hand.
     #[test]
     #[ignore]
     fn fixture_engine_dump() {
-        let path = std::env::var("RUSTFISH_HEAD_FIXTURE").unwrap_or_else(|_| FIXTURE.to_string());
-        let net = Arc::new(match std::env::var("RUSTFISH_HEAD_NET") {
+        let path = crate::env_var("HEAD_FIXTURE").unwrap_or_else(|_| FIXTURE.to_string());
+        let net = Arc::new(match crate::env_var("HEAD_NET") {
             Ok(p) => Network::load(&p).unwrap(),
             Err(_) => Network::from_bytes(crate::EMBEDDED_NET).unwrap(),
         });
@@ -1918,7 +1918,7 @@ mod fixture {
             let e = NnueState::<Active>::new(net.clone(), &board).evaluate(board.side_to_move, board.bb.occ_all().count_ones());
             out += &format!("{fen} | {e}\n");
         }
-        std::fs::write(std::env::var("RUSTFISH_DUMP_OUT").unwrap(), out).unwrap();
+        std::fs::write(crate::env_var("DUMP_OUT").unwrap(), out).unwrap();
     }
 
     /// `FtStore` on a real net: every fixture position evaluates the same
@@ -1926,13 +1926,13 @@ mod fixture {
     /// each legal move, which goes through the fused incremental update).
     /// Ignored (slow in debug):
     /// `cargo test --release ft_store_fixture -- --ignored --nocapture`
-    /// (`RUSTFISH_HEAD_NET` / `RUSTFISH_HEAD_FIXTURE` for other nets).
+    /// (`RUSTDUCK_HEAD_NET` / `RUSTDUCK_HEAD_FIXTURE` for other nets).
     #[test]
     #[ignore]
     fn ft_store_fixture() {
         use super::super::{ROW_I16, ROW_I8, ROW_I8X4};
-        let path = std::env::var("RUSTFISH_HEAD_FIXTURE").unwrap_or_else(|_| FIXTURE.to_string());
-        let net = match std::env::var("RUSTFISH_HEAD_NET") {
+        let path = crate::env_var("HEAD_FIXTURE").unwrap_or_else(|_| FIXTURE.to_string());
+        let net = match crate::env_var("HEAD_NET") {
             Ok(p) => Network::load(&p).unwrap(),
             Err(_) => Network::from_bytes(crate::EMBEDDED_NET).unwrap(),
         };
@@ -1984,8 +1984,8 @@ mod fixture {
 ///
 /// Run (ignored test; FENs one per line, e.g. a slice of a validation set
 /// converted with scripts/head_check.py's `rec_to_fen`):
-/// `RUSTFISH_PERM_FENS=fens.txt RUSTFISH_PERM_OUT=out.bin \
-///  [RUSTFISH_PERM_TEST=heldout.txt] [RUSTFISH_HEAD_NET=in.bin] \
+/// `RUSTDUCK_PERM_FENS=fens.txt RUSTDUCK_PERM_OUT=out.bin \
+///  [RUSTDUCK_PERM_TEST=heldout.txt] [RUSTDUCK_HEAD_NET=in.bin] \
 ///  cargo test --release head_permute -- --ignored --nocapture`
 #[cfg(test)]
 mod permute {
@@ -2041,7 +2041,7 @@ mod permute {
             rng ^= rng << 17;
             rng
         };
-        let iters: usize = std::env::var("RUSTFISH_PERM_ITERS").ok().and_then(|v| v.parse().ok()).unwrap_or(400_000);
+        let iters: usize = crate::env_var("PERM_ITERS").ok().and_then(|v| v.parse().ok()).unwrap_or(400_000);
         for t in 0..iters {
             let (a, b) = ((next() % HALF as u64) as usize, (next() % HALF as u64) as usize);
             let (ca, cb) = (a / 4, b / 4);
@@ -2096,13 +2096,13 @@ mod permute {
     #[ignore]
     fn head_permute() {
         assert!(HEAD && N_IN == H);
-        let bytes = match std::env::var("RUSTFISH_HEAD_NET") {
+        let bytes = match crate::env_var("HEAD_NET") {
             Ok(p) => std::fs::read(p).unwrap(),
             Err(_) => crate::EMBEDDED_NET.to_vec(),
         };
         assert_eq!(bytes.len(), net_bytes(KB));
         let net = Network::from_bytes(&bytes).unwrap();
-        let (bits, samples) = activity(&net, &std::env::var("RUSTFISH_PERM_FENS").expect("RUSTFISH_PERM_FENS"));
+        let (bits, samples) = activity(&net, &crate::env_var("PERM_FENS").expect("RUSTDUCK_PERM_FENS"));
         let id: Vec<usize> = (0..HALF).collect();
         // Nonzero chunks per eval (two perspectives).
         let per = |c: u64, s: usize| 2.0 * c as f64 / s as f64;
@@ -2111,7 +2111,7 @@ mod permute {
         eprintln!("train: permuted {:.1}", per(cost(&bits, &perm), samples));
         let out = permute_bytes(&bytes, &perm);
         let pnet = Network::from_bytes(&out).unwrap();
-        if let Ok(t) = std::env::var("RUSTFISH_PERM_TEST") {
+        if let Ok(t) = crate::env_var("PERM_TEST") {
             let (tb, ts) = activity(&net, &t);
             let (pb, _) = activity(&pnet, &t);
             eprintln!(
@@ -2121,7 +2121,7 @@ mod permute {
                 per(cost(&pb, &id), ts)
             );
         }
-        if let Ok(o) = std::env::var("RUSTFISH_PERM_OUT") {
+        if let Ok(o) = crate::env_var("PERM_OUT") {
             std::fs::write(&o, &out).unwrap();
             eprintln!("wrote {o}");
         }
@@ -2134,7 +2134,7 @@ mod permute {
         use super::super::{out_half, simd};
         use super::{kernels, Scratch, CHUNKS, KA, Z1_DIV};
         let net = Network::from_bytes(crate::EMBEDDED_NET).unwrap();
-        let accs: Vec<Accumulator> = if let Ok(path) = std::env::var("RUSTFISH_PERM_FENS") {
+        let accs: Vec<Accumulator> = if let Ok(path) = crate::env_var("PERM_FENS") {
             let text = std::fs::read_to_string(path).unwrap();
             text.lines()
                 .take(2000)
@@ -2171,9 +2171,9 @@ mod permute {
         let head = net.head.as_ref().unwrap();
         let mut out = [0i16; H];
         let mut sc = Scratch::new();
-        // RUSTFISH_MB_HOT: 8 accumulators only (L1-resident, like the
+        // RUSTDUCK_MB_HOT: 8 accumulators only (L1-resident, like the
         // parent ply's in search).
-        let (accs, reps) = if std::env::var("RUSTFISH_MB_HOT").is_ok() { (accs[..8].to_vec(), 20 * accs.len() / 8) } else { (accs, 20) };
+        let (accs, reps) = if crate::env_var("MB_HOT").is_ok() { (accs[..8].to_vec(), 20 * accs.len() / 8) } else { (accs, 20) };
         let t = std::time::Instant::now();
         let mut sink = 0i64;
         for _ in 0..reps {

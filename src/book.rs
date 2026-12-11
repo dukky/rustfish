@@ -262,7 +262,7 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        std::env::temp_dir().join(format!("rustfish_{name}_{nanos}.txt"))
+        std::env::temp_dir().join(format!("rustduck_{name}_{nanos}.txt"))
     }
 
     #[test]

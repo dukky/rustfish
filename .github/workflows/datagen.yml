@@ -58,13 +58,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref }}
-      - name: Build rustfish
+      - name: Build rustduck
         env:
           RUSTFLAGS: -C target-cpu=x86-64-v3
         run: |
           cargo build --release
-          mkdir -p engines && cp target/release/rustfish engines/rustfish
-          printf 'bench\nquit\n' | engines/rustfish | grep 'Nodes searched'
+          bin=$(sed -n 's/^name *= *"\(.*\)"/\1/p' "./Cargo.toml" | head -1)   # rustduck; rustfish before the rename
+          mkdir -p engines && cp "target/release/$bin" engines/rustduck
+          printf 'bench\nquit\n' | engines/rustduck | grep 'Nodes searched'
           git rev-parse HEAD > engines/sha.txt
       - uses: actions/upload-artifact@v4
         with:
@@ -94,7 +95,7 @@ jobs:
           NODES: ${{ inputs.nodes }}
           SEED: ${{ inputs.seed }}
         run: |
-          chmod +x engines/rustfish
+          chmod +x engines/rustduck
           first=$((SHARD * GAMES))
           name=$(printf 'shard-%04d' "$SHARD")
           mkdir -p out && touch out/raw.txt
@@ -102,7 +103,7 @@ jobs:
           # order through a buffer, so a killed run may end in a partial line;
           # the filter below keeps only complete records.
           echo "datagen out/raw.txt $GAMES $NODES $(nproc) $SEED $first" \
-            | timeout 320m engines/rustfish 2>&1 | tee out/log.txt || echo "datagen exited early (timeout?)"
+            | timeout 320m engines/rustduck 2>&1 | tee out/log.txt || echo "datagen exited early (timeout?)"
           { grep -E ' \| -?[0-9]+ \| (1\.0|0\.5|0\.0)$' out/raw.txt || true; } | gzip -6 > "out/$name.txt.gz"
           rm out/raw.txt
           positions=$(zcat "out/$name.txt.gz" | wc -l)

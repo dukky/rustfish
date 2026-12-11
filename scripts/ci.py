@@ -357,7 +357,7 @@ def main():
     lp.add_argument("--games", type=int, default=int(LADDER_ANCHORS["games_per_anchor"]),
                     help="games per anchor (default: the queue's)")
     lp.add_argument("--tc", default="120+1")
-    lp.add_argument("--tb", action="store_true", help="Syzygy 3-4-5 for rustfish and every anchor")
+    lp.add_argument("--tb", action="store_true", help="Syzygy 3-4-5 for rustduck and every anchor")
     lp.set_defaults(func=cmd_ladder)
 
     dp = sub.add_parser("ladder-delta", help="paired delta between two builds on one seeded ladder")

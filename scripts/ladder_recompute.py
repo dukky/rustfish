@@ -52,7 +52,7 @@ def fetch_pgn(row, out_dir):
     return pgn
 
 
-def recompute(row, errs, pgn=None, engine="rustfish"):
+def recompute(row, errs, pgn=None, engine="rustduck"):
     """Return (analyse() result, method note) for one log row."""
     ccrl = {a["anchor"]: a["ccrl"] for a in row["anchors"]}
     if row["anchors"] and row["anchors"][0].get("penta") is not None:

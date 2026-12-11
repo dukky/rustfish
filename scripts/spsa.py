@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""SPSA tuning of rustfish UCI spin options, in the style of fishtest/OpenBench.
+"""SPSA tuning of rustduck UCI spin options, in the style of fishtest/OpenBench.
 
 State lives in one JSON file (see tune/spsa-params.json):
 

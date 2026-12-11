@@ -10,7 +10,7 @@ import sys
 
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-DEFAULT_ENGINE = ROOT / "target" / "release" / "rustfish"
+DEFAULT_ENGINE = ROOT / "target" / "release" / "rustduck"
 BIN_DIR = ROOT / "bin"
 
 
@@ -41,8 +41,8 @@ def freeze_name(engine_name: str, git_sha: str | None, stamp: str) -> str:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Build and freeze a versioned rustfish binary with metadata.")
-    ap.add_argument("--engine-name", default="rustfish")
+    ap = argparse.ArgumentParser(description="Build and freeze a versioned rustduck binary with metadata.")
+    ap.add_argument("--engine-name", default="rustduck")
     ap.add_argument("--engine", default=str(DEFAULT_ENGINE))
     ap.add_argument("--bench-depth", type=int, default=5)
     ap.add_argument("--note", default="")
@@ -58,7 +58,7 @@ def main() -> int:
             print("error: --pgo builds; drop --skip-build", file=sys.stderr)
             return 2
         run(["cargo", "build", "--release"])
-        engine_path = ROOT / "target" / "release-pgo" / "rustfish"
+        engine_path = ROOT / "target" / "release-pgo" / "rustduck"
         subprocess.run(["bash", str(ROOT / "scripts" / "build-pgo.sh"), str(engine_path)],
                        cwd=ROOT, check=True, env={**os.environ, "PGO_REFERENCE": str(DEFAULT_ENGINE)})
     elif not args.skip_build:

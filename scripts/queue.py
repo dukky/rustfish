@@ -340,8 +340,19 @@ def with_bench_trailer(msg, nodes):
 
 
 def run_engine(cmds):
-    return subprocess.run(["./target/release/rustfish"], input=cmds, cwd=REPO,
+    return subprocess.run([engine_bin(REPO)], input=cmds, cwd=REPO,
                           capture_output=True, text=True).stdout
+
+
+def engine_bin(root="."):
+    """target/release/<Cargo package name>: rustduck, or rustfish in trees from
+    before the rename (old branches, old main), so both keep working."""
+    try:
+        with open(os.path.join(root, "Cargo.toml")) as fh:
+            name = re.search(r'^name\s*=\s*"([^"]+)"', fh.read(), re.M).group(1)
+    except (OSError, AttributeError):
+        name = "rustduck"
+    return os.path.join(root, "target", "release", name)
 
 
 ENGINE_PATHS = ["src", "net/nnue.bin", "Cargo.toml", "Cargo.lock", "build.rs"]
@@ -438,7 +449,7 @@ def fast_forward_main(sha, base_sha=None, branch=None, bench=None, identical=(),
                 if got != bench:
                     return f"main moved during test (replayed bench {got} != tested {bench})"
                 if evalhash:
-                    ehash = eval_hash(os.path.join(REPO, "target", "release", "rustfish"))
+                    ehash = eval_hash(engine_bin(REPO))
                     if ehash != evalhash:
                         return f"main moved during test (replayed evalhash {ehash} != tested {evalhash})"
                 verified = out("git", "rev-parse", "replay")
@@ -563,7 +574,7 @@ def start(item, state=None, priority=None):
         return None
 
     # The tested binary's evalhash, so a replay over speedups can be held to it.
-    ehash = eval_hash(os.path.join(REPO, "target", "release", "rustfish"))
+    ehash = eval_hash(engine_bin(REPO))
     return dict(dispatch(base, sha, out("git", "rev-parse", "origin/main"), branch, priority),
                 bench=nodes, **({"evalhash": ehash} if ehash else {}))
 
@@ -581,13 +592,13 @@ def eval_mismatch():
     """Compare the candidate's `evalhash` with origin/main's. Bench nodes only
     cover search at bench depth; a speedup must also leave the eval itself
     bit-identical. Returns a description of the mismatch, or None."""
-    cand = eval_hash(os.path.join(REPO, "target", "release", "rustfish"))
+    cand = eval_hash(engine_bin(REPO))
     wt = os.path.join(REPO, ".main-build")
     sh("git", "worktree", "remove", "--force", wt, check=False)
     sh("git", "worktree", "add", "-q", "--detach", wt, "origin/main")
     try:
         sh("cargo", "build", "--release", "-q", cwd=wt)
-        main = eval_hash(os.path.join(wt, "target", "release", "rustfish"))
+        main = eval_hash(engine_bin(wt))
     finally:
         sh("git", "worktree", "remove", "--force", wt, check=False)
     if main is None:

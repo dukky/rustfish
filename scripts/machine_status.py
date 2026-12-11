@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Push a training machine's status to the rustfish dashboard.
+"""Push a training machine's status to the rustduck dashboard.
 
 Read-only: reads the trainer and datagen logs you point it at, then POSTs a
 small JSON payload (schema "machine-status/1", well under 16 KB) to
@@ -16,7 +16,7 @@ cron every few minutes, e.g.
 
 Logs: --gpu-log takes nnue-trainer logs (CPU, CUDA and Metal print the same
 `train H=...` header and one `epoch k ...` line per epoch); --datagen-log
-takes the stderr of `rustfish datagen` (`datagen: games a..b seed s ...`
+takes the stderr of `rustduck datagen` (`datagen: games a..b seed s ...`
 header and periodic `datagen: games d/t positions p ...` lines). Each flag
 takes a path or a glob and may repeat; the most recently modified matching
 log is the current job, and one untouched for longer than --gpu-idle /
@@ -127,7 +127,7 @@ def parse_train_log(text, mtime=None, now=None):
 
 
 def parse_datagen_log(text):
-    """The last run in a `rustfish datagen` stderr log: seed, games done/total,
+    """The last run in a `rustduck datagen` stderr log: seed, games done/total,
     positions, rates and ETA. None if there is no datagen line."""
     r = None
     for line in text.splitlines():
@@ -216,7 +216,7 @@ def parser():
     ap.add_argument("--machine", default=socket.gethostname().split(".")[0][:40] or "machine",
                     help="name shown on the dashboard (default: short hostname)")
     ap.add_argument("--gpu-log", action="append", metavar="PATH_OR_GLOB", help="nnue-trainer log(s)")
-    ap.add_argument("--datagen-log", action="append", metavar="PATH_OR_GLOB", help="rustfish datagen stderr log(s)")
+    ap.add_argument("--datagen-log", action="append", metavar="PATH_OR_GLOB", help="rustduck datagen stderr log(s)")
     ap.add_argument("--disk", action="append", metavar="PATH", help="report free space here (default ~)")
     ap.add_argument("--gpu-idle", type=int, default=3 * 3600,
                     help="seconds without a log write before the GPU job counts as idle (an epoch can take hours)")
@@ -241,7 +241,7 @@ def main(argv=None):
         return 2
     req = urllib.request.Request(args.url, data=body, method="POST", headers={
         "Content-Type": "application/json", "Authorization": f"Bearer {tok}",
-        "User-Agent": "rustfish-machine-status"})
+        "User-Agent": "rustduck-machine-status"})
     try:
         with urllib.request.urlopen(req, timeout=20) as resp:
             resp.read()

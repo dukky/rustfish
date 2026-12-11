@@ -1779,7 +1779,7 @@ pub(crate) mod simd {
 /// `simd` module (CI builds x86-64-v3, which has no AVX-512). Same integer
 /// arithmetic as the AVX2/scalar kernels, so results are bit-identical:
 /// wrapping i16 adds/subs, exact i32 products and an i64 final reduction.
-/// `RUSTFISH_NO_AVX512=1` (read once) forces the AVX2 path, for A/B checks
+/// `RUSTDUCK_NO_AVX512=1` (read once) forces the AVX2 path, for A/B checks
 /// on the same machine. The (adds, subs) counts of the incremental update
 /// are dispatched to fixed-size instances so the row loops unroll.
 #[cfg(target_arch = "x86_64")]
@@ -1795,7 +1795,7 @@ pub(crate) mod avx512 {
     pub(crate) fn enabled() -> bool {
         static HAVE: OnceLock<bool> = OnceLock::new();
         *HAVE.get_or_init(|| {
-            let off = std::env::var_os("RUSTFISH_NO_AVX512").is_some_and(|v| !v.is_empty() && v != "0");
+            let off = crate::env_var("NO_AVX512").is_ok_and(|v| !v.is_empty() && v != "0");
             !off && supported()
         })
     }
@@ -2811,7 +2811,7 @@ mod tests {
     }
 
     /// The AVX-512 kernels against scalar, called directly (so it holds even
-    /// with `RUSTFISH_NO_AVX512` set); skipped on hosts without AVX-512.
+    /// with `RUSTDUCK_NO_AVX512` set); skipped on hosts without AVX-512.
     #[cfg(target_arch = "x86_64")]
     #[test]
     fn avx512_matches_scalar() {

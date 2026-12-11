@@ -1,4 +1,4 @@
-# lichess-bot config for rustfish. The token comes from the LICHESS_BOT_TOKEN
+# lichess-bot config for rustduck. The token comes from the LICHESS_BOT_TOKEN
 # env var (dokku config:set), never from this file.
 # Full option reference: config.yml.default in lichess-bot-devs/lichess-bot.
 token: ""
@@ -6,9 +6,9 @@ url: "https://lichess.org/"
 
 engine:
   dir: "./engines/"
-  name: "rustfish"
+  name: "rustduck"
   protocol: "uci"
-  ponder: false                  # rustfish has no ponder support
+  ponder: false                  # rustduck has no ponder support
   polyglot:
     enabled: false
   draw_or_resign:
@@ -37,7 +37,7 @@ engine:
       enabled: false
     gaviota:
       enabled: false
-  uci_options:                   # only options rustfish actually exposes
+  uci_options:                   # only options rustduck actually exposes
     Hash: 256                    # one game at a time (container limit 768 MB)
     Threads: 1
     OwnBook: true                # built-in book keeps openings varied

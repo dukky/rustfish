@@ -1,4 +1,4 @@
-# rustfish progress dashboard (Dokku)
+# Rustduck progress dashboard (Dokku)
 
 A live status page at https://rustfish-dash.dev.duk.im. Top to bottom:
 
@@ -150,7 +150,7 @@ python3 scripts/machine_status.py --machine desktop \
 ```
 `--gpu-log` takes nnue-trainer logs (CPU, CUDA, Metal: same `train H=...` and
 `epoch k ...` lines; a chain log's last stage wins), `--datagen-log` the
-stderr of `rustfish datagen`; both take paths or globs, repeat, and use the
+stderr of `rustduck datagen`; both take paths or globs, repeat, and use the
 most recently modified matching log. A log untouched for `--gpu-idle`
 (default 3 h) / `--datagen-idle` (30 min) is reported idle. Token: env
 `MACHINE_TOKEN`, else `--token-file` (default `~/.config/rustfish/machine-token`);

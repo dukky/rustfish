@@ -1,6 +1,6 @@
-# rustfish Lichess bot (Dokku)
+# Rustduck Lichess bot (Dokku)
 
-rustfish runs behind the official [lichess-bot](https://github.com/lichess-bot-devs/lichess-bot)
+Rustduck runs behind the official [lichess-bot](https://github.com/lichess-bot-devs/lichess-bot)
 bridge as a `worker` process on the Dokku host `dev.duk.im` (app `rustfish-bot`).
 It accepts bot and human challenges and, when idle, challenges other bots
 to rated 3+2 / 5+3 games.
@@ -29,6 +29,6 @@ ssh dokku@dev.duk.im run rustfish-bot python lichess-bot.py --config config.yml 
 ```
 
 ## Day to day
-- Deploy a new engine version: `git push dokku main` (rebuilds rustfish on the server).
+- Deploy a new engine version: `git push dokku main` (rebuilds rustduck on the server).
 - Logs: `ssh dokku@dev.duk.im logs rustfish-bot -t`
 - Pause: `ssh dokku@dev.duk.im ps:scale rustfish-bot worker=0`

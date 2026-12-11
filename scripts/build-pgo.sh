@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Profile-guided (PGO) release build of rustfish.
+# Profile-guided (PGO) release build of rustduck.
 #
-#   scripts/build-pgo.sh [output-path]      (default: target/release-pgo/rustfish)
+#   scripts/build-pgo.sh [output-path]      (default: target/release-pgo/rustduck)
 #
 # 1. builds an instrumented binary (-Cprofile-generate) in target/pgo-gen,
 # 2. runs a training workload on it: `bench` at the default and a deeper
@@ -30,7 +30,7 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 # Paths given by the caller are relative to the caller's directory.
 abspath() { case "$1" in /*) echo "$1" ;; *) echo "$PWD/$1" ;; esac; }
-OUT=$(abspath "${1:-$ROOT/target/release-pgo/rustfish}")
+OUT=$(abspath "${1:-$ROOT/target/release-pgo/rustduck}")
 if [ -n "${PGO_REFERENCE:-}" ]; then PGO_REFERENCE=$(abspath "$PGO_REFERENCE"); fi
 cd "$ROOT"
 BENCH_DEPTH=${PGO_BENCH_DEPTH:-12}
@@ -71,7 +71,7 @@ mkdir -p "$PROF_DIR"
 echo "build-pgo: [1/4] instrumented build (RUSTFLAGS='$BASE_FLAGS')" >&2
 RUSTFLAGS="$BASE_FLAGS -Cprofile-generate=$NATIVE_PROF_DIR" \
   cargo build "${CARGO_ARGS[@]}" --target-dir target/pgo-gen
-GEN=target/pgo-gen/$SUBDIR/rustfish$EXE
+GEN=target/pgo-gen/$SUBDIR/rustduck$EXE
 
 echo "build-pgo: [2/4] training workload" >&2
 printf 'bench\nbench %s\nquit\n' "$BENCH_DEPTH" | "$GEN" | grep 'Nodes searched' >&2
@@ -85,7 +85,7 @@ echo "build-pgo: [4/4] optimized build" >&2
 RUSTFLAGS="$BASE_FLAGS -Cprofile-use=$NATIVE_PROF_DIR/merged.profdata" \
   cargo build "${CARGO_ARGS[@]}" --target-dir target/pgo-use
 mkdir -p "$(dirname "$OUT")"
-cp "target/pgo-use/$SUBDIR/rustfish$EXE" "$OUT"
+cp "target/pgo-use/$SUBDIR/rustduck$EXE" "$OUT"
 
 if [ "${PGO_KEEP:-0}" != 1 ]; then rm -rf target/pgo-gen "$PROF_DIR"/*.profraw "$PROF_DIR/datagen.txt"; fi
 

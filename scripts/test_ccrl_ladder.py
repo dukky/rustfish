@@ -154,24 +154,31 @@ class Pairing(unittest.TestCase):
 
     def test_pairs_and_unpaired(self):
         a = self.write("s0.pgn", pgn(
-            ("1", "rustfish", "x", "1-0", "d4"), ("1", "x", "rustfish", "1/2-1/2", "d4"),  # WD
-            ("2", "x", "rustfish", "1-0", "e4"), ("2", "rustfish", "x", "0-1", "e4"),      # LL
-            ("3", "rustfish", "x", "1/2-1/2", "c4")))                                      # lone D
-        stats, _ = cl.collect([a], "rustfish", {"x": 3400})
+            ("1", "rustduck", "x", "1-0", "d4"), ("1", "x", "rustduck", "1/2-1/2", "d4"),  # WD
+            ("2", "x", "rustduck", "1-0", "e4"), ("2", "rustduck", "x", "0-1", "e4"),      # LL
+            ("3", "rustduck", "x", "1/2-1/2", "c4")))                                      # lone D
+        stats, _ = cl.collect([a], "rustduck", {"x": 3400})
         self.assertEqual(stats["x"]["penta"], [1, 0, 0, 1, 0])
         self.assertEqual(stats["x"]["unpaired"], [0, 1, 0])
         self.assertEqual(stats["x"]["wdl"], [1, 2, 2])
 
+    def test_old_engine_name(self):
+        # Ladder PGNs from before the rename call the engine "rustfish".
+        a = self.write("old.pgn", pgn(("1", "rustfish", "x", "1-0", "d4"), ("1", "x", "rustfish", "1/2-1/2", "d4")))
+        for name in ("rustduck", "rustfish"):
+            stats, _ = cl.collect([a], name, {"x": 3400})
+            self.assertEqual(stats["x"]["wdl"], [1, 1, 0])
+
     def test_concatenated_shards_and_separate_files(self):
         # all-games.pgn is `cat games/*.pgn`: both shards have a Round 1; the
         # book opening keeps the pairs apart.
-        s0 = pgn(("1", "rustfish", "x", "1-0", "d4"), ("1", "x", "rustfish", "0-1", "d4"))   # WW
-        s1 = pgn(("1", "rustfish", "x", "0-1", "e4"), ("1", "x", "rustfish", "1-0", "e4"))   # LL
+        s0 = pgn(("1", "rustduck", "x", "1-0", "d4"), ("1", "x", "rustduck", "0-1", "d4"))   # WW
+        s1 = pgn(("1", "rustduck", "x", "0-1", "e4"), ("1", "x", "rustduck", "1-0", "e4"))   # LL
         cat = self.write("all.pgn", s0 + s1)
-        stats, _ = cl.collect([cat], "rustfish", {"x": 3400})
+        stats, _ = cl.collect([cat], "rustduck", {"x": 3400})
         self.assertEqual(stats["x"]["penta"], [1, 0, 0, 0, 1])
         files = [self.write("a.pgn", s0), self.write("b.pgn", s0)]  # same round + opening, two files
-        stats, _ = cl.collect(files, "rustfish", {"x": 3400})
+        stats, _ = cl.collect(files, "rustduck", {"x": 3400})
         self.assertEqual(stats["x"]["penta"], [0, 0, 0, 0, 2])
         self.assertEqual(stats["x"]["unpaired"], [0, 0, 0])
 

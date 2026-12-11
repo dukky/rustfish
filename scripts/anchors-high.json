@@ -1,5 +1,5 @@
 {
-  "_comment": "Stronger CCRL Blitz anchor set (2297-2615) for when rustfish outgrows scripts/anchors.json. Ratings from the CCRL Blitz complete list dated 2026-10-27 (+-13..22 each). Same build kinds as scripts/anchors.json. Select with: gh workflow run ccrl-ladder.yml -f anchors_file=scripts/anchors-high.json",
+  "_comment": "Stronger CCRL Blitz anchor set (2297-2615) for when rustduck outgrows scripts/anchors.json. Ratings from the CCRL Blitz complete list dated 2026-10-27 (+-13..22 each). Same build kinds as scripts/anchors.json. Select with: gh workflow run ccrl-ladder.yml -f anchors_file=scripts/anchors-high.json",
   "anchors": [
     {"name": "stash-17.0",     "ccrl": 2297, "repo": "mhouppin/stash-bot",           "ref": "v17.0",   "kind": "stash", "options": []},
     {"name": "tantabus-1.0.2", "ccrl": 2331, "repo": "analog-hors/tantabus",         "ref": "v1.0.2",  "kind": "cargo", "pkg": "tantabus-uci", "bin": "tantabus-uci", "options": []},

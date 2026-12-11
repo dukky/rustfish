@@ -55,9 +55,9 @@ def main() -> int:
     run_step("release build", ["cargo", "build", "--release"])
     run_step(
         "uci smoke",
-        ["/bin/zsh", "-lc", "printf 'uci\\nisready\\nposition startpos\\ngo depth 4\\nquit\\n' | ./target/release/rustfish"],
+        ["/bin/zsh", "-lc", "printf 'uci\\nisready\\nposition startpos\\ngo depth 4\\nquit\\n' | ./target/release/rustduck"],
     )
-    bench_cmd = [sys.executable, BENCH, "--engine", "./target/release/rustfish", "--depth", str(args.depth)]
+    bench_cmd = [sys.executable, BENCH, "--engine", "./target/release/rustduck", "--depth", str(args.depth)]
     for option in args.candidate_option:
         bench_cmd.extend(["--engine-option", option])
     run_step("bench", bench_cmd)
@@ -68,7 +68,7 @@ def main() -> int:
             sys.executable,
             GAUNTLET,
             "--engine-a",
-            "./target/release/rustfish",
+            "./target/release/rustduck",
             "--engine-b",
             args.baseline,
             "--engine-a-name",

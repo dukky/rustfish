@@ -8,14 +8,26 @@ The bench total is a signature of search behavior. Rules:
   - With no `Bench:` anywhere in history, the check only reports.
 
 Usage:
-  python3 scripts/check_bench.py [--engine ./target/release/rustfish]
+  python3 scripts/check_bench.py [--engine ./target/release/rustduck]
 """
 import argparse
+import os
 import re
 import subprocess
 import sys
 
 BENCH_RE = re.compile(r"^Bench:\s*(\d+)\s*$", re.MULTILINE)
+
+
+def engine_bin(root="."):
+    """target/release/<Cargo package name>: rustduck, or rustfish in trees from
+    before the rename (old branches, old main), so both keep working."""
+    try:
+        with open(os.path.join(root, "Cargo.toml")) as fh:
+            name = re.search(r'^name\s*=\s*"([^"]+)"', fh.read(), re.M).group(1)
+    except (OSError, AttributeError):
+        name = "rustduck"
+    return os.path.join(root, "target", "release", name)
 
 
 def run_bench(engine):
@@ -42,7 +54,7 @@ def expected_bench():
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--engine", default="./target/release/rustfish")
+    ap.add_argument("--engine", default=engine_bin())
     args = ap.parse_args()
 
     nodes, nps = run_bench(args.engine)

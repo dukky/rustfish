@@ -3,5 +3,5 @@
 version = 4
 
 [[package]]
-name = "rustfish"
+name = "rustduck"
 version = "0.1.0"

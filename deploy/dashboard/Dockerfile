@@ -1,4 +1,4 @@
-# rustfish progress dashboard: stdlib-only Python, no pip installs.
+# rustduck progress dashboard: stdlib-only Python, no pip installs.
 # Built by Dokku from the repo root (see deploy/dashboard/README.md).
 FROM python:3.12-slim
 WORKDIR /app

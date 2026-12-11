@@ -1,6 +1,6 @@
 name: Peer match
 
-# Diagnostic head-to-head: rustfish (a ref, default main) against one peer
+# Diagnostic head-to-head: rustduck (a ref, default main) against one peer
 # engine from scripts/peers.json (or any anchors file), at a clock, fixed
 # nodes or fixed depth, with pentanomial Elo and a 95% CI. Not an acceptance
 # test: nothing is logged and nothing calls the queue. Same fastchess, book,
@@ -22,7 +22,7 @@ on:
       peers_file:
         default: "scripts/peers.json"
       rustfish_ref:
-        description: "rustfish ref to play (branch, tag or SHA)"
+        description: "rustduck ref to play (branch, tag or SHA)"
         default: "main"
       limit:
         description: "fastchess limit: tc=10+0.1, nodes=200000 or depth=11"
@@ -87,7 +87,7 @@ jobs:
               print(f"{k}={p.get(k, '')}")
           print("options=" + " ".join(p["options"]))
           EOF
-      - name: Build rustfish
+      - name: Build rustduck
         env:
           # x86-64-v3 as in sprt.yml: runs on every runner, AVX2, no AVX-512.
           RUSTFLAGS: -C target-cpu=x86-64-v3
@@ -96,8 +96,9 @@ jobs:
           mkdir -p engines
           git worktree add --detach wt "$SHA"
           cargo build --release --manifest-path wt/Cargo.toml
-          cp wt/target/release/rustfish engines/rustfish
-          printf 'bench\nquit\n' | engines/rustfish | grep 'Nodes searched'
+          bin=$(sed -n 's/^name *= *"\(.*\)"/\1/p' "wt/Cargo.toml" | head -1)   # rustduck; rustfish before the rename
+          cp "wt/target/release/$bin" engines/rustduck
+          printf 'bench\nquit\n' | engines/rustduck | grep 'Nodes searched'
       - name: Build ${{ inputs.opponent }}
         env:
           NAME: peer
@@ -163,17 +164,17 @@ jobs:
           DEPTH: ${{ inputs.nps_depth }}
           OPPONENT: ${{ inputs.opponent }}
         run: |
-          chmod +x engines/rustfish engines/peer
+          chmod +x engines/rustduck engines/peer
           lscpu | grep -E 'Model name|^CPU\(s\)' | tee -a "$GITHUB_STEP_SUMMARY"
           echo >> "$GITHUB_STEP_SUMMARY"
           echo "### Own bench commands" >> "$GITHUB_STEP_SUMMARY"
           for i in 1 2; do
-            printf 'bench\nquit\n' | engines/rustfish | grep -E 'Nodes searched|Nodes/second' | tr '\n' ' ' | sed 's/^/- rustfish bench: /' | tee -a "$GITHUB_STEP_SUMMARY"; echo >> "$GITHUB_STEP_SUMMARY"
+            printf 'bench\nquit\n' | engines/rustduck | grep -E 'Nodes searched|Nodes/second' | tr '\n' ' ' | sed 's/^/- rustduck bench: /' | tee -a "$GITHUB_STEP_SUMMARY"; echo >> "$GITHUB_STEP_SUMMARY"
             timeout 600 engines/peer bench 2>&1 | tail -1 | sed "s/^/- $OPPONENT bench: /" | tee -a "$GITHUB_STEP_SUMMARY"; echo >> "$GITHUB_STEP_SUMMARY"
           done
           echo >> "$GITHUB_STEP_SUMMARY"
           echo "### Same 50 FENs, go depth $DEPTH and go movetime 1000, Hash $HASH, 1 thread" >> "$GITHUB_STEP_SUMMARY"
-          python3 scripts/peer_nps.py --engine rustfish=engines/rustfish --engine "$OPPONENT=engines/peer" \
+          python3 scripts/peer_nps.py --engine rustduck=engines/rustduck --engine "$OPPONENT=engines/peer" \
             --option Hash="$HASH" --option Threads=1 --depth "$DEPTH" --movetime 1000 --repeats 2 \
             --summary "$GITHUB_STEP_SUMMARY" --json nps.json
       - uses: actions/upload-artifact@v4
@@ -211,17 +212,17 @@ jobs:
           SHARD: ${{ matrix.shard }}
           SEED: ${{ github.run_id }}${{ matrix.shard }}
         run: |
-          chmod +x engines/rustfish engines/peer engines/fastchess
+          chmod +x engines/rustduck engines/peer engines/fastchess
           mv "engines/$BOOK" .
           case "$BOOK" in *.pgn) FMT=pgn ;; *) FMT=epd ;; esac
           # PEER_OPTIONS is intentionally unquoted: space-separated option.X=Y words.
           PEER_OPTIONS=$(cat engines/peer-options)
           # Runner CPU, L3 per concurrent game and a short bench, to the job summary.
           python3 -I meta/scripts/runner_profile.py --label "shard $SHARD" --concurrency "$(nproc)" \
-            --engine engines/rustfish --summary "$GITHUB_STEP_SUMMARY" --json "runner-$SHARD.json" \
+            --engine engines/rustduck --summary "$GITHUB_STEP_SUMMARY" --json "runner-$SHARD.json" \
             || echo "::warning::runner profile failed"
           engines/fastchess \
-            -engine cmd=engines/rustfish name=rustfish option.OwnBook=false \
+            -engine cmd=engines/rustduck name=rustduck option.OwnBook=false \
             -engine cmd=engines/peer name="$OPPONENT" $PEER_OPTIONS \
             -each proto=uci "$LIMIT" option.Hash="$HASH" option.Threads=1 \
             -rounds "$ROUNDS" -repeat \
@@ -280,7 +281,7 @@ jobs:
               for white, black, result in re.findall(r'\[White "([^"]*)"\]\s*\[Black "([^"]*)"\].*?\[Result "([^"]*)"\]', text, re.S):
                   if result == "1/2-1/2":
                       d += 1
-                  elif (result == "1-0") == (white == "rustfish"):
+                  elif (result == "1-0") == (white == "rustduck"):
                       w += 1
                   else:
                       l += 1
@@ -292,8 +293,8 @@ jobs:
           json.dump(res, open("peer-result.json", "w"), indent=2)
           print(json.dumps(res, indent=2))
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as fh:
-              fh.write(f"## rustfish ({os.environ['SHA'][:7]}) vs {i['opponent']}, {i['limit']}\n\n"
-                       f"- Elo **{elo:+.1f}** (95% CI {lo:+.1f} .. {hi:+.1f}), pentanomial, rustfish's view\n"
+              fh.write(f"## rustduck ({os.environ['SHA'][:7]}) vs {i['opponent']}, {i['limit']}\n\n"
+                       f"- Elo **{elo:+.1f}** (95% CI {lo:+.1f} .. {hi:+.1f}), pentanomial, rustduck's view\n"
                        f"- {res['games']} games, W/D/L {w}/{d}/{l}, ptnml {total}\n"
                        f"- Hash {i['hash']}, 1 thread each, book {i['book']}\n"
                        f"- terminations {terms}\n")

@@ -41,7 +41,7 @@ def fetch(name, want, out_dir):
     err = None
     for attempt in range(ATTEMPTS):
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": "rustfish-ci-fetch"})
+            req = urllib.request.Request(url, headers={"User-Agent": "rustduck-ci-fetch"})
             with urllib.request.urlopen(req, timeout=120) as resp, open(part, "wb") as fh:
                 while True:
                     chunk = resp.read(1 << 20)

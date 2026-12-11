@@ -99,7 +99,7 @@ def bench(engine_cmd, depth, options):
 
 def main():
     ap = argparse.ArgumentParser(description="No-deps UCI bench runner")
-    ap.add_argument("--engine", default="./target/release/rustfish")
+    ap.add_argument("--engine", default="./target/release/rustduck")
     ap.add_argument("--depth", type=int, default=7)
     ap.add_argument(
         "--engine-option",

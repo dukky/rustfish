@@ -11,7 +11,7 @@ src/nnue.rs (default off). This script:
    writes them as FENs, gets the trainer's float evals with
    `nnue-trainer fen-eval`, and runs the engine test
    `head_matches_trainer_fixture` on them (mean / p95 / max |diff|);
-3. builds the release binary (`<workdir>/target/release/rustfish`), for
+3. builds the release binary (`<workdir>/target/release/rustduck`), for
    bench / NPS runs;
 4. with --write-fixture, copies the trainer evals to this repo's
    `net/head_fixture.txt` once the check passes. A HEAD = true build's
@@ -161,7 +161,7 @@ def main():
                              + (["--head", "pairwise-skip"] if args.skip_head else []),
                              check=True, capture_output=True, text=True).stdout
         (wd / "fixture.txt").write_text(out)
-        env_t = dict(env, RUSTFISH_HEAD_FIXTURE=str(wd / "fixture.txt"))
+        env_t = dict(env, RUSTDUCK_HEAD_FIXTURE=str(wd / "fixture.txt"))
         r = subprocess.run(["cargo", "test", "--release", "-j", str(args.jobs), "nnue::",
                             "--", "--nocapture", "--test-threads", str(args.jobs)],
                            cwd=wd, env=env_t, capture_output=True, text=True)
@@ -175,7 +175,7 @@ def main():
             print(f"wrote {REPO / 'net/head_fixture.txt'} ({len(fens)} positions); commit it with the net")
     subprocess.run(["cargo", "build", "--release", "-j", str(args.jobs)], cwd=wd, env=env, check=True,
                    capture_output=True)
-    print(f"engine: {wd / 'target/release/rustfish'}")
+    print(f"engine: {wd / 'target/release/rustduck'}")
 
 
 if __name__ == "__main__":
