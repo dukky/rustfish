@@ -1,6 +1,11 @@
 {
   "pending": [
     {
+      "branch": "nnue-h1536-g18recipe",
+      "mode": "net-gate",
+      "front": true
+    },
+    {
       "branch": "tm-first-search-bonus",
       "mode": "ltc",
       "passed_over": 3
@@ -27,7 +32,7 @@
   "check_base": "81d45b8f674d77e1e50d3f8d29d8462f25043ab8",
   "merges_since_check": 4,
   "merges_since_ladder": 4,
-  "next_seed": 459,
+  "next_seed": 460,
   "consecutive_bursts": 0,
   "identical_merges": [
     "b7828e730c21cacd8e24c767b6598c1a3e0bfed3",
