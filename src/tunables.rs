@@ -75,12 +75,12 @@ tunables! {
     se_verify_depth_offset, "SeVerifyDepthOffset", 2, -2, 6;
     se_multicut_blend_16, "SeMultiCutBlend16", 0, 0, 16;
     // ProbCut margin over beta.
-    probcut_margin, "ProbcutMargin", 223, 80, 400;
+    probcut_margin, "ProbcutMargin", 228, 80, 400;
     // SEE pruning: quiets below -margin * depth^2, captures below -margin * depth.
-    see_quiet_margin, "SeeQuietMargin", 19, 5, 60;
-    see_capture_margin, "SeeCaptureMargin", 96, 30, 250;
+    see_quiet_margin, "SeeQuietMargin", 11, 5, 60;
+    see_capture_margin, "SeeCaptureMargin", 98, 30, 250;
     // Reverse futility: growth per ply past depth 3.
-    rfp_deep_step, "RfpDeepStep", 91, 40, 200;
+    rfp_deep_step, "RfpDeepStep", 92, 40, 200;
     // Root aspiration half-window (widened by 2x this per fail).
     aspiration_window, "AspirationWindow", 30, 10, 100;
     // History bonus = min(mul * depth, max).
@@ -94,15 +94,15 @@ tunables! {
     lmr_check_1024, "LmrCheck1024", 979, 0, 2048;
     lmr_priority_1024, "LmrPriority1024", 1246, 0, 2048;
     lmr_child_eval_1024, "LmrChildEval1024", 1088, 0, 2048;
-    lmr_child_eval_margin, "LmrChildEvalMargin", 13, 0, 100;
+    lmr_child_eval_margin, "LmrChildEvalMargin", 10, 0, 100;
     // Rounding of the summed fractional reduction (512 = to nearest).
     lmr_round_1024, "LmrRound1024", 512, 0, 1023;
     // Razoring margins (depth 1 / 2), split from the move-futility margin they used to share:
     // razoring errs 1.6-2.2% of the time, move futility < 0.2% (search agent, 4 Dec).
-    razor_margin_d1, "RazorMarginD1", 117, 0, 500;
-    razor_margin_d2, "RazorMarginD2", 226, 0, 700;
+    razor_margin_d1, "RazorMarginD1", 129, 0, 500;
+    razor_margin_d2, "RazorMarginD2", 287, 0, 700;
     // Null move needs static eval >= beta + this.
-    nmp_eval_margin, "NmpEvalMargin", 7, 0, 150;
+    nmp_eval_margin, "NmpEvalMargin", 22, 0, 150;
     // Extra LMR when the static eval is not improving, 1/1024 ply (adds to LmrNotImproving).
     lmr_not_improving_1024, "LmrNotImproving1024", 192, 0, 2048;
 
