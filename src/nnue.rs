@@ -907,6 +907,22 @@ impl<L: Layout> NnueState<L> {
         self.computed.set(k);
     }
 
+    /// Research (eval-uncertainty): the head's L1 pre-activations for side
+    /// to move `stm` (None without a head).
+    pub(crate) fn l1_z(&self, stm: Color, pieces: u32) -> Option<[f32; head::H1]> {
+        if !HEAD {
+            return None;
+        }
+        self.materialise();
+        let stack = self.stack.borrow();
+        let acc = &stack[self.top].acc;
+        let (us, them) = match stm {
+            Color::White => (&acc.v[0], &acc.v[1]),
+            Color::Black => (&acc.v[1], &acc.v[0]),
+        };
+        Some(self.net.head.as_ref()?.l1_z(bucket(pieces), us, them))
+    }
+
     /// Score from the side to move's point of view, in centipawns, for a
     /// position with `pieces` pieces on the board (selects the output bucket).
     #[inline]

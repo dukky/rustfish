@@ -189,6 +189,23 @@ impl HeadNet {
         })
     }
 
+    /// Research (eval-uncertainty): the L1 pre-activations `z` (b1 added,
+    /// the trainer's scale) on the accumulators, without the rest of the head.
+    pub(crate) fn l1_z(&self, b: usize, us: &[i16; H], them: &[i16; H]) -> [f32; H1] {
+        SCRATCH.with(|s| {
+            // SAFETY: as in `forward`.
+            let s = unsafe { &mut *s.get() };
+            let n = kernels::activate(us, &mut s.x.0[..HALF], 0, &mut s.nnz, 0);
+            let n = kernels::activate(them, &mut s.x.0[HALF..], HALF / 4, &mut s.nnz, n);
+            let z1 = kernels::l1(self, b, &s.x.0, &s.nnz[..n]);
+            let mut z = [0.0f32; H1];
+            for k in 0..H1 {
+                z[k] = z1[k] as f32 * (1.0 / Z1_DIV) + self.b1[b][k];
+            }
+            z
+        })
+    }
+
     /// `forward` on an input already in `s` (the fused update's output).
     #[inline]
     #[allow(dead_code)]

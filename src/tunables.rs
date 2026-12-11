@@ -159,6 +159,14 @@ tunables! {
     lmr_hist_continuous, "LmrHistContinuous", 1, 0, 1;
     lmr_hist_mul_1024, "LmrHistMul1024", 1080, -512, 3072;
     lmr_hist_offset_1024, "LmrHistOffset1024", 321, -1024, 2048;
+    // ---- Research (eval-uncertainty, branch research/eval-uncertainty): scale the RFP,
+    // futility and ProbCut margins by the predicted static-eval error u (a readout of the
+    // net's L1): margin * (1 + K/1024 * (u - mean) / mean). 0 = off (default). UncDummy = 1
+    // replaces u by a hash of the position with the same mean and spread (control arm).
+    unc_rfp_k, "UncRfpK", 0, -2048, 4096;
+    unc_fut_k, "UncFutK", 0, -2048, 4096;
+    unc_pc_k, "UncPcK", 0, -2048, 4096;
+    unc_dummy, "UncDummy", 0, 0, 1;
 }
 
 #[cfg(test)]

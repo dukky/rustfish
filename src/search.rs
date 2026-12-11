@@ -471,6 +471,46 @@ impl Search {
     }
 }
 
+// ---- Research (eval-uncertainty): predicted |search score - static eval| from a ridge
+// readout of g18's head L1 pre-activations z (fitted near equality on val-g13: Spearman
+// ~0.29 with the error, quintile mean errors 53 -> 129). Units: datagen score cp; only
+// u / UNC_MEAN is used.
+const UNC_W_SQ: [f32; 32] = [10.724, 17.216, 39.255, 13.436, 27.97, 28.477, 6.305, -18.056, 11.573, 9.099, -2.333, 17.887, -14.596, 51.338, 21.542, -3.24, 6.247, -10.277, -6.402, 10.919, 1.057, -5.527, 15.268, -24.207, 20.636, 0.64, 35.962, -7.736, 13.427, 18.185, 148.621, 11.159];
+const UNC_W_LIN: [f32; 32] = [3.049, -4.128, -6.868, 1.159, -18.901, -9.45, 0.054, 0.407, 2.1, -0.981, 0.139, -0.72, -4.867, 3.085, -6.533, 2.07, -8.48, 8.028, 12.662, -4.079, 1.198, -2.936, 1.959, -4.968, -3.101, -2.036, 5.379, -3.804, 4.173, 0.563, -6.619, 1.533];
+const UNC_B: f32 = 45.825;
+const UNC_MEAN: i32 = 81;
+
+#[inline(never)]
+fn unc_predict(board: &Board, key: u64) -> i32 {
+    if crate::tunables::unc_dummy() != 0 {
+        // Control arm: uniform 20..141 (mean 81, sd ~35, as u), unrelated to the eval.
+        return 20 + ((key.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 40) % 122) as i32;
+    }
+    let Some(z) = board
+        .nnue
+        .as_ref()
+        .and_then(|st| st.l1_z(board.side_to_move, board.bb.occ_all().count_ones()))
+    else {
+        return UNC_MEAN;
+    };
+    let mut u = UNC_B;
+    for k in 0..32 {
+        let c = z[k].clamp(0.0, 1.0);
+        u += UNC_W_SQ[k] * c * c + UNC_W_LIN[k] * z[k].clamp(-4.0, 4.0);
+    }
+    (u.round() as i32).clamp(10, 400)
+}
+
+/// `margin` scaled by the predicted uncertainty `u` with strength `k` (1/1024).
+#[inline(always)]
+fn unc_scale(margin: i32, k: i32, u: i32) -> i32 {
+    if k == 0 {
+        return margin;
+    }
+    let s = (1024 + k * (u - UNC_MEAN) / UNC_MEAN).clamp(256, 3072);
+    margin * s / 1024
+}
+
 /// Threat bits of a move for history indexing: whether `threats` (the
 /// opponent's attacks, or 0 with ThreatHistory off) covers its from/to squares.
 #[inline(always)]
@@ -1739,6 +1779,16 @@ fn negamax_body(
     };
 
     let params = engine.search_params;
+    let unc_u = if (crate::tunables::unc_rfp_k() != 0
+        || crate::tunables::unc_fut_k() != 0
+        || crate::tunables::unc_pc_k() != 0)
+        && static_eval.is_some()
+        && beta - alpha <= 1
+    {
+        unc_predict(board, key)
+    } else {
+        UNC_MEAN
+    };
 
     if let Some(se) = static_eval {
         if beta - alpha <= 1 && depth <= 2 {
@@ -1765,6 +1815,7 @@ fn negamax_body(
             if improving {
                 margin -= margin / 4;
             }
+            let margin = unc_scale(margin, crate::tunables::unc_rfp_k(), unc_u);
             if se - margin >= beta {
                 return se;
             }
@@ -1850,7 +1901,7 @@ fn negamax_body(
         && depth >= crate::tunables::probcut_min_depth()
         && beta.abs() < MATE_SCORE - MAX_PLY as i32 * 2
     {
-        let probcut_beta = beta + crate::tunables::probcut_margin();
+        let probcut_beta = beta + unc_scale(crate::tunables::probcut_margin(), crate::tunables::unc_pc_k(), unc_u);
         let tt_says_no = tt_entry
             .map(|e| {
                 e.depth as i32 >= depth - 3 && score_from_tt(e.score, ply) < probcut_beta
@@ -2090,7 +2141,11 @@ fn negamax_body(
                 0
             };
             let futility_value = static_eval.map_or(i32::MAX, |se| {
-                se + crate::tunables::futility_base() + params.futility_margin_d1 * depth / 2 + history_margin
+                se + unc_scale(
+                    crate::tunables::futility_base() + params.futility_margin_d1 * depth / 2,
+                    crate::tunables::unc_fut_k(),
+                    unc_u,
+                ) + history_margin
             });
             if futility_value <= alpha {
                 let ci = check_info.get_or_insert_with(|| CheckInfo::new(board));
