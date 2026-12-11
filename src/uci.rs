@@ -161,6 +161,7 @@ pub(crate) fn handle_setoption(cmd: &str, engine: &mut EngineState) {
         engine.ft_store = match value.trim().to_ascii_lowercase().as_str() {
             "i16" => crate::nnue::ROW_I16,
             "i8" => crate::nnue::ROW_I8,
+            "i8x4" => crate::nnue::ROW_I8X4,
             _ => crate::nnue::FT_AUTO,
         };
         apply_ft_store(engine);
@@ -181,7 +182,7 @@ pub(crate) fn handle_setoption(cmd: &str, engine: &mut EngineState) {
         } else {
             match crate::nnue::Network::load(path) {
                 Ok(net) => {
-                    let ft = if net.ft_kind() == crate::nnue::ROW_I8 { "i8" } else { "i16" };
+                    let ft = crate::nnue::ft_kind_name(net.ft_kind());
                     engine.nnue_net = Some(std::sync::Arc::new(net));
                     println!("info string loaded NNUE {path} (feature weights {ft})");
                 }
