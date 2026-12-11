@@ -32,15 +32,7 @@
       "base": "c5c0a69b0ac033ad187ace01a31f24b8abfd2212"
     }
   ],
-  "current": {
-    "branch": "search-coupling-history",
-    "mode": "verify",
-    "sha": "c5c0a69b0ac033ad187ace01a31f24b8abfd2212",
-    "base": "548b09125bd17c06477222c61824d52a1c5f66a2",
-    "test_id": "q-search-coupling-history-verify-1211-0705",
-    "base_sha": "548b09125bd17c06477222c61824d52a1c5f66a2",
-    "started": "2026-12-11T07:05:09Z"
-  },
+  "current": null,
   "check_base": "81d45b8f674d77e1e50d3f8d29d8462f25043ab8",
   "merges_since_check": 4,
   "merges_since_ladder": 4,
