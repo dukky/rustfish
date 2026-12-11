@@ -1143,6 +1143,99 @@ fn cmd_label(args: &[String]) {
     );
 }
 
+/// `losses --net N [--buckets B] [--king-buckets L] --data F... [--chunks C]
+/// [--every K] [--lambda 0.5] [--threads T] --out ROWS`: per-position
+/// training loss of a reference net on a sample of the training stream, for
+/// data-selection studies. Of every source (each `--data` file, expanded as
+/// `train` does) it reads `C` chunks spread evenly over the file and every
+/// `K`-th record of each (offset by the chunk index). Each record writes a
+/// 16-byte row to `ROWS`: source index u16, pieces u8, result u8 (White POV
+/// 0/1/2), side to move u8, wdl-skip-4 drop probability u8 (x255), stored
+/// score i16 (White POV cp), net eval f32 (side-to-move cp), loss f32
+/// (`(sigmoid(out) - target)^2` with `--lambda`, as `train`). `ROWS.names`
+/// lists `index positions path` per source.
+fn cmd_losses(args: &[String]) {
+    let (mut net, mut out, mut buckets, mut kl) = (None, None, 1usize, NO_BUCKETS);
+    let (mut chunks, mut every, mut lambda, mut threads) = (8usize, 8usize, 0.5f32, 1usize);
+    let mut data = Vec::new();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let mut v = || it.next().unwrap_or_else(|| panic!("missing value for {a}")).clone();
+        match a.as_str() {
+            "--net" => net = Some(PathBuf::from(v())),
+            "--data" => data.push(PathBuf::from(v())),
+            "--out" => out = Some(PathBuf::from(v())),
+            "--buckets" => buckets = v().parse().unwrap(),
+            "--king-buckets" => kl = KingLayout::by_name(&v()),
+            "--chunks" => chunks = v().parse().unwrap(),
+            "--every" => every = v().parse::<usize>().unwrap().max(1),
+            "--lambda" => lambda = v().parse().unwrap(),
+            "--threads" => threads = v().parse::<usize>().unwrap().max(1),
+            other => panic!("unknown option {other}"),
+        }
+    }
+    let (p, sh) = load_net(&net.expect("--net"), buckets, kl.kb());
+    let w1t: Vec<Vec<f32>> = (0..sh.buckets)
+        .map(|b| {
+            let mut t = vec![0.0f32; if sh.hd > 0 { sh.head_in() * H1 } else { 0 }];
+            if sh.hd > 0 {
+                head_w1t(&p, sh, b, &mut t);
+            }
+            t
+        })
+        .collect();
+    let out = out.expect("--out");
+    let sources = stream::open_sources(&data);
+    assert!(!sources.is_empty(), "--data required");
+    let mut names = String::new();
+    // (source, chunk) jobs.
+    let mut jobs = Vec::new();
+    for (s, src) in sources.iter().enumerate() {
+        names += &format!("{s} {} {}\n", src.positions(), src.name());
+        let nc = src.chunks();
+        let k = chunks.min(nc);
+        for j in 0..k {
+            jobs.push((s, j * nc / k));
+        }
+    }
+    std::fs::write(out.with_extension("names"), names).unwrap();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let rows = std::sync::Mutex::new(vec![Vec::<u8>::new(); jobs.len()]);
+    let t0 = Instant::now();
+    std::thread::scope(|sc| {
+        for _ in 0..threads {
+            sc.spawn(|| {
+                let mut teacher = Teacher::new(&p, sh, &w1t, false);
+                let mut recs = Vec::new();
+                loop {
+                    let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(&(s, c)) = jobs.get(i) else { return };
+                    recs.clear();
+                    sources[s].read_chunk(c, &mut recs).unwrap_or_else(|e| panic!("{e}"));
+                    let mut buf = Vec::with_capacity(recs.len() / every * 16 + 16);
+                    for r in recs.iter().skip(c % every).step_by(every) {
+                        let o = teacher.eval(r, &kl);
+                        let smp = decode(r, lambda, sh.buckets, false, &kl);
+                        let d = sigmoid(o) - smp.target;
+                        buf.extend_from_slice(&(s as u16).to_le_bytes());
+                        buf.push(smp.n as u8);
+                        buf.extend_from_slice(&[r[26], r[27], (wdl_skip_prob(r, 4.0) * 255.0).round() as u8, r[24], r[25]]);
+                        buf.extend_from_slice(&(o * SCALE).to_le_bytes());
+                        buf.extend_from_slice(&(d * d).to_le_bytes());
+                    }
+                    rows.lock().unwrap()[i] = buf;
+                }
+            });
+        }
+    });
+    let rows = rows.into_inner().unwrap();
+    let n: usize = rows.iter().map(|r| r.len() / 16).sum();
+    let mut w = BufWriter::new(File::create(&out).unwrap_or_else(|e| panic!("{}: {e}", out.display())));
+    rows.iter().for_each(|r| w.write_all(r).unwrap());
+    w.flush().unwrap();
+    println!("losses: {n} positions from {} sources ({} chunks) -> {}: {:.0} pos/s", sources.len(), jobs.len(), out.display(), n as f64 / t0.elapsed().as_secs_f64());
+}
+
 /// `fen-eval --net N [--buckets B] [--king-buckets L] --fens FILE`: the
 /// float forward (the net file dequantised, as `eval`) of each FEN line, in
 /// centipawns from the side to move (= 400 * out). For checking engine
@@ -3009,7 +3102,7 @@ fn head_args(args: Vec<String>) -> Vec<String> {
 
 pub fn cli(gpu: Option<&MakeBackend>) {
     let args = head_args(std::env::args().skip(1).collect());
-    let usage = "usage: nnue-trainer <convert|shuffle|train|eval|fen-eval|label|permute|scalecheck|rescale|pack|unpack|stream|shuffle-check|buckets> ... (see the module docs)";
+    let usage = "usage: nnue-trainer <convert|shuffle|train|eval|fen-eval|label|losses|permute|scalecheck|rescale|pack|unpack|stream|shuffle-check|buckets> ... (see the module docs)";
     let (cmd, rest) = args.split_first().unwrap_or_else(|| panic!("{usage}"));
     match cmd.as_str() {
         "convert" => cmd_convert(rest),
@@ -3018,6 +3111,7 @@ pub fn cli(gpu: Option<&MakeBackend>) {
         "eval" => cmd_eval(rest),
         "fen-eval" => cmd_fen_eval(rest),
         "label" => cmd_label(rest),
+        "losses" => cmd_losses(rest),
         "permute" => cmd_permute(rest),
         "pair-order" => cmd_pair_order(rest),
         "scalecheck" => cmd_scalecheck(rest),
