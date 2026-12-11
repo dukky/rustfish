@@ -1,6 +1,6 @@
 # Provenance review
 
-This is the public record of where rustfish's search code and constants come from: what was checked,
+This is the public record of where Rustduck's (formerly rustfish's) search code and constants come from: what was checked,
 what was found, what changed and what is still open. It summarises the internal review of 4 Dec 2026
 (kept in full on branch `provenance-review`) and is updated as items close. Last update: 11 Dec 2026
 (everything merged up to main `f5e7385`/`943bef0`; see "Changes merged since 6 Dec 2026" below).
