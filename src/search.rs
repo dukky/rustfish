@@ -1184,14 +1184,22 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
             #[cfg(feature = "tmlog")]
             if let Some(m) = best_move {
                 let frac = if search.nodes > 0 { search.root_nodes[root_node_index(m)] * 1000 / search.nodes } else { 0 };
+                // Largest node share of any other root move (the runner-up).
+                let frac2 = root_moves
+                    .iter()
+                    .filter(|x| **x != m)
+                    .map(|x| search.root_nodes[root_node_index(*x)] * 1000 / search.nodes.max(1))
+                    .max()
+                    .unwrap_or(0);
                 println!(
-                    "info string tmlog d {} nodes {} ms {} bm {} score {} frac {} stable {} fl {} fh {} static {} nroot {}",
+                    "info string tmlog d {} nodes {} ms {} bm {} score {} frac {} frac2 {} stable {} fl {} fh {} static {} nroot {}",
                     d,
                     search.nodes,
                     elapsed,
                     move_to_uci(m),
                     best_score,
                     frac,
+                    frac2,
                     stable_iterations,
                     search.tm_fails.0,
                     search.tm_fails.1,
