@@ -1,60 +1,43 @@
 # Rustduck
 
-Rustduck (called rustfish until December 2026) is a
-chess engine in Rust with no dependencies beyond the standard library.
-Stockfish 17 at skill level 17 (the original goal) is passed; the targets are
-now places on the CCRL Blitz list (single-CPU engines, best versions; numbers in
-`scripts/ccrl-targets.json`):
-
-| Target | CCRL Blitz | Status |
-|---|---|---|
-| Short term | 3400 | reached 2026-11-06 |
-| Mid term: top 100 | 3506 | reached 2026-11-13 (3562), now ~100 Elo clear |
-| Next | 3700 | ~23 Elo to go |
-| Long term: top 10 | 3751 | #10 |
-
-Rustduck measures **3677** (CCRL ladder 2026-12-12, CI 3662–3692, 440 games at 120+1 against 11 CCRL-rated anchors from 3487 to 3773, main `ecd68ce`: H1536 net on the gen 18 recipe, trained partly on Leela Chess Zero test80 data, plus a tuned search stack). Ladders since 2026-12-11 scale the time control to CCRL's reference machine (runner speed measured under load; factor 1.15 this run). The previous ladder (2026-12-11, g18 net) read 3663. Ladders before 2026-11-21 19:00 used an anchor set mostly below rustfish
-and read high; compare only ladders on the current set. History in `tests/ladder-log.jsonl`. In the first run of the
-2026-11-28 ladder the three Koivisto anchors stopped responding with tablebases
-set and forfeited every game (it read 3720); they were replayed without
-tablebases, and 3641 combines that replay with the other eight anchors.
-
-**Live progress dashboard: https://rustfish-dash.dev.duk.im**: current strength,
-the test in flight, the merge queue, recent results, strength over time and the
-roadmap. It reads everything live from this repository (`tests/*.jsonl`, the
-`queue-state` branch, `plan.md`, `scripts/queue-settings.json`) and GitHub
-Actions, so it never needs updating by hand; redeploy only when
-`deploy/dashboard/` itself changes (see its README).
+Rustduck is a UCI chess engine written in Rust with no dependencies beyond the Rust standard library. It
+uses an NNUE evaluation (a neural network embedded in the binary) and an alpha-beta search. It was called
+rustfish during development and was renamed in December 2026 because another engine already used that name.
 
 | | |
 |---|---|
-| Strength | **3666** CCRL Blitz (ladder 2026-12-06, CI 3651–3680); live on the dashboard |
+| Strength | **3677** (self-tested, CCRL Blitz scale; not an official CCRL rating), 95% interval 3662-3692, 12 December 2026 |
+| Live progress | **https://rustduck-dash.dev.duk.im**: strength over time, the test in flight, recent results, the roadmap |
+| Releases | [GitHub releases](https://github.com/dukky/rustduck/releases): binaries and release notes |
 | Roadmap | [`plan.md`](plan.md) |
-| How changes are tested and merged | [`docs/development.md`](docs/development.md) |
-| Working on the code | [`AGENTS.md`](AGENTS.md), and [`docs/handoff.md`](docs/handoff.md) for a new agent |
-| Engine | NNUE: (768 inputs x 16 mirrored king buckets -> 1024) x 2 -> pairwise head -> 8 output buckets; PVS alpha-beta search with capture/continuation history, singular extensions, NMP, LMR, ProbCut |
-| Training data | Rustduck's own self-play (~9B positions) plus Leela Chess Zero test80 data (from gen 14, ODbL; see CREDITS.md) |
-| NNUE | [`docs/nnue.md`](docs/nnue.md), experiments in [`docs/nnue-experiments.md`](docs/nnue-experiments.md) |
+| Licence | Apache License 2.0 ([`LICENSE`](LICENSE)); credits and data licences in [`CREDITS.md`](CREDITS.md) |
+| Provenance | [`docs/provenance-review.md`](docs/provenance-review.md): what was checked for independence, what changed, what is open |
 
-## Licence
+## Strength and how it is measured
 
-Apache License 2.0 (see [`LICENSE`](LICENSE)). Credits for the published ideas and the tools Rustduck
-uses are in [`CREDITS.md`](CREDITS.md).
+The strength figure is **our own measurement, not an official CCRL rating**: Rustduck has not been tested or
+listed by CCRL. We play matches against engines that have published
+[CCRL Blitz](https://computerchess.org.uk/ccrl/404/) ratings and fit one rating on that scale:
 
-## AI disclosure
+- 440 games at 120+1 against 11 such engines, rated 3487 to 3773, one CPU and 64 MB hash each, 3-4-5-piece
+  Syzygy tablebases, openings from a standard public book, on GitHub Actions runners.
+- The time control is scaled by each runner's measured speed relative to CCRL's reference machine (measured
+  under full load), so games get roughly the thinking time CCRL games would.
+- The 95% interval combines the game statistics with the anchors' own rating uncertainty.
 
-Rustduck is built almost entirely by AI coding agents working under the direction of its maintainer
-(dukky), who sets the goals and rules and decides what ships. The earliest versions (March 2026) were
-written with OpenAI models through the pi coding agent (the engine's original `id author` read
-"pi+chatgpt"); since then nearly all code, experiments and documentation have been written by Anthropic's
-Claude models in Claude Code, as the `Co-Authored-By` trailers in the git history record. Every engine
-change is accepted or rejected by statistical game testing (SPRT) on GitHub Actions, not by review alone,
-and the engine's strength numbers come from games against independently rated engines.
+CCRL testers use different hardware, books, GUIs and opponents, so an official rating could differ, possibly
+downward. The workflow is [`.github/workflows/ccrl-ladder.yml`](.github/workflows/ccrl-ladder.yml) with
+anchors in [`scripts/anchors-elite.json`](scripts/anchors-elite.json); every ladder is logged in
+[`tests/ladder-log.jsonl`](tests/ladder-log.jsonl). Only ladders on the current anchor set (since 21 November
+2026) are comparable with each other.
+
+Goals are stated against the CCRL Blitz single-CPU list, compared with this self-tested number: 3700 next,
+then the top 10 (3751 on the list of November 2026).
 
 ## Download and run
 
 Binaries are on the [releases page](https://github.com/dukky/rustduck/releases), named
-`<name>-<version>-<os>-<tier>`. The engine speaks UCI: add it to a GUI (Cute Chess, Arena, Banksia,
+`rustduck-<version>-<os>-<tier>`. The engine speaks UCI: add it to a GUI (Cute Chess, Arena, Banksia,
 En Croissant, ...) as a UCI engine. It has no window of its own.
 
 | Your machine | File |
@@ -82,20 +65,23 @@ First start: on Linux and macOS `chmod +x` the file. The binaries are not code-s
 refuse to open a download until you run `xattr -d com.apple.quarantine <file>`, and Windows SmartScreen
 may ask you to confirm ("More info", "Run anyway").
 
-Main UCI options:
+### UCI options
 
 | Option | Default | Notes |
 |---|---|---|
 | `Hash` | 64 | transposition table in MB (1-2048); 256 or more for long games |
 | `Threads` | 1 | search threads (Lazy SMP); rating lists usually test with 1 |
+| `Clear Hash` | | empties the transposition table |
 | `SyzygyPath` | empty | Syzygy tablebase folder(s), separated by `;` on Windows and `:` elsewhere |
+| `SyzygyProbeLimit` | 5 | largest piece count probed |
 | `Move Overhead` | 10 | ms kept back per move; raise to 50-100 if it loses on time (slow GUI, online play) |
 | `EvalFile` | empty | load another net; empty means the net built into the binary |
+| `OwnBook`, `BookStyle`, `BookFile` | off | small built-in opening book; leave off and use the GUI's book |
 
-Recommended GUI settings: protocol UCI; set `Hash` and `Threads` to taste and leave the other options
-(including the search tuning ones) at their defaults; use the GUI's opening book (`OwnBook` is off by
-default); pondering is not supported. To check a download, type `bench` in a console: the node count
-must match the release notes.
+`UseNNUE` (switch to the old hand-written evaluation) and `FtStore` (internal weight storage format) exist
+for testing; leave them at their defaults. Search tuning parameters are not listed in release builds.
+Pondering is not supported. To check a download, type `bench` in a console: the node count must match the
+release notes.
 
 On Linux, the engine asks for transparent huge pages for its big tables, which is worth several percent
 of speed. It only gets them if `/sys/kernel/mm/transparent_hugepage/enabled` shows `[madvise]` (the
@@ -113,3 +99,33 @@ printf 'bench\nquit\n' | ./target/release/rustduck
 
 `target-cpu=native` matters on x86-64: without it the default target lacks POPCNT and AVX2. On Apple
 Silicon a plain `cargo build --release` is just as fast.
+
+## Inside the engine
+
+- **Evaluation:** NNUE, (768 inputs x 16 mirrored king buckets -> 1536) x 2 -> pairwise head -> 8 output
+  buckets, with AVX2, AVX-512/VNNI and NEON kernels chosen at startup. Details in [`docs/nnue.md`](docs/nnue.md).
+- **Training data:** Rustduck's own self-play games plus Leela Chess Zero test80 training data (used under
+  the Open Database License; see [`CREDITS.md`](CREDITS.md)). The trainers (`tools/nnue-trainer*`) are part of
+  this repository.
+- **Search:** principal variation search with aspiration windows, a transposition table, null-move pruning,
+  futility and late-move pruning, late-move reductions, ProbCut, singular extensions, history-based move
+  ordering, correction history, cycle detection, Syzygy tablebase probing and Lazy SMP.
+
+## How it is developed
+
+Every engine change goes through a branch and a statistical game test (SPRT) against the current `main`
+on GitHub Actions; only passing changes are merged, by an automated merge queue. Absolute strength comes
+from the anchor ladder described above. Other engines are used as test opponents and as sources of broad,
+published ideas only; no code, formulas or constants are taken from them ([`CREDITS.md`](CREDITS.md),
+[`docs/provenance-review.md`](docs/provenance-review.md)). Process: [`docs/development.md`](docs/development.md);
+contributor and agent notes: [`AGENTS.md`](AGENTS.md).
+
+### AI disclosure
+
+Rustduck is built almost entirely by AI coding agents working under the direction of its maintainer
+(dukky), who sets the goals and rules and decides what ships. The earliest versions (March 2026) were
+written with OpenAI models through the pi coding agent (the engine's original `id author` read
+"pi+chatgpt"); since then nearly all code, experiments and documentation have been written by Anthropic's
+Claude models in Claude Code, as the `Co-Authored-By` trailers in the git history record. Every engine
+change is accepted or rejected by statistical game testing (SPRT) on GitHub Actions, not by review alone,
+and the engine's strength numbers come from games against independently rated engines.
