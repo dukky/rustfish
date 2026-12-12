@@ -1,0 +1,17 @@
+[
+ {"name": "base", "options": {}},
+ {"name": "dummy-asp31", "options": {"AspirationWindow": 31}},
+ {"name": "dummy-hash17", "options": {"Hash": 17}},
+ {"name": "nodes-2x", "options": {}, "nodes": 400000},
+ {"name": "lmr-light", "options": {"LmrTableBase": 0, "LmrTableDiv": 3500}},
+ {"name": "lmr-late-only", "options": {"LmrMinMoveIndex": 8}},
+ {"name": "se-off", "options": {"SeMinDepth": 14}},
+ {"name": "nmp-strict", "options": {"NmpEvalMargin": 150, "NullReductionDepthDiv": 12}},
+ {"name": "rfp-off", "options": {"ReverseFutilityMarginD1": 500, "ReverseFutilityMarginD2": 700, "ReverseFutilityMarginD3": 900, "RfpDeepStep": 200}},
+ {"name": "razor-off", "options": {"RazorMarginD1": 500, "RazorMarginD2": 700}},
+ {"name": "futility-weak", "options": {"FutilityMaxDepth": 3, "FutilityMarginD1": 500, "FutilityMarginD2": 700}},
+ {"name": "lmp-off", "options": {"LmpLimitD1": 24, "LmpLimitD2": 32, "LmpLimitD3": 40}},
+ {"name": "see-prune-weak", "options": {"SeeQuietMaxDepth": 3, "SeeCaptureMaxDepth": 2}},
+ {"name": "probcut-weak", "options": {"ProbcutMinDepth": 9, "ProbcutMargin": 400}},
+ {"name": "asp-wide", "options": {"AspirationWindow": 100}}
+]
