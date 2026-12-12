@@ -162,6 +162,7 @@ pub(crate) fn handle_setoption(cmd: &str, engine: &mut EngineState) {
             "i16" => crate::nnue::ROW_I16,
             "i8" => crate::nnue::ROW_I8,
             "i8x4" => crate::nnue::ROW_I8X4,
+            "i10" => crate::nnue::ROW_I10,
             _ => crate::nnue::FT_AUTO,
         };
         apply_ft_store(engine);

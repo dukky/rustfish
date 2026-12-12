@@ -1051,8 +1051,9 @@ struct EngineState {
     use_nnue: bool,
     /// `FtStore`: the layout of the net's feature weights in memory:
     /// `nnue::FT_AUTO` (the default: i8 when every weight fits, else i8x4
-    /// when every weight is a multiple of 4 whose quarter fits, else i16),
-    /// `ROW_I16`, `ROW_I8` or `ROW_I8X4` (overrides for A/B tests).
+    /// when every weight is a multiple of 4 whose quarter fits, else i10 when
+    /// every weight is in [-512, 511] on CPUs where it pays (`i10_auto`), else i16),
+    /// `ROW_I16`, `ROW_I8`, `ROW_I8X4` or `ROW_I10` (overrides for A/B tests).
     ft_store: u8,
     /// Syzygy tables from `SyzygyPath` (None = off, the default).
     syzygy: Option<std::sync::Arc<syzygy::Tablebases>>,
@@ -1304,7 +1305,7 @@ fn uci_main() {
             println!("option name BookFile type string default");
             println!("option name EvalFile type string default");
             println!("option name UseNNUE type check default true");
-            println!("option name FtStore type combo default auto var auto var i16 var i8 var i8x4");
+            println!("option name FtStore type combo default auto var auto var i16 var i8 var i8x4 var i10");
             println!("option name SyzygyPath type string default <empty>");
             println!("option name SyzygyProbeLimit type spin default 5 min 0 max 7");
             // Search and time-management tuning: listed only in SPSA builds

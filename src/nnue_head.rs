@@ -1930,14 +1930,14 @@ mod fixture {
     #[test]
     #[ignore]
     fn ft_store_fixture() {
-        use super::super::{ROW_I16, ROW_I8, ROW_I8X4};
+        use super::super::{ROW_I10, ROW_I16, ROW_I8, ROW_I8X4};
         let path = crate::env_var("HEAD_FIXTURE").unwrap_or_else(|_| FIXTURE.to_string());
         let net = match crate::env_var("HEAD_NET") {
             Ok(p) => Network::load(&p).unwrap(),
             Err(_) => Network::from_bytes(crate::EMBEDDED_NET).unwrap(),
         };
         let mut nets = Vec::new();
-        for k in [ROW_I16, ROW_I8, ROW_I8X4] {
+        for k in [ROW_I16, ROW_I8, ROW_I8X4, ROW_I10] {
             match net.with_ft_kind(k) {
                 Ok(n) => nets.push(Arc::new(n)),
                 Err(e) => eprintln!("ft_store_fixture: kind {k} skipped: {e}"),
