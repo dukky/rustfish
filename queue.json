@@ -1,10 +1,6 @@
 {
   "pending": [
     {
-      "branch": "main",
-      "mode": "ladder"
-    },
-    {
       "branch": "tm-first-search-bonus",
       "mode": "ltc",
       "passed_over": 3
@@ -29,7 +25,14 @@
       "base": "06b2e6f5009b3009305584e646514e271f70f250"
     }
   ],
-  "current": null,
+  "current": {
+    "branch": "main",
+    "mode": "ladder",
+    "test_id": "q-ladder-1212-0256",
+    "sha": "ecd68ce737d2d7b3cfb1c64a6e6b24bea08b343b",
+    "base_sha": "ecd68ce737d2d7b3cfb1c64a6e6b24bea08b343b",
+    "started": "2026-12-12T02:56:53Z"
+  },
   "check_base": "ecd68ce737d2d7b3cfb1c64a6e6b24bea08b343b",
   "merges_since_check": 0,
   "merges_since_ladder": 0,
