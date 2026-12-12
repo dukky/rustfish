@@ -336,3 +336,12 @@ runs; host prep 1.9 ms runs under the GPU and is not the limit).
   lazy Adam on the FT rows a batch touches; adam_ft is ~11% of the batch.
 
 
+
+## Round-aware fine-tune (`--ft-step`)
+
+`--ft-step 4` (shared CLI, lib.rs docs): the merged FT rows the forward
+reads are fake-quantised to multiples of 4/QA within +-127 steps (kernel
+`ft_fq` where adam_ft / adam_catchup / import write `wt` / `wth`), the
+master W and F stay float (straight-through), and the export is projected
+onto the grid, so the engine stores the net as `FtStore` i8x4. Off (0) by
+default: no change to other runs.

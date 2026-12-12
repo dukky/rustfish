@@ -33,6 +33,16 @@
 //! with no gradient). `--init` / `--resume` starts are projected the same
 //! way (`clip_ft`). Not supported with `NNUE_PAIR` (CUDA).
 //!
+//! `--ft-step s` (round-aware training; default 0 = off): the exported FT
+//! weights land on the grid of multiples of `s` in the quantised scale,
+//! `|w| <= 127 s` (s = 4: the engine's `FtStore` i8x4, rows of w/4 in i8).
+//! The master weights (W, F) stay float; the forward reads the effective
+//! weights fake-quantised to that grid (`ft_fq`: CUDA merged rows, the CPU
+//! trainer's `merge_factor`), the gradient passes straight through (STE:
+//! the FT gradient does not depend on the FT weights), and `quantize`
+//! projects the export onto the grid, so val "quantized" is the grid net.
+//! Meant for short fine-tunes from a float net (`--init` / `--resume`).
+//!
 //! `--keep-best` (needs `--val`): `<out>` is the epoch with the lowest
 //! quantised val loss, the start net included, instead of the last one.
 //!
@@ -486,6 +496,28 @@ pub fn ft_clip() -> f32 {
     f32::from_bits(FT_CLIP.load(std::sync::atomic::Ordering::Relaxed))
 }
 
+/// `--ft-step` in weight units (`s / QA`; 0 = off), as f32 bits, set once
+/// by `cmd_train`. See `ft_fq`.
+pub static FT_STEP: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+pub fn ft_step() -> f32 {
+    f32::from_bits(FT_STEP.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// Fake quantisation of an effective FT weight for `--ft-step`: the
+/// nearest multiple of the step within `+-127` steps (and the `--ft-clip`
+/// box), so `round(ft_fq(x) * QA)` is a multiple of `s`. Identity when off.
+/// kernels.cu `ft_fq` is the same function.
+#[inline]
+pub fn ft_fq(x: f32) -> f32 {
+    let s = ft_step();
+    if s == 0.0 {
+        return x;
+    }
+    let c = ft_clip();
+    (x.clamp(-c, c) / s).round().clamp(-127.0, 127.0) * s
+}
+
 /// `--ft-clip c` (c < CLIP) on a training vector: plain FT weights clamp
 /// to +-c; with the factoriser `F` clamps to +-c and each bucket's `W` is
 /// projected so that `W + F` (the exported weight) is in +-c
@@ -697,7 +729,7 @@ fn merge_factor(p: &[f32], sh: Shape, fac: Fac, out: &mut [f32]) {
         for (wb, ob) in w.chunks(fac.fl).zip(ow.chunks_mut(fac.fl)) {
             sc.spawn(move || {
                 for ((o, &a), &b) in ob.iter_mut().zip(wb).zip(f) {
-                    *o = (a + b).clamp(-c, c);
+                    *o = ft_fq((a + b).clamp(-c, c));
                 }
             });
         }
@@ -1328,6 +1360,8 @@ fn quantize(p: &[f32], sh: Shape) -> Vec<u8> {
         let x = if is_pw_w1(sh, i) { q_w1(x) } else { x };
         // `--ft-clip`: training keeps these in the box already (a guard).
         let x = if fc < CLIP && i < ftb { x.clamp(-fc, fc) } else { x };
+        // `--ft-step`: the export is the grid net (a hard projection).
+        let x = if i < ftb { ft_fq(x) } else { x };
         let scale = if i < sh.out_w() {
             QA
         } else if i < sh.out_b() {
@@ -2286,6 +2320,11 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
                 assert!(c > 0.0 && c <= CLIP, "--ft-clip must be in (0, {CLIP}]");
                 FT_CLIP.store(c.to_bits(), std::sync::atomic::Ordering::Relaxed)
             }
+            "--ft-step" => {
+                let s: f32 = v().parse().unwrap();
+                assert!(s >= 1.0 && s * 127.0 <= 32767.0, "--ft-step: a step of at least 1 (quantised units)");
+                FT_STEP.store((s / QA).to_bits(), std::sync::atomic::Ordering::Relaxed)
+            }
             "--ft-l1" => FT_L1.store(v().parse::<f32>().unwrap().to_bits(), std::sync::atomic::Ordering::Relaxed),
             "--half" => half = true,
             "--shuffle-buffer" => shuffle_buffer = Some(v().parse().unwrap()),
@@ -2343,6 +2382,18 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
         clip_ft(&mut p, sh, fac);
         assert!(std::env::var_os("NNUE_PAIR").is_none(), "--ft-clip: NNUE_PAIR is not supported");
         println!("ft-clip {}: exported FT weights within +-{}", ft_clip(), (ft_clip() * QA).round());
+    }
+    if ft_step() > 0.0 {
+        assert!(std::env::var_os("NNUE_PAIR").is_none(), "--ft-step: NNUE_PAIR is not supported");
+        println!(
+            "ft-step {}: forward fake-quantises the FT weights, export on multiples of {} (|w| <= {})",
+            ft_step(),
+            (ft_step() * QA).round(),
+            (ft_step() * QA * 127.0).round()
+        );
+        if gpu.is_none() {
+            println!("ft-step: the CPU trainer's batch forward is not fake-quantised (export / val only); use the CUDA trainer");
+        }
     }
     let mut p = AVec::from(p);
     // Effective (merged) net params; only a separate buffer with the factoriser.
@@ -3745,6 +3796,50 @@ mod tests {
             .unwrap();
         let log = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
         assert!(out.status.success() && log.contains("1 passed"), "child failed:\n{log}");
+    }
+
+    /// `--ft-step 4`: the export is on the i8x4 grid (child process, as
+    /// `ft_clip_exports_an_i8_ft`), and everything after the FT is unchanged.
+    #[test]
+    fn ft_step_exports_an_i8x4_ft() {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "tests::ft_step_child", "--ignored", "--test-threads", "1"])
+            .env("NNUE_FT_STEP_CHILD", "1")
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success() && log.contains("1 passed"), "child failed:\n{log}");
+    }
+
+    #[test]
+    #[ignore = "run by ft_step_exports_an_i8x4_ft in a child process"]
+    fn ft_step_child() {
+        if std::env::var_os("NNUE_FT_STEP_CHILD").is_none() {
+            return;
+        }
+        let sh = Shape { h: 32, buckets: 8, kb: 4, hd: 0 };
+        let mut rng = Rng::new(7);
+        let mut p = init_params(sh, &mut rng);
+        for x in p[..sh.ft_b()].iter_mut() {
+            *x = (rng.uniform(1.0) * 2.0 * CLIP).clamp(-CLIP, CLIP);
+        }
+        let plain = quantize(&p, sh);
+        FT_STEP.store((4.0 / QA).to_bits(), std::sync::atomic::Ordering::Relaxed);
+        let q = quantize(&p, sh);
+        let ft = 2 * sh.ft_b();
+        assert_eq!(q[ft..], plain[ft..]);
+        let (mut moved, mut maxw) = (0, 0);
+        for (c, d) in q[..ft].chunks(2).zip(plain[..ft].chunks(2)) {
+            let (w, w0) = (i16::from_le_bytes([c[0], c[1]]), i16::from_le_bytes([d[0], d[1]]));
+            assert!(w % 4 == 0 && w.abs() <= 508, "{w}");
+            assert!((w - w0).abs() <= 2 || w0.abs() > 508, "{w0} -> {w}");
+            moved += (w != w0) as usize;
+            maxw = maxw.max(w.abs());
+        }
+        assert!(moved > 0 && maxw >= 500, "{moved} {maxw}");
+        // The fake-quantised float forward weights export to themselves.
+        let fq: Vec<f32> = p.iter().enumerate().map(|(i, &x)| if i < sh.ft_b() { ft_fq(x) } else { x }).collect();
+        assert_eq!(quantize(&fq, sh), q);
     }
 
     #[test]

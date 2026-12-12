@@ -336,6 +336,8 @@ struct AdamC {
     inv_batch: f32,
     /// `--ft-clip` (kernels.cu `AdamC`).
     ftc: f32,
+    /// `--ft-step` in weight units (kernels.cu `ft_fq`).
+    fts: f32,
 }
 
 /// head_forward block size (kernels.cu `HT`).
@@ -588,7 +590,7 @@ impl GpuTrainer {
             prof: std::env::var("NNUE_CUDA_PROF").ok().filter(|v| v != "0").map(|_| Prof::new()),
             lazy,
             last: vec![0; if lazy { rows } else { 0 }],
-            prev_c: AdamC { c1: 1.0, c2: 1.0, lr: 0.0, decay: 1.0, inv_batch: 0.0, ftc: nnue_trainer::ft_clip() },
+            prev_c: AdamC { c1: 1.0, c2: 1.0, lr: 0.0, decay: 1.0, inv_batch: 0.0, ftc: nnue_trainer::ft_clip(), fts: nnue_trainer::ft_step() },
             cu_full: DBuf::new(if lazy { 2 * rows } else { 0 }),
             hist: DBuf::new(if lazy { std::env::var("NNUE_CUDA_LAZY_CAP").ok().and_then(|v| v.parse().ok()).unwrap_or(LAZY_CAP).max(16) } else { 0 }),
             last_full: 0,
@@ -630,6 +632,7 @@ impl GpuTrainer {
         let (h, ftc) = (self.sh.h, nnue_trainer::ft_clip());
         let wt: Vec<f32> = (0..ftb)
             .map(|i| if self.fl > 0 { (p[i] + p[n + (i / h % INPUTS) * h + i % h]).clamp(-ftc, ftc) } else { p[i] })
+            .map(nnue_trainer::ft_fq)
             .collect();
         self.wt.up(&wt);
         if self.half {
@@ -891,6 +894,7 @@ impl Backend for GpuTrainer {
             decay: 1.0 - lr * wd,
             inv_batch: 1.0 / n as f32,
             ftc: nnue_trainer::ft_clip(),
+            fts: nnue_trainer::ft_step(),
         };
         let cu = sl.cu.ptr;
         if let Some(p) = self.prof.as_ref() {

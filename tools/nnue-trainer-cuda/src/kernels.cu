@@ -66,8 +66,17 @@ struct Item {
 struct AdamC {
     // ftc: --ft-clip, the box of plain FT weights, F and the merged rows
     // (CLIP by default); W and the rest of the net clamp to CLIP.
-    float c1, c2, lr, decay, inv_batch, ftc;
+    // fts: --ft-step in weight units (s / QA; 0 = off), see ft_fq.
+    float c1, c2, lr, decay, inv_batch, ftc, fts;
 };
+
+// --ft-step (lib.rs `ft_fq`): the merged row the forward reads is the
+// effective weight fake-quantised to multiples of fts within +-127 steps;
+// the master W / F stay float (straight-through: the FT gradient does not
+// read the weights). Identity when fts = 0.
+__device__ __forceinline__ float ft_fq(float w, float fts) {
+    return fts > 0.0f ? fminf(fmaxf(roundf(w / fts), -127.0f), 127.0f) * fts : w;
+}
 
 // ---------------------------------------------------------------- forward
 
@@ -1157,6 +1166,7 @@ __device__ __forceinline__ void adam_ft_impl(const AdamC &c, float *__restrict__
         // --ft-clip with the factoriser: project W so that W + F stays in
         // the box (lib.rs `clip_ft`); off by default (ftc = CLIP).
         if (fac && c.ftc < CLIP) pp = w - fp;
+        w = ft_fq(w, c.fts);
         pw[i] = pp;
         mw[i] = mm;
         vw[i] = vv;
@@ -1226,6 +1236,7 @@ extern "C" __global__ void __launch_bounds__(256) adam_catchup(AdamC *hist, int 
     float fv = fac ? pf[(size_t)(r % INPUTS) * H + col] : 0.0f;
     float w = fac ? fminf(fmaxf(pp + fv, -ct.ftc), ct.ftc) : pp;
     if (fac && ct.ftc < CLIP) pp = w - fv;
+    w = ft_fq(w, ct.fts);
     pw[i] = pp;
     if (wth)
         wth[i] = __float2half_rn(w);
