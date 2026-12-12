@@ -35,7 +35,10 @@ Owner decision 11 Dec: first public release this weekend, at whatever strength m
 - [ ] Code freeze Sun ~12:00 (queue paused after the last decided test).
 - [ ] Release-candidate ladder on CI (~1 h 15 min); its self-tested CCRL-scale number is the published one.
 - [ ] Merge `release-docs` (provenance review refresh, `docs/release-notes-1.0.md`): add everything merged since 11 Dec to the provenance review (H1536, stacks 3a/3b, FtStore i10, 512-bit head L1, 32 MB eval cache, plus i8x4 if it merges), fill in the ladder number and the bench signature, label strength as self-tested CCRL-scale (not an official CCRL rating), `Cargo.toml` version 1.0.0.
-- [ ] Tag; `release.yml` builds the binaries.
+- [ ] Tag; `release.yml` builds the binaries (dry run 12 Dec 17:00 with v3/v4 tier timing: see result below).
+- [ ] Testers section in README + release notes: ratings measured single-threaded (Threads=1); Lazy SMP up to 32 threads (4T +80 vs 1T, self-play STC; 8T unmeasured); Hash up to 2048 MB (checked 12 Dec: 2048 MB allocates in 0.1-0.5 s, clears in ~0.1 s; Hash 256 vs 64 match on the desktop); x86-64-v3 for CPUs since 2013, v2 fallback (SIMD is picked at run time either way); Windows large pages not used yet.
+- [x] Lichess bot redeployed 12 Dec 17:12: main ec6f51d + the Black book fix (bot-only branch `bot-deploy-1212`, never on main). Redeploy again on the 1.0 tag.
+- 1.0.1 candidates: Windows large pages (try VirtualAlloc MEM_LARGE_PAGES, fall back silently; Linux huge pages measured +4-6% NPS), i8x4 net if it misses the freeze.
 - Open owner decisions: Lichess bot account name (still RustfishBot) and its Dokku app name; when to drop the old dashboard URL alias.
 
 ## Running now (12 Dec evening)
