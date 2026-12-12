@@ -289,12 +289,14 @@ impl std::ops::Deref for AlignedI16 {
 struct I8Rows {
     lines: crate::hugemem::HugeBuf<Line>,
     rows: usize,
+    /// Bytes per row: H (`ROW_I8`, `ROW_I8X4`) or `I10::BYTES` (`ROW_I10`).
+    stride: usize,
 }
 
 impl I8Rows {
     fn empty() -> Self {
         // SAFETY: all-zero is a valid `Line`.
-        Self { lines: unsafe { crate::hugemem::HugeBuf::<Line>::zeroed(0) }, rows: 0 }
+        Self { lines: unsafe { crate::hugemem::HugeBuf::<Line>::zeroed(0) }, rows: 0, stride: H }
     }
 
     /// Rows of `w >> shift` (shift 0 or 2); `None` unless every weight
@@ -308,15 +310,42 @@ impl I8Rows {
         // SAFETY: the buffer holds ft_w.len() bytes.
         let b = unsafe { std::slice::from_raw_parts_mut(lines.as_mut_ptr() as *mut i8, ft_w.len()) };
         b.iter_mut().zip(ft_w).for_each(|(b, &w)| *b = (w >> shift) as i8);
-        Some(Self { lines, rows: ft_w.len() / H })
+        Some(Self { lines, rows: ft_w.len() / H, stride: H })
+    }
+
+    /// `ROW_I10` rows (`I10`); `None` unless every `w >> 2` fits i8.
+    fn new_i10(ft_w: &[i16]) -> Option<Self> {
+        if !fits_i10(ft_w) {
+            return None;
+        }
+        let rows = ft_w.len() / H;
+        let bytes = rows * I10::BYTES;
+        // SAFETY: all-zero is a valid `Line`; I10::BYTES % 64 == 0.
+        let mut lines = unsafe { crate::hugemem::HugeBuf::<Line>::zeroed(bytes / 64) };
+        // SAFETY: the buffer holds `bytes` bytes.
+        let b = unsafe { std::slice::from_raw_parts_mut(lines.as_mut_ptr() as *mut u8, bytes) };
+        for (r, row) in b.chunks_exact_mut(I10::BYTES).zip(ft_w.chunks_exact(H)) {
+            let (hi, lo) = r.split_at_mut(H);
+            for (i, &w) in row.iter().enumerate() {
+                hi[i] = (w >> 2) as i8 as u8;
+                let (byte, shift) = I10::lo_pos(i);
+                lo[byte] |= ((w & 3) as u8) << shift;
+            }
+        }
+        Some(Self { lines, rows, stride: I10::BYTES })
     }
 
     #[inline(always)]
     fn row(&self, f: usize) -> &[i8; H] {
         assert!(f < self.rows);
-        // SAFETY: rows * H bytes were allocated and f < rows.
-        unsafe { &*((self.lines.as_ptr() as *const i8).add(f * H) as *const [i8; H]) }
+        // SAFETY: rows * stride >= rows * H bytes were allocated and f < rows.
+        unsafe { &*((self.lines.as_ptr() as *const i8).add(f * self.stride) as *const [i8; H]) }
     }
+}
+
+/// Whether every `w >> 2` fits i8 (`ROW_I10`: weights in [-512, 511]).
+fn fits_i10(ft_w: &[i16]) -> bool {
+    ft_w.iter().all(|&w| (-512..=511).contains(&w))
 }
 
 /// Whether every weight is a multiple of `1 << shift` with `w >> shift`
@@ -328,10 +357,25 @@ fn fits_i8(ft_w: &[i16], shift: u32) -> bool {
 
 /// Feature-row storage kinds (`FtRow::KIND`), and `FtStore`'s default
 /// `FT_AUTO` (i8 when every feature weight fits, else i8x4 when every
-/// weight is a multiple of 4 whose quarter fits, else i16).
+/// weight is a multiple of 4 whose quarter fits, else i10 when every
+/// weight is in [-512, 511] and `i10_auto` says so, else i16).
 pub(crate) const ROW_I16: u8 = 0;
 pub(crate) const ROW_I8: u8 = 2;
 pub(crate) const ROW_I8X4: u8 = 3;
+pub(crate) const ROW_I10: u8 = 4;
+/// What auto picks for nets in i10 range (not i8/i8x4): i10 only where the
+/// 512-bit fused update runs (`pw512`, AMD Zen 5 by default), where the
+/// update is bound by feature-row traffic and the decode is cheap (CI
+/// runners, H1536, bench 16: EPYC 9V45 +1.6% / +2.2%). Elsewhere i16: the
+/// decode cost more than the bytes saved (256-bit x86 kernels -4..-14%,
+/// Apple M3 -12%).
+fn i10_auto() -> u8 {
+    #[cfg(target_arch = "x86_64")]
+    if HEAD && head::kernels::pw512() != 0 {
+        return ROW_I10;
+    }
+    ROW_I16
+}
 pub(crate) const FT_AUTO: u8 = 255;
 
 /// `FtStore` name of a row kind.
@@ -339,6 +383,7 @@ pub(crate) fn ft_kind_name(kind: u8) -> &'static str {
     match kind {
         ROW_I8 => "i8",
         ROW_I8X4 => "i8x4",
+        ROW_I10 => "i10",
         _ => "i16",
     }
 }
@@ -349,6 +394,8 @@ fn auto_kind(ft_w: &[i16]) -> u8 {
         ROW_I8
     } else if fits_i8(ft_w, 2) {
         ROW_I8X4
+    } else if fits_i10(ft_w) && i10_auto() == ROW_I10 {
+        ROW_I10
     } else {
         ROW_I16
     }
@@ -364,6 +411,9 @@ pub(crate) trait FtRow: Sync + 'static {
     /// Narrow rows hold `w >> 2` (`ROW_I8X4`): kernels shift the summed
     /// delta left by 2, which equals summing the weights (wrapping i16).
     const SHL2: bool = false;
+    /// `ROW_I10`: the row also carries the low 2 bits of each weight
+    /// (`I10`), added after the shift.
+    const LO2: bool = Self::KIND == ROW_I10;
     fn get(net: &Network, f: usize) -> &Self;
     /// Weight `i` of the row.
     fn val(&self, i: usize) -> i16;
@@ -409,6 +459,48 @@ impl FtRow for I8x4 {
     #[inline(always)]
     fn val(&self, i: usize) -> i16 {
         (self.0[i] as i16) << 2
+    }
+}
+
+/// A 10-bit row (`ROW_I10`, for weights in [-512, 511]): `hi` holds
+/// `w >> 2` (same layout as `[i8; H]`, so the narrow kernels read it as
+/// one), `lo` holds `w & 3` packed four per byte, so `w = 4 * hi + lo`
+/// exactly. 1.25 bytes per weight instead of 2. Lo layout, per block of 64
+/// weights: byte `16 * block + j` holds the weights `64 * block + 16 * g + j`
+/// (g = 0..3) at bits `2g..2g+2`, so one 16-byte load serves four 16-lane
+/// groups, each a shift and a mask.
+#[repr(C)]
+pub(crate) struct I10 {
+    pub(crate) hi: [i8; H],
+    pub(crate) lo: [u8; H / 4],
+}
+
+const _: () = assert!(H % 64 == 0 && I10::BYTES % 64 == 0);
+
+impl I10 {
+    pub(crate) const BYTES: usize = std::mem::size_of::<I10>();
+
+    /// (byte in `lo`, bit shift) of weight `i`.
+    #[inline(always)]
+    pub(crate) const fn lo_pos(i: usize) -> (usize, u32) {
+        (16 * (i / 64) + i % 16, 2 * ((i % 64) / 16) as u32)
+    }
+}
+
+impl FtRow for I10 {
+    const KIND: u8 = ROW_I10;
+    const SHL2: bool = true;
+    #[inline(always)]
+    fn get(net: &Network, f: usize) -> &Self {
+        debug_assert!(net.ft8.stride == I10::BYTES);
+        // SAFETY: `ft8` holds I10 rows (stride I10::BYTES) when the kind is
+        // ROW_I10; the row starts with `hi`.
+        unsafe { &*(net.ft8.row(f) as *const [i8; H] as *const I10) }
+    }
+    #[inline(always)]
+    fn val(&self, i: usize) -> i16 {
+        let (b, s) = I10::lo_pos(i);
+        ((self.hi[i] as i16) << 2) + ((self.lo[b] >> s) & 3) as i16
     }
 }
 
@@ -478,7 +570,11 @@ impl Network {
         // the bytes per row); other nets keep the original i16 kernels.
         let kind = auto_kind(&net.ft_w);
         if kind != ROW_I16 {
-            net.ft8 = I8Rows::new(&net.ft_w, if kind == ROW_I8X4 { 2 } else { 0 }).unwrap();
+            net.ft8 = match kind {
+                ROW_I10 => I8Rows::new_i10(&net.ft_w),
+                _ => I8Rows::new(&net.ft_w, if kind == ROW_I8X4 { 2 } else { 0 }),
+            }
+            .unwrap();
             net.ft_kind = kind;
         }
         Ok(net)
@@ -531,6 +627,7 @@ impl Network {
             ROW_I8X4 => {
                 n.ft8 = I8Rows::new(&self.ft_w, 2).ok_or("a feature weight is not a multiple of 4 in [-512, 508]")?
             }
+            ROW_I10 => n.ft8 = I8Rows::new_i10(&self.ft_w).ok_or("a feature weight is outside [-512, 511]")?,
             _ => n.ft_kind = ROW_I16,
         }
         Ok(n)
@@ -539,7 +636,7 @@ impl Network {
     /// Bytes of the feature weights the update kernels read.
     pub(crate) fn ft_bytes(&self) -> usize {
         match self.ft_kind {
-            ROW_I8 | ROW_I8X4 => self.ft8.rows * H,
+            ROW_I8 | ROW_I8X4 | ROW_I10 => self.ft8.rows * self.ft8.stride,
             _ => self.ft_w.len() * 2,
         }
     }
@@ -630,6 +727,7 @@ impl Accumulator {
         match net.ft_kind() {
             ROW_I8 => Self::refresh_t::<L, [i8; H]>(net, board),
             ROW_I8X4 => Self::refresh_t::<L, I8x4>(net, board),
+            ROW_I10 => Self::refresh_t::<L, I10>(net, board),
             _ => Self::refresh_t::<L, [i16; H]>(net, board),
         }
     }
@@ -927,6 +1025,7 @@ impl<L: Layout> NnueState<L> {
                 let f = feature(persp, p.unwrap(), sq, k);
                 match net.ft_kind() {
                     ROW_I8 | ROW_I8X4 => prefetch_row(<[i8; H] as FtRow>::get(net, f)),
+                    ROW_I10 => prefetch_row(I10::get(net, f)),
                     _ => prefetch_row(net.row(f)),
                 }
             }
@@ -1029,8 +1128,23 @@ fn apply_delta_with<L: Layout, const EVAL: bool>(
     match net.ft_kind() {
         ROW_I16 => apply_delta_t::<L, EVAL, [i16; H]>(net, src, dst, cache, stm, b, act),
         ROW_I8 => apply_delta_i8::<L, EVAL>(net, src, dst, cache, stm, b, act),
+        ROW_I10 => apply_delta_i10::<L, EVAL>(net, src, dst, cache, stm, b, act),
         _ => apply_delta_i8x4::<L, EVAL>(net, src, dst, cache, stm, b, act),
     }
+}
+
+/// The i10-row instance, out of line like `apply_delta_i8`.
+#[inline(never)]
+fn apply_delta_i10<L: Layout, const EVAL: bool>(
+    net: &Network,
+    src: &Accumulator,
+    dst: &mut Slot,
+    cache: &RefCell<Vec<CacheEntry>>,
+    stm: Color,
+    b: usize,
+    act: Option<&mut head::Scratch>,
+) -> i64 {
+    apply_delta_t::<L, EVAL, I10>(net, src, dst, cache, stm, b, act)
 }
 
 /// The i8x4-row instance, out of line like `apply_delta_i8`.
@@ -1347,6 +1461,23 @@ pub(crate) mod ftp {
                 if R::SHL2 {
                     (d0, d1) = (vshlq_n_s16::<2>(d0), vshlq_n_s16::<2>(d1));
                 }
+                if R::LO2 {
+                    // Low bits: lanes o..o+16 are group g of their 64-lane
+                    // block. Fields are summed as bytes (|sum| <= 12), then
+                    // widened once.
+                    let (at, sh) = (16 * (o / 64), -2 * ((o % 64) / 16) as i8);
+                    let (sh, m) = (vdupq_n_s8(sh), vdupq_n_u8(3));
+                    let mut l = vdupq_n_s8(0);
+                    for r in bytes(adds) {
+                        let b = vld1q_u8((r.as_ptr() as *const u8).add(super::super::H + at));
+                        l = vaddq_s8(l, vreinterpretq_s8_u8(vandq_u8(vshlq_u8(b, sh), m)));
+                    }
+                    for r in bytes(subs) {
+                        let b = vld1q_u8((r.as_ptr() as *const u8).add(super::super::H + at));
+                        l = vsubq_s8(l, vreinterpretq_s8_u8(vandq_u8(vshlq_u8(b, sh), m)));
+                    }
+                    (d0, d1) = (vaddw_s8(d0, vget_low_s8(l)), vaddw_high_s8(d1, l));
+                }
                 [d0, d1]
             }
         }
@@ -1377,6 +1508,23 @@ pub(crate) mod ftp {
                 if R::SHL2 {
                     d = _mm256_slli_epi16::<2>(d);
                 }
+                if R::LO2 {
+                    // Low bits: lanes o..o+16 are group g of their 64-lane
+                    // block. Fields are summed as bytes (|sum| <= 12), then
+                    // widened once.
+                    let (at, sh) = (16 * (o / 64), _mm_cvtsi32_si128(2 * ((o % 64) / 16) as i32));
+                    let m = _mm_set1_epi8(3);
+                    let mut l = _mm_setzero_si128();
+                    for r in bytes(adds) {
+                        let b = _mm_loadu_si128((r.as_ptr() as *const u8).add(H + at) as *const __m128i);
+                        l = _mm_add_epi8(l, _mm_and_si128(_mm_srl_epi64(b, sh), m));
+                    }
+                    for r in bytes(subs) {
+                        let b = _mm_loadu_si128((r.as_ptr() as *const u8).add(H + at) as *const __m128i);
+                        l = _mm_sub_epi8(l, _mm_and_si128(_mm_srl_epi64(b, sh), m));
+                    }
+                    d = _mm256_add_epi16(d, _mm256_cvtepi8_epi16(l));
+                }
                 d
             }
         }
@@ -1399,6 +1547,25 @@ pub(crate) mod ftp {
                 }
                 if R::SHL2 {
                     d = _mm512_slli_epi16::<2>(d);
+                }
+                if R::LO2 {
+                    // Low bits: lanes o..o+32 are groups g, g+1 of their
+                    // 64-lane block (one 16-byte load, shifted per half).
+                    // Fields are summed as bytes, then widened once.
+                    let at = 16 * (o / 64);
+                    let g = 2 * ((o % 64) / 16) as i64;
+                    let sh = _mm256_set_epi64x(g + 2, g + 2, g, g);
+                    let m = _mm256_set1_epi8(3);
+                    let mut l = _mm256_setzero_si256();
+                    for r in bytes(adds) {
+                        let b = _mm256_broadcastsi128_si256(_mm_loadu_si128((r.as_ptr() as *const u8).add(H + at) as *const __m128i));
+                        l = _mm256_add_epi8(l, _mm256_and_si256(_mm256_srlv_epi64(b, sh), m));
+                    }
+                    for r in bytes(subs) {
+                        let b = _mm256_broadcastsi128_si256(_mm_loadu_si128((r.as_ptr() as *const u8).add(H + at) as *const __m128i));
+                        l = _mm256_sub_epi8(l, _mm256_and_si256(_mm256_srlv_epi64(b, sh), m));
+                    }
+                    d = _mm512_add_epi16(d, _mm512_cvtepi8_epi16(l));
                 }
                 d
             }
@@ -2610,6 +2777,56 @@ mod tests {
         assert!(wide.with_ft_kind(ROW_I8).is_err());
     }
 
+    /// `FtStore` i10: rows decode to the exact weights over the whole
+    /// [-512, 511] range, and incremental updates (fused, plain, finny
+    /// refresh) and evaluation match the i16 net's.
+    #[test]
+    fn ft_store_i10_is_exact() {
+        for (seed, range) in [(27u64, 511i16), (28, 200)] {
+            let mut base = Network::random_kb(seed, range, 100, KB);
+            let mut w = base.ft_w.to_vec();
+            (w[0], w[1], w[2], w[3], w[4]) = (-512, 511, -1, 3, -509);
+            base.ft_w = AlignedI16::new(&w);
+            let net = base.with_ft_kind(ROW_I10).unwrap();
+            assert!(net.ft_kind() == ROW_I10);
+            assert_eq!(net.ft_bytes() * 8, base.ft_bytes() * 5);
+            for f in 0..base.ft_w.len() / H {
+                let (r, p) = (base.row(f), I10::get(&net, f));
+                assert!((0..H).all(|i| p.val(i) == r[i]), "row {f}");
+            }
+            let net = Arc::new(net);
+            incremental_matches_refresh_net::<Active>(seed, net.clone());
+            let base = Arc::new(base);
+            let mut next = rng(seed);
+            let mut legal = Vec::new();
+            for fen in FENS {
+                let mut board = Board::new();
+                board.set_fen(fen);
+                let (a, b) = (Accumulator::refresh(&net, &board), Accumulator::refresh(&base, &board));
+                assert!(a.v == b.v, "{fen}");
+                let mut sa = NnueState::<Active>::new(net.clone(), &board);
+                let mut sb = NnueState::<Active>::new(base.clone(), &board);
+                for ply in 0..40 {
+                    let n = board.bb.occ_all().count_ones();
+                    assert_eq!(sa.evaluate(board.side_to_move, n), sb.evaluate(board.side_to_move, n), "{fen} ply {ply}");
+                    board.generate_legal_moves(false, &mut legal);
+                    if legal.is_empty() {
+                        break;
+                    }
+                    let mv = legal[next() as usize % legal.len()];
+                    sa.push_move(&board, mv);
+                    sb.push_move(&board, mv);
+                    board.make_move(mv);
+                }
+            }
+        }
+        let mut wide = Network::random_kb(29, 100, 100, KB);
+        let mut w = wide.ft_w.to_vec();
+        w[7] = 512;
+        wide.ft_w = AlignedI16::new(&w);
+        assert!(wide.with_ft_kind(ROW_I10).is_err());
+    }
+
     /// `FtStore` auto: a net file whose feature weights all fit i8 loads
     /// with i8 rows, one with a single wider weight keeps i16 rows, and
     /// the i8 load evaluates exactly like an i16 load of the same file
@@ -2649,6 +2866,11 @@ mod tests {
         w[KB * INPUTS * H - 1] = -129;
         wide.ft_w = AlignedI16::new(&w);
         let wide = Network::from_bytes(&wide.to_bytes()).unwrap();
+        assert_eq!((wide.ft_kind(), wide.ft_kind_for(FT_AUTO)), (i10_auto(), i10_auto()));
+        // Outside i10: i16.
+        let mut w = wide.ft_w.to_vec();
+        w[3] = 512;
+        let wide = Network::from_parts(w, wide.ft_b, wide.out_w.to_vec(), wide.out_b);
         assert_eq!((wide.ft_kind(), wide.ft_kind_for(FT_AUTO)), (ROW_I16, ROW_I16));
     }
 
@@ -2677,6 +2899,7 @@ mod tests {
     fn ft_store_kernels_match_scalar() {
         ft_kernels_match_scalar::<[i8; H]>(&Network::random_kb(32, 127, 100, KB).with_ft_kind(ROW_I8).unwrap());
         ft_kernels_match_scalar::<I8x4>(&times4(Network::random_kb(33, 127, 100, KB)).with_ft_kind(ROW_I8X4).unwrap());
+        ft_kernels_match_scalar::<I10>(&Network::random_kb(36, 511, 100, KB).with_ft_kind(ROW_I10).unwrap());
     }
 
     /// `net` with every feature weight multiplied by 4 (wrapping).
@@ -2738,7 +2961,7 @@ mod tests {
             let mut w = off.ft_w.to_vec();
             w[7] = bad;
             off.ft_w = AlignedI16::new(&w);
-            assert_eq!(off.ft_kind_for(FT_AUTO), ROW_I16, "{bad}");
+            assert_eq!(off.ft_kind_for(FT_AUTO), if bad == 6 { i10_auto() } else { ROW_I16 }, "{bad}");
             assert!(off.with_ft_kind(ROW_I8X4).is_err());
         }
     }
