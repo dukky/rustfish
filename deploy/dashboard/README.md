@@ -160,7 +160,7 @@ desktop every 5 minutes:
 TOKEN=$(openssl rand -hex 24)
 ssh dokku@dev.duk.im config:set rustfish-dash MACHINE_TOKEN=$TOKEN   # restarts the app
 mkdir -p ~/.config/rustfish && (umask 077; printf '%s\n' "$TOKEN" > ~/.config/rustfish/machine-token)
-crontab -e   # */5 * * * * python3 ~/rustfish/scripts/machine_status.py --machine desktop --gpu-log '...' --datagen-log '...' --disk ~/rustfish-data
+crontab -e   # */5 * * * * python3 ~/dev/rustfish/scripts/machine_status.py --machine desktop --gpu-log '...' --datagen-log '...' --disk ~/rustfish-data
 ```
 
 Tests (no network): `python3 deploy/dashboard/test_status.py` (CI runner

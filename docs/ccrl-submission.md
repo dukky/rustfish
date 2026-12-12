@@ -93,7 +93,7 @@ options above. `setoption` still accepts them in every build; SPSA builds
   profile to each shard's job summary and `runner-*.json`
   (`scripts/runner_profile.py`). The profile has the CPU, the L3 that lscpu
   reports (the VM's view), the concurrency, the L3 per concurrent game, and a
-  rustfish `bench` run alone and under full load.
+  rustduck `bench` run alone and under full load.
 - `ccrl-ladder.yml -f normalise=ccrl` builds Stockfish 10 (sf_10 tag, bmi2) on
   each shard. It takes the median of 3 single-threaded benches, then scales
   the clock by factor = 1917886 / measured nps. For example, 120+1 becomes

@@ -260,7 +260,7 @@ passant right, 6115 cursed wins / blessed losses).
   pawnless + 4865 pawn positions, 0 mismatches; `cargo test` repeats it on
   12 random positions per class, and checks 4986 recorded oracle answers
   (`tests/data/syzygy_oracle.txt`). Tests skip when the files are absent
-  (`RUSTFISH_SYZYGY_TEST_PATH`, default `~/rustfish-data/syzygy`).
+  (`RUSTDUCK_SYZYGY_TEST_PATH`, or the old `RUSTFISH_` name; default `~/rustfish-data/syzygy`).
 - Probe cost (M3, tables in memory): raw lookup ~0.55 us, full WDL probe
   with capture resolution ~0.9 us, DTZ probe ~10-14 us.
 - Play-outs (engine with tables vs itself, 40-60 ms/move): KBNvK mates in 41

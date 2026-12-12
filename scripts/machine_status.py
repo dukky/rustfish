@@ -8,7 +8,7 @@ https://rustfish-dash.dev.duk.im/api/machine with
 default ~/.config/rustfish/machine-token). Stdlib only; meant to run from
 cron every few minutes, e.g.
 
-  */5 * * * * python3 ~/rustfish/scripts/machine_status.py --machine desktop \\
+  */5 * * * * python3 ~/dev/rustfish/scripts/machine_status.py --machine desktop \\
       --gpu-log '~/rustfish-data/*.log' --datagen-log '~/rustfish-data/D*.log' \\
       --disk ~/rustfish-data
 
