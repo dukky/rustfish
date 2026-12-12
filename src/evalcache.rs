@@ -9,7 +9,7 @@
 use crate::eval::{eval_for_side, eval_for_side_cached, PawnTable};
 use crate::Board;
 
-const EVAL_CACHE_BITS: u32 = 20;
+const EVAL_CACHE_BITS: u32 = 22;
 const EVAL_CACHE_SIZE: usize = 1 << EVAL_CACHE_BITS;
 const EVAL_CACHE_MASK: usize = EVAL_CACHE_SIZE - 1;
 
@@ -39,8 +39,11 @@ impl Entry {
 }
 
 pub(crate) struct EvalCache {
-    /// 8 MB, probed at random: on 2 MB pages where the OS allows it (see
-    /// `hugemem`), so a probe (and its prefetch) does not also miss the TLB.
+    /// 32 MB (4M entries), probed at random: on 2 MB pages where the OS
+    /// allows it (see `hugemem`), so a probe (and its prefetch) does not also
+    /// miss the TLB. At 8 MB, 8.4% of NNUE evals in 12M-node searches
+    /// recomputed a position evicted earlier in the same search; at 32 MB
+    /// 3.6% (docs/research-2026-12-12-eval-less.md).
     entries: crate::hugemem::HugeBuf<Entry>,
     /// Pawn-structure memo consulted on eval-cache misses (exact; see eval.rs).
     pawns: PawnTable,
