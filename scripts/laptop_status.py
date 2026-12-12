@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Report what is in flight on the laptop to the rustduck dashboard.
 
-Read-only: inspects processes and the logs in ~/rustfish-data, then POSTs a
+Read-only: inspects processes and the logs in ~/rustduck-data, then POSTs a
 small JSON payload to https://rustfish-dash.dev.duk.im/api/laptop with
 `Authorization: Bearer <token>` (env LAPTOP_TOKEN, else
-~/.config/rustfish/laptop-token). `--print` prints the payload instead.
+~/.config/rustduck/laptop-token). `--print` prints the payload instead.
 Stdlib only; meant to run from launchd every 2 minutes.
 """
 import argparse
@@ -17,9 +17,9 @@ import sys
 import time
 import urllib.request
 
-DATA = os.path.expanduser("~/rustfish-data")
+DATA = os.path.expanduser("~/rustduck-data")
 URL = "https://rustfish-dash.dev.duk.im/api/laptop"
-TOKEN_FILE = os.path.expanduser("~/.config/rustfish/laptop-token")
+TOKEN_FILE = os.path.expanduser("~/.config/rustduck/laptop-token")
 MAX_LINE = 200
 
 
@@ -227,7 +227,7 @@ def main():
         return 0
     tok = token()
     if not tok:
-        print("no token: set LAPTOP_TOKEN or write ~/.config/rustfish/laptop-token", file=sys.stderr)
+        print("no token: set LAPTOP_TOKEN or write ~/.config/rustduck/laptop-token", file=sys.stderr)
         return 2
     req = urllib.request.Request(args.url, data=body, method="POST", headers={
         "Content-Type": "application/json", "Authorization": f"Bearer {tok}",

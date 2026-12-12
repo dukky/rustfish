@@ -126,16 +126,16 @@ card is gone, so `scripts/laptop_status.py`'s payloads are no longer shown.
 Payload (`machine-status/1`, what `scripts/machine_status.py` sends):
 ```json
 {"schema": "machine-status/1", "machine": "desktop", "ts": 1794529069,
- "gpu": {"name": "g9h1024kb8m", "log": "~/rustfish-data/g9h1024kb8m.log",
+ "gpu": {"name": "g9h1024kb8m", "log": "~/rustduck-data/g9h1024kb8m.log",
          "hidden": 1024, "buckets": 8, "king_buckets": "kb8m", "threats": null,
          "epoch": 3, "epochs": 10, "positions": 3201732989, "val": 0.025601, "val_q": 0.025611,
          "pos_s": 2250000, "progress": 0.34, "eta_s": 9300, "done": false, "keep_best": null,
          "out": null, "updated_s": 400, "idle": false},
- "datagen": {"name": "D2005", "log": "~/rustfish-data/D2005.log", "seed": 2005, "nodes": 5000,
+ "datagen": {"name": "D2005", "log": "~/rustduck-data/D2005.log", "seed": 2005, "nodes": 5000,
              "out": "D2005.txt", "games_done": 120000, "games_total": 200000,
              "positions": 9480000, "games_s": 9.8, "pos_s": 774, "eta_s": 8160,
              "done": false, "updated_s": 30, "idle": false},
- "disk": [{"path": "~/rustfish-data", "free_gb": 180.2, "total_gb": 1000.0}],
+ "disk": [{"path": "~/rustduck-data", "free_gb": 180.2, "total_gb": 1000.0}],
  "load": [9.1, 9.0, 8.8]}
 ```
 `gpu` / `datagen` are `null` when no matching log is found. GPU progress is
@@ -145,22 +145,22 @@ log was last written (the trainer writes once per epoch) at the last pos/s.
 `scripts/machine_status.py` (stdlib, read-only) builds it from log paths:
 ```bash
 python3 scripts/machine_status.py --machine desktop \
-  --gpu-log '~/rustfish-data/*.log' --datagen-log '~/rustfish-data/D*.log' \
-  --disk ~/rustfish-data --print          # show the payload, post nothing
+  --gpu-log '~/rustduck-data/*.log' --datagen-log '~/rustduck-data/D*.log' \
+  --disk ~/rustduck-data --print          # show the payload, post nothing
 ```
 `--gpu-log` takes nnue-trainer logs (CPU, CUDA, Metal: same `train H=...` and
 `epoch k ...` lines; a chain log's last stage wins), `--datagen-log` the
 stderr of `rustduck datagen`; both take paths or globs, repeat, and use the
 most recently modified matching log. A log untouched for `--gpu-idle`
 (default 3 h) / `--datagen-idle` (30 min) is reported idle. Token: env
-`MACHINE_TOKEN`, else `--token-file` (default `~/.config/rustfish/machine-token`);
+`MACHINE_TOKEN`, else `--token-file` (default `~/.config/rustduck/machine-token`);
 `--url` overrides the endpoint. Not installed anywhere yet. To run it on the
 desktop every 5 minutes:
 ```bash
 TOKEN=$(openssl rand -hex 24)
 ssh dokku@dev.duk.im config:set rustfish-dash MACHINE_TOKEN=$TOKEN   # restarts the app
-mkdir -p ~/.config/rustfish && (umask 077; printf '%s\n' "$TOKEN" > ~/.config/rustfish/machine-token)
-crontab -e   # */5 * * * * python3 ~/dev/rustfish/scripts/machine_status.py --machine desktop --gpu-log '...' --datagen-log '...' --disk ~/rustfish-data
+mkdir -p ~/.config/rustduck && (umask 077; printf '%s\n' "$TOKEN" > ~/.config/rustduck/machine-token)
+crontab -e   # */5 * * * * python3 ~/dev/rustduck/scripts/machine_status.py --machine desktop --gpu-log '...' --datagen-log '...' --disk ~/rustduck-data
 ```
 
 Tests (no network): `python3 deploy/dashboard/test_status.py` (CI runner

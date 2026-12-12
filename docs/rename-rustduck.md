@@ -33,9 +33,17 @@ Rule: **product names change, machine paths do not.**
   `ladder_recompute.py`, dashboard `REPO`). GitHub redirects after a repo rename,
   but scripts with the name hard-coded should be updated in the same change if
   the owner renames it.
-- Machine paths: `~/rustfish-data`, desktop `~/dev/rustfish`, `~/.config/rustfish/*-token`,
-  the laptop LaunchAgent `com.rustfish.laptop-status`, the syzygy test default
-  `~/rustfish-data/syzygy`.
+- ~~Machine paths~~: moved on 12 Dec (owner request), each with a compatibility symlink at
+  the old path so running jobs, absolute symlinks and old scripts keep working:
+  `~/rustfish-data` -> `~/rustduck-data` (laptop and desktop), desktop `~/dev/rustfish` ->
+  `~/dev/rustduck`, `~/.config/rustfish` -> `~/.config/rustduck` (both), and the laptop
+  LaunchAgent `com.rustfish.laptop-status` -> `com.rustduck.laptop-status`. Machine scripts in
+  `~/rustduck-data` and `~/agent-runs` were rewritten to the new paths (originals in
+  `~/rustduck-data/pre-rename-scripts-20261212.tar.gz`); references to frozen binaries
+  `bin/rustfish-<sha>-native` and to engine trees built before the rename (binary `rustfish`)
+  were kept, because those are the real file names. Still on the old path: the syzygy test
+  default in `src/syzygy.rs` (`~/rustfish-data/syzygy`, resolved by the symlink; change it in the
+  next engine commit).
 - Dokku apps `rustfish-bot` and `rustfish-dash`, the dashboard URL
   `rustfish-dash.dev.duk.im`, the Lichess account `RustfishBot`.
 - The queue's git identity `rustfish-queue` (commits on `queue-state`).

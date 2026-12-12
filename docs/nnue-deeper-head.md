@@ -190,7 +190,7 @@ every element's summation order) is the next step, est. 1.3x more.
 
 1. Validate the CUDA head (tools/nnue-trainer-cuda/README.md checklist).
 2. Train with the gen-8/9 chain recipe at H 512 with `--head` on every
-   stage (copy `~/rustfish-data/gen9.sh`, set `--hidden 512`, add
+   stage (copy `~/rustduck-data/gen9.sh`, set `--hidden 512`, add
    `--head`): plain H512 -> m1 -> kb8m factoriser. `--init` carries the
    head through the chain (head nets load as head nets); `--init <plain
    net> --head` instead adds a zero-output head (W3 = 0, exact start) if

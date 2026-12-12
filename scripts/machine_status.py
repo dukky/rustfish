@@ -5,12 +5,12 @@ Read-only: reads the trainer and datagen logs you point it at, then POSTs a
 small JSON payload (schema "machine-status/1", well under 16 KB) to
 https://rustfish-dash.dev.duk.im/api/machine with
 `Authorization: Bearer <token>` (env MACHINE_TOKEN, else --token-file,
-default ~/.config/rustfish/machine-token). Stdlib only; meant to run from
+default ~/.config/rustduck/machine-token). Stdlib only; meant to run from
 cron every few minutes, e.g.
 
-  */5 * * * * python3 ~/dev/rustfish/scripts/machine_status.py --machine desktop \\
-      --gpu-log '~/rustfish-data/*.log' --datagen-log '~/rustfish-data/D*.log' \\
-      --disk ~/rustfish-data
+  */5 * * * * python3 ~/dev/rustduck/scripts/machine_status.py --machine desktop \\
+      --gpu-log '~/rustduck-data/*.log' --datagen-log '~/rustduck-data/D*.log' \\
+      --disk ~/rustduck-data
 
 --print shows the payload without posting.
 
@@ -34,7 +34,7 @@ import time
 import urllib.request
 
 URL = "https://rustfish-dash.dev.duk.im/api/machine"
-TOKEN_FILE = "~/.config/rustfish/machine-token"
+TOKEN_FILE = "~/.config/rustduck/machine-token"
 SCHEMA = "machine-status/1"
 MAX_TAIL = 400_000  # bytes of each log read (the latest stage is near the end)
 

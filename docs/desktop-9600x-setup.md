@@ -14,7 +14,7 @@ sudo apt update && sudo apt install -y build-essential git curl python3 pkg-conf
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y && . ~/.cargo/env
 # GitHub CLI (for CI artifacts and the merge queue)
 sudo apt install -y gh && gh auth login            # HTTPS; scope: repo, workflow
-git clone https://github.com/dukky/rustduck.git ~/dev/rustfish && cd ~/dev/rustfish
+git clone https://github.com/dukky/rustduck.git ~/dev/rustduck && cd ~/dev/rustduck
 git config user.name "Andreas Holley"; git config user.email "<your email>"
 ```
 
@@ -38,8 +38,8 @@ Needs one converted seed, `s45.bin` (fetch it with the manual commands in sectio
 The speed test doesn't need the real validation sets: a throwaway slice of the seed works.
 
 ```bash
-mkdir -p ~/rustfish-data && cd ~/rustfish-data      # wherever s45.bin is
-T=~/dev/rustfish/tools/nnue-trainer/target/release/nnue-trainer
+mkdir -p ~/rustduck-data && cd ~/rustduck-data      # wherever s45.bin is
+T=~/dev/rustduck/tools/nnue-trainer/target/release/nnue-trainer
 tail -c 32000000 s45.bin > valb.bin        # last 1M positions; overlaps training: speed test only
 for th in 6 12; do
   echo "== $th threads, plain"
@@ -66,7 +66,7 @@ net scale. `scripts/train_sweep.py` implements exactly this (it is what the CI s
 uses), so prefer it over hand scripts:
 
 ```bash
-cd ~/dev/rustfish
+cd ~/dev/rustduck
 python3 scripts/train_sweep.py --help        # subcommands: plan / pool / ...
 ```
 
@@ -81,7 +81,7 @@ id=$(gh run list -R dukky/rustduck -w datagen.yml -L 100 --json databaseId,displ
      -q '.[] | select(.displayTitle|test("seed 45 ")) | .databaseId' | head -1)
 gh run download $id -R dukky/rustduck -D dl45
 gunzip -c dl45/*/*.gz | $T convert - s45.bin   # NOTE: doubles the data (shard + merged artifacts); fine for the speed test only, use dl() in the long test
-$T scalecheck --net ~/dev/rustfish/net/nnue.bin --buckets 8 --king-buckets kb8m --data s45.bin --n 200000
+$T scalecheck --net ~/dev/rustduck/net/nnue.bin --buckets 8 --king-buckets kb8m --data s45.bin --n 200000
 # slope ~1.13 = net scale (fine); ~0.57 = half scale (needs x2, see scripts/netloop.py x2_copy)
 ```
 
@@ -109,7 +109,7 @@ for n in main g8kb8m; do   # main = net/nnue.bin from origin/main
   $T eval --net $n.bin --val fix/val17x2.bin --buckets 8 --king-buckets kb8m --best-scale | tail -1
 done
 # better on both -> embed (builds, runs cargo test/perft/bench, pushes nnue-g8kb8m, records the row)
-cd ~/dev/rustfish && python3 scripts/netloop.py embed --name g8kb8m --net ~/rustfish-data/g8kb8m.bin \
+cd ~/dev/rustduck && python3 scripts/netloop.py embed --name g8kb8m --net ~/rustduck-data/g8kb8m.bin \
    --base origin/main --hidden 512 --buckets 8 --king-buckets kb8m --baseline <main net name> --notes "..."
 python3 scripts/queue.py add nnue-g8kb8m:net-gate --front --expect 8
 ```
@@ -133,11 +133,11 @@ for the same cores).
 
 ## 8. Notes
 
-- The laptop's chain scripts (`~/rustfish-data/chain*.sh` on the laptop) are the reference
+- The laptop's chain scripts (`~/rustduck-data/chain*.sh` on the laptop) are the reference
   for automating 4-6 as one unattended script.
 - AVX-512 engine kernels exist on branch `nnue-avx512` (parked: no whole-engine gain at
   512 wide); re-check with `nnue-isa-check.yml` if nets get wider.
-- Keep `~/rustfish-data` out of any file indexer / backup that rescans large files.
+- Keep `~/rustduck-data` out of any file indexer / backup that rescans large files.
 
 ## Measured (2026-11-08, 9600X, s45.bin, 1500 batches)
 
@@ -170,7 +170,7 @@ ssh <user>@<desktop-name>          # or tailscale ssh <user>@<desktop-name>
   power settings: sleep never on AC).
 - Long jobs: run them in `tmux` (`sudo apt install tmux; tmux new -s train`) so they
   survive disconnects; reattach with `tmux attach -t train`.
-- Copying nets/logs: `scp <user>@<desktop-name>:~/rustfish-data/g8kb8m.bin .`
+- Copying nets/logs: `scp <user>@<desktop-name>:~/rustduck-data/g8kb8m.bin .`
 
 ## A useful few-hour test: a recent-data net (gen 8 candidate)
 
@@ -179,7 +179,7 @@ recent data (CI seeds 19+, from the NNUE-era engines) match one trained on every
 It also exercises the whole pipeline on the desktop. ~1B positions, ~3-4 h, ~60 GB disk.
 
 ```bash
-cd ~/rustfish-data; T=~/dev/rustfish/tools/nnue-trainer/target/release/nnue-trainer
+cd ~/rustduck-data; T=~/dev/rustduck/tools/nnue-trainer/target/release/nnue-trainer
 dl() {  # dl <seed> <out.bin>: the merged artifact only (runs also upload per-shard artifacts)
   id=$(gh run list -R dukky/rustduck -w datagen.yml -L 300 --json databaseId,displayTitle,conclusion \
        -q ".[] | select(.conclusion==\"success\" and (.displayTitle|test(\"seed $1 \"))) | .databaseId" | head -1)
@@ -209,7 +209,7 @@ $T train --data poolR.bin --val val.bin --out gR.bin --hidden 512 --buckets 8 --
 $T train --data poolR.bin --val val.bin --out gRm1.bin --hidden 512 --buckets 8 --king-buckets m1 --init gR.bin --epochs 1 --lr 2e-4 --lr-end 1e-5 --keep-best --threads 12
 $T train --data poolR.bin --val val.bin --out gRkb8m.bin --hidden 512 --buckets 8 --king-buckets kb8m --factorise --init gRm1.bin --epochs 4 --lr 2e-4 --lr-end 1e-6 --keep-best --threads 12
 # 4. compare with main's net (best-scale; lower is better on both = candidate)
-git -C ~/dev/rustfish pull -q && cp ~/dev/rustfish/net/nnue.bin main.bin
+git -C ~/dev/rustduck pull -q && cp ~/dev/rustduck/net/nnue.bin main.bin
 for n in main gRkb8m; do for v in val.bin val17x2.bin; do
   echo "$n $v $($T eval --net $n.bin --val $v --buckets 8 --king-buckets kb8m --best-scale | tail -1)"; done; done
 ```

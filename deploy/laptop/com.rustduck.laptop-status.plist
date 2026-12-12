@@ -1,19 +1,19 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- Posts laptop status to the dashboard every 2 minutes. Install: see deploy/dashboard/README.md. -->
-<!-- Install: copy to ~/Library/LaunchAgents/, replace /path/to/rustfish with the repository path, then
-     launchctl load ~/Library/LaunchAgents/com.rustfish.laptop-status.plist -->
+<!-- Install: copy to ~/Library/LaunchAgents/, replace /path/to/rustduck with the repository path, then
+     launchctl load ~/Library/LaunchAgents/com.rustduck.laptop-status.plist -->
 <plist version="1.0">
 <dict>
-  <key>Label</key><string>com.rustfish.laptop-status</string>
+  <key>Label</key><string>com.rustduck.laptop-status</string>
   <key>ProgramArguments</key>
   <array>
     <string>/usr/bin/python3</string>
-    <string>/path/to/rustfish/scripts/laptop_status.py</string>
+    <string>/path/to/rustduck/scripts/laptop_status.py</string>
   </array>
   <key>StartInterval</key><integer>120</integer>
   <key>RunAtLoad</key><true/>
   <key>StandardOutPath</key><string>/dev/null</string>
-  <key>StandardErrorPath</key><string>/tmp/rustfish-laptop-status.err</string>
+  <key>StandardErrorPath</key><string>/tmp/rustduck-laptop-status.err</string>
 </dict>
 </plist>

@@ -201,7 +201,7 @@ Losses are val-g10 best-scale unless noted.
 ## Running a generation with scripts/netloop.py
 
 `scripts/netloop.py` (stdlib only) sequences one generation on the laptop.
-Data lives in `~/rustfish-data` (`--data-dir`), with the fixed `val.bin`
+Data lives in `~/rustduck-data` (`--data-dir`), with the fixed `val.bin`
 there; the trainer is `tools/nnue-trainer/target/release/nnue-trainer`
 (`--trainer`). Every step is safe to rerun.
 
@@ -222,7 +222,7 @@ python3 scripts/netloop.py train --name E2 --pool pool7.bin --hidden 256 --bucke
 #    to main as a data-only commit (fresh fetch, retry once on a race, never
 #    forced; same id = update in place). --no-record skips that; --best-scale
 #    also records `nnue-trainer eval --best-scale` (off by default).
-python3 scripts/netloop.py embed --name E2 --net ~/rustfish-data/E2.bin --hidden 256 --buckets 1 \
+python3 scripts/netloop.py embed --name E2 --net ~/rustduck-data/E2.bin --hidden 256 --buckets 1 \
     --baseline E1 --seeds 4,5,6,8,9,10,11 --notes "one variable: + seed 11"
 # 5. A local-only experiment (never branched) gets the same row, branch local-<id>:
 python3 scripts/netloop.py record-local --name g3kbf --baseline g3f --notes "kb8m + factoriser"
@@ -267,8 +267,8 @@ quantised-val epoch (start included), since warm-started kb runs peak early.
 `python3 scripts/netloop.py auto` repeats every `--interval` s (1200):
 
 1. **Ingest.** Completed `datagen.yml` runs (generator ref `main` only) not in
-   `~/rustfish-data/ledger.json` are downloaded and converted into
-   `~/rustfish-data/auto/`; growth of `local/L*.txt` (complete lines only,
+   `~/rustduck-data/ledger.json` are downloaded and converted into
+   `~/rustduck-data/auto/`; growth of `local/L*.txt` (complete lines only,
    byte offsets in the ledger) is converted in >= 64 MB chunks. Each file is
    `scalecheck`ed against origin/main's net: slope in [0.40, 0.65] -> an x2
    copy is trained on (raw deleted), [0.80, 1.25] -> used as is, anything else
@@ -285,7 +285,7 @@ quantised-val epoch (start included), since warm-started kb runs peak early.
    pushed) and `queue.py add nnue-auto-<n>:net-gate` (`--expect` = 10 x the
    smaller relative improvement in %, 2..10, if queue.py supports it).
 
-Logs: `~/rustfish-data/netloop-auto.log` and `netloop-auto.jsonl`. It never
+Logs: `~/rustduck-data/netloop-auto.log` and `netloop-auto.jsonl`. It never
 commits to main and writes nothing outside `auto/`, the ledger and its logs.
 `--dry-run` does step 1 for real and prints what 2 and 3 would do.
 

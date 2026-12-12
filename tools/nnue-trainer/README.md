@@ -263,7 +263,7 @@ the val set when quoting a factor.
 
 **Rounding.** Output weights are small (g3f: mean |w| 11.5, mode 6), so plain
 rounding of `f*w` is biased: `6 * 0.92 = 5.52` rounds back to 6. Plain x0.92
-(`~/rustfish-data/rescale.py`, i.e. g3fs) gives g3f an effective **x0.934**
+(`~/rustduck-data/rescale.py`, i.e. g3fs) gives g3f an effective **x0.934**
 on val17x2. With `--val`, `rescale` therefore re-rounds the cheapest
 parameters (those closest to the rounding midpoint, per unit of effect) the
 other way until the least-squares factor of new vs old evals equals `f`

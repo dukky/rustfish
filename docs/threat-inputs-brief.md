@@ -17,7 +17,7 @@ measure both.
 - **Independent development.** Other engines are benchmarks only. Never read, port or recall their
   code, feature layouts, formulas or constants. Design the feature set from first principles and
   document the reasoning.
-- Work on a branch, never on main. Use `~/rustfish-data/dssh '<cmd>'` for the desktop; on exit 2,
+- Work on a branch, never on main. Use `~/rustduck-data/dssh '<cmd>'` for the desktop; on exit 2,
   report the Tailscale link at once.
 - Never `rm -rf`, `git checkout --`, `git reset --hard` or `git stash`. Kill only your own PIDs.
 - Leave the desktop datagen running (tmux `datagen10`). Never change the GPU power cap (150 W).
@@ -25,7 +25,7 @@ measure both.
 
 ## Starting point
 
-The desktop repo `~/dev/rustfish` has a local branch **`cuda-threats`** (9b06583, 12 Nov, never pushed).
+The desktop repo `~/dev/rustduck` has a local branch **`cuda-threats`** (9b06583, 12 Nov, never pushed).
 It adds `--threats ep` to `tools/nnue-trainer` (`Sample MAXF 64`, `Shape::th/tb`, threat rows after
 the king buckets, zero-row `--init` warm start) and to `nnue-trainer-cuda`: about 1,400 lines
 across 6 files. It predates the pairwise head, H1 32 and kb16m, and it has no engine side.
@@ -60,7 +60,7 @@ across 6 files. It predates the pairwise head, H1 32 and kb16m, and it has no en
    - Use `speed-compare` on the `speed-diag` branch (edit `scripts/speed-compare.env`).
    - The desktop and laptop are busy, so their NPS numbers are not valid.
 6. **Games**, if there is time: a fixed-node SPRT of the arm against ctl13 (200k nodes,
-   `~/agent-runs/localtest/run-nodes.sh` on the desktop or `~/rustfish-data/local-kit/fixednodes.sh`
+   `~/agent-runs/localtest/run-nodes.sh` on the desktop or `~/rustduck-data/local-kit/fixednodes.sh`
    on the laptop), and ideally an STC on CI against an equally trained control (`ci.py sprt --base`).
 
 ## Report (by about 08:00, 4 Dec)

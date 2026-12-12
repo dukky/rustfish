@@ -8,7 +8,7 @@
   finish   after a variant's training: pick its net, eval --best-scale on both val sets
   report   markdown table of every variant's finish JSON
 
-Validation sets (the ones used on the laptop, ~/rustfish-data):
+Validation sets (the ones used on the laptop, ~/rustduck-data):
   val.bin      the last 1,000,000 positions of seed 9 (net scale)
   val17x2.bin  the last 1,000,000 positions of seed 17, scores x2
                (fix/val17x2.bin; the rest of seed 17 is fix/s17x2.bin)
@@ -17,7 +17,7 @@ expected sha256 of each is checked against the laptop copies.
 
 Score scale: CI seeds 14-18 were written at the engine's halved scale
 (eval = net/2 since ad53daa) and get every score doubled, saturating, exactly
-as ~/rustfish-data/fix/x2.py and netloop.x2_copy do. Seeds >= 19 are at net
+as ~/rustduck-data/fix/x2.py and netloop.x2_copy do. Seeds >= 19 are at net
 scale. Seed 7 is quarantined (never used).
 """
 import argparse

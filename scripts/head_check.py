@@ -21,15 +21,15 @@ src/nnue.rs (default off). This script:
    (2000 positions of the current validation set) and commit the file.
 
 Example (laptop):
-  python3 scripts/head_check.py --net ~/rustfish-data/head/t1.bin \\
-      --hidden 512 --king-buckets kb8m --records ~/rustfish-data/val.bin \\
+  python3 scripts/head_check.py --net ~/rustduck-data/head/t1.bin \\
+      --hidden 512 --king-buckets kb8m --records ~/rustduck-data/val.bin \\
       --trainer tools/nnue-trainer/target/release/nnue-trainer \\
-      --workdir ~/rustfish-data/head/engine-h512
+      --workdir ~/rustduck-data/head/engine-h512
 
 Gate fixture for the embedded net (the trainer with `fen-eval` / `--head`
 is origin/head-v2's tools/nnue-trainer):
   python3 scripts/head_check.py --net net/nnue.bin --hidden 1024 \\
-      --king-buckets kb8m --records ~/rustfish-data/valL1008.bin --n 2000 \\
+      --king-buckets kb8m --records ~/rustduck-data/valL1008.bin --n 2000 \\
       --trainer <head-v2 checkout>/tools/nnue-trainer/target/release/nnue-trainer \\
       --workdir /tmp/head-check --write-fixture
 """

@@ -34,7 +34,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 GH_REPO = "dukky/rustduck"
-DEFAULT_DATA = Path("~/rustfish-data").expanduser()
+DEFAULT_DATA = Path("~/rustduck-data").expanduser()
 DEFAULT_TRAINER = REPO / "tools/nnue-trainer/target/release/nnue-trainer"
 # The CUDA trainer (tools/nnue-trainer-cuda: the CPU trainer's command line
 # with a GPU backend; same flags, log lines and checkpoints).
@@ -1256,7 +1256,7 @@ class Auto:
 
 
 def x2_copy(src, dst):
-    """Double every score, saturating (same as ~/rustfish-data/fix/x2.py)."""
+    """Double every score, saturating (same as ~/rustduck-data/fix/x2.py)."""
     part = Path(str(dst) + ".part")
     with open(src, "rb") as fh, open(part, "wb") as out:
         while True:
@@ -1346,7 +1346,7 @@ def main():
 
     def common(p, trainer_needed=True):
         p.allow_abbrev = False  # train passes unknown flags through to nnue-trainer
-        p.add_argument("--data-dir", default=str(DEFAULT_DATA), help="default ~/rustfish-data")
+        p.add_argument("--data-dir", default=str(DEFAULT_DATA), help="default ~/rustduck-data")
         if trainer_needed:
             p.add_argument("--trainer", default=str(DEFAULT_TRAINER), help="nnue-trainer binary")
         return p

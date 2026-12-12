@@ -1,8 +1,9 @@
 # Rustduck roadmap
 
 The engine was renamed **Rustduck** on 12 Dec 2026 (it was called rustfish; checklist
-`docs/rename-rustduck.md`). Dated entries below keep the old name as written; machine paths
-(`~/rustfish-data`, desktop `~/dev/rustfish`) and the dashboard URL are unchanged.
+`docs/rename-rustduck.md`). The GitHub repository is now `dukky/rustduck`; machine directories moved to `~/rustduck-data`,
+desktop `~/dev/rustduck` and `~/.config/rustduck` (old paths are symlinks). Dated entries below keep
+the old names as written; the Dokku apps, dashboard URL and Lichess account are unchanged.
 
 The single source of truth for what is running, what is next and why. Process
 rules live in `docs/development.md`; net experiments in

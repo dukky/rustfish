@@ -24,16 +24,16 @@ below keeps running without a Claude session except the items marked *laptop*.
     runs on 12 test shards meanwhile (`scripts/queue-settings.json` lanes 7/7). At round ~15
     (~Thu 26 Nov early) queue the interim theta as a branch `:stc --front`; at the end restore 18
     shards / lanes 1/1 and queue the final theta (see plan.md "Deferred actions").
-  - **Gen 12 training** (desktop GPU, `~/rustfish-data/gpu-jobs/gen12.sh`, log `gpu-jobs/gen12/summary.log`;
+  - **Gen 12 training** (desktop GPU, `~/rustduck-data/gpu-jobs/gen12.sh`, log `gpu-jobs/gen12/summary.log`;
     gen 11 recipe, pool12 7.84B, val-g12), done ~13:30 Wed 25 Nov. *Laptop:* a background trigger runs
-    `~/rustfish-data/gen12-embed.sh` when the log says `done` (permute on the desktop, embed on
+    `~/rustduck-data/gen12-embed.sh` when the log says `done` (permute on the desktop, embed on
     branch `nnue-g12h1024kb8mpw`, head fixture, bench/tests, experiments row on main, `queue.py add
     nnue-g12h1024kb8mpw:net-gate --front`). If the session died, run that script by hand from the
     laptop (it stops at the first failure). If the gate is close, run an LTC SPRT, as for gen 11.
-  - **Datagen** (desktop, tmux `datagen6`, `~/rustfish-data/runlong-2039.sh`, D2039-D2048, 8 threads,
+  - **Datagen** (desktop, tmux `datagen6`, `~/rustduck-data/runlong-2039.sh`, D2039-D2048, 8 threads,
     packs .rfp). Restart it with the next seeds when it ends (~Mon 30 Nov) or after a reboot.
   - Speed round 4 finished: no gain (the long-search NPS drop is the tree, not a defect); nothing to queue.
-  - **Ablation batch 1** (desktop GPU, `~/rustfish-data/gpu-jobs/ablate1.sh`, starts by itself after gen 12, done ~23:00 Wed): ctlA, ctlB, arm0 nets in `~/rustfish-data/ablate1/`; embedding them and the fixed-node SPRTs need a session (plan.md Deferred actions).
+  - **Ablation batch 1** (desktop GPU, `~/rustduck-data/gpu-jobs/ablate1.sh`, starts by itself after gen 12, done ~23:00 Wed): ctlA, ctlB, arm0 nets in `~/rustduck-data/ablate1/`; embedding them and the fixed-node SPRTs need a session (plan.md Deferred actions).
 - **Next after gen 12:** the net recipe ablation program (plan.md: control seeds, then single-stage vs
   chain, 10 vs 4 plain epochs, lambda 0.7, m1 stage, lr; data arm D1 opening variety) judged by
   fixed-node games (`ci.py sprt <arm> --nodes 200000` vs the control arm). Then, after the SPSA, the tree-size program: LMR-protection recall test first, then aggressive LMR + protection

@@ -92,12 +92,12 @@ math (`head_forward`, `head_backward`, `head_small_grads`, the `e` term of
 ### Validating on the GPU (desktop checklist)
 
 ```bash
-cd ~/dev/rustfish && git fetch && git checkout head-v2
+cd ~/dev/rustduck && git fetch && git checkout head-v2
 RUSTFLAGS="-C target-cpu=native" cargo build --release --manifest-path tools/nnue-trainer/Cargo.toml
 RUSTFLAGS="-C target-cpu=native" cargo build --release --manifest-path tools/nnue-trainer-cuda/Cargo.toml
 C=tools/nnue-trainer/target/release/nnue-trainer
 G=tools/nnue-trainer-cuda/target/release/nnue-trainer-cuda
-D=~/rustfish-data; mkdir -p $D/headcheck
+D=~/rustduck-data; mkdir -p $D/headcheck
 head -c $((32 * 6000000)) $D/pool8.bin > $D/headcheck/slice.bin     # any shuffled 32-byte pool
 V="--val $D/val.bin"
 S="--data $D/headcheck/slice.bin --hidden 512 --buckets 8 --king-buckets kb8m --factorise --mirror --epochs 3 --epoch-size 2000000 --seed 1"

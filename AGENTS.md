@@ -3,7 +3,7 @@
 ## Project goal
 Build a **no-dependency Rust chess engine** that can eventually **beat Stockfish level 17**.
 
-Current engine name: **Rustduck** (crate and binary `rustduck`; UCI `id name Rustduck <version>`). It was called rustfish until December 2026 (repository renamed `dukky/rustfish` -> `dukky/rustduck`; GitHub redirects old links); machine paths (`~/rustfish-data`, `~/dev/rustfish`) keep the old name; see `docs/rename-rustduck.md`.
+Current engine name: **Rustduck** (crate and binary `rustduck`; UCI `id name Rustduck <version>`). It was called rustfish until December 2026 (repository renamed `dukky/rustfish` -> `dukky/rustduck`; GitHub redirects old links); machine directories moved to `~/rustduck-data`, desktop `~/dev/rustduck` and `~/.config/rustduck`, with `rustfish` symlinks left at the old paths; see `docs/rename-rustduck.md`.
 Language: Rust
 Dependencies: none beyond Rust stdlib and project-local scripts using Python stdlib.
 
