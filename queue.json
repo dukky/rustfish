@@ -20,21 +20,18 @@
       "sha": "ecd68ce737d2d7b3cfb1c64a6e6b24bea08b343b",
       "base": "06b2e6f5009b3009305584e646514e271f70f250",
       "passed_over": 1
+    },
+    {
+      "branch": "tuned-stack-3a",
+      "mode": "verify",
+      "sha": "0f3d6cdd4021ff99ea8109f2d98f2c265c3444fd",
+      "base": "3e725b99ab3ec160669319d9c00519c38875c437"
     }
   ],
-  "current": {
-    "branch": "tuned-stack-3a",
-    "mode": "stcm",
-    "test_id": "q-tuned-stack-3a-1212-0401",
-    "sha": "0f3d6cdd4021ff99ea8109f2d98f2c265c3444fd",
-    "base_sha": "3e725b99ab3ec160669319d9c00519c38875c437",
-    "started": "2026-12-12T04:01:53Z",
-    "bench": 166143,
-    "evalhash": "248c85c4a1cc6558"
-  },
+  "current": null,
   "check_base": "ecd68ce737d2d7b3cfb1c64a6e6b24bea08b343b",
-  "merges_since_check": 0,
-  "merges_since_ladder": 0,
+  "merges_since_check": 1,
+  "merges_since_ladder": 1,
   "next_seed": 467,
   "consecutive_bursts": 0,
   "identical_merges": [
