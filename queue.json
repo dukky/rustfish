@@ -29,15 +29,7 @@
       "base": "06b2e6f5009b3009305584e646514e271f70f250"
     }
   ],
-  "current": {
-    "branch": "main",
-    "mode": "ltc-check",
-    "base": "81d45b8f674d77e1e50d3f8d29d8462f25043ab8",
-    "test_id": "q-main-ltc-check-1212-0220",
-    "sha": "ecd68ce737d2d7b3cfb1c64a6e6b24bea08b343b",
-    "base_sha": "81d45b8f674d77e1e50d3f8d29d8462f25043ab8",
-    "started": "2026-12-12T02:20:05Z"
-  },
+  "current": null,
   "check_base": "ecd68ce737d2d7b3cfb1c64a6e6b24bea08b343b",
   "merges_since_check": 0,
   "merges_since_ladder": 0,
