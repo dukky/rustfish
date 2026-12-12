@@ -14,6 +14,9 @@ Subcommands (stdlib only):
   peer     `position fen` + `eval` per position -> one cp per line.
   sf       Stockfish `go nodes N` with UCI_ShowWDL -> `cp E` per line
            (resumable; mate scores clipped to +-3000 cp).
+  pgn      engine-game PGNs (e.g. CCRL) -> positions TSV via a stdlib SAN
+           replayer; skips games with Stockfish/Clover/rustfish.
+  sfeval   Stockfish's own static eval (raw NNUE line) per position.
   analyze  fit each engine's logistic scale on half the games, report the
            metrics on the other half with game-cluster bootstrap CIs.
 
@@ -78,6 +81,238 @@ def cmd_sample(a):
     print(f"{len(rows)} positions, {gid} games")
 
 
+# ------------------------------------------------------- PGN (SAN replayer)
+# Minimal stdlib board for replaying engine-game PGNs (neutral source run).
+# Squares 0..63 = a1..h8; pieces 'PNBRQK' white, lowercase black.
+KN = [(1, 2), (2, 1), (2, -1), (1, -2), (-1, -2), (-2, -1), (-2, 1), (-1, 2)]
+KG = [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)]
+SL = {"B": KG[1::2], "R": KG[0::2], "Q": KG}
+
+
+class Board:
+    def __init__(self):
+        r = "RNBQKBNR"
+        self.b = list(r) + ["P"] * 8 + [None] * 32 + ["p"] * 8 + list(r.lower())
+        self.w, self.cr, self.ep = True, "KQkq", None
+
+    def own(self, pc, white):
+        return pc is not None and pc.isupper() == white
+
+    def attacked(self, sq, by_white):
+        f, r = sq % 8, sq // 8
+        for df, dr in KN:
+            x, y = f + df, r + dr
+            if 0 <= x < 8 and 0 <= y < 8 and self.b[y * 8 + x] == ("N" if by_white else "n"):
+                return True
+        for df, dr in KG:
+            x, y = f + df, r + dr
+            if 0 <= x < 8 and 0 <= y < 8 and self.b[y * 8 + x] == ("K" if by_white else "k"):
+                return True
+        pr = r - 1 if by_white else r + 1
+        for df in (-1, 1):
+            x = f + df
+            if 0 <= x < 8 and 0 <= pr < 8 and self.b[pr * 8 + x] == ("P" if by_white else "p"):
+                return True
+        for dirs, kinds in ((SL["R"], "RQ"), (SL["B"], "BQ")):
+            for df, dr in dirs:
+                x, y = f + df, r + dr
+                while 0 <= x < 8 and 0 <= y < 8:
+                    pc = self.b[y * 8 + x]
+                    if pc is not None:
+                        if self.own(pc, by_white) and pc.upper() in kinds:
+                            return True
+                        break
+                    x, y = x + df, y + dr
+        return False
+
+    def pseudo(self):
+        w, out = self.w, []
+        for s, pc in enumerate(self.b):
+            if not self.own(pc, w):
+                continue
+            p, f, r = pc.upper(), s % 8, s // 8
+            if p == "P":
+                d = 1 if w else -1
+                last = 7 if w else 0
+                t = s + 8 * d
+                if 0 <= t < 64 and self.b[t] is None:
+                    out += [(s, t, q) for q in "QRBN"] if t // 8 == last else [(s, t, None)]
+                    if r == (1 if w else 6) and self.b[t + 8 * d] is None:
+                        out.append((s, t + 8 * d, None))
+                for df in (-1, 1):
+                    x = f + df
+                    if 0 <= x < 8:
+                        t = (r + d) * 8 + x
+                        if (self.b[t] is not None and not self.own(self.b[t], w)) or t == self.ep:
+                            out += [(s, t, q) for q in "QRBN"] if t // 8 == last else [(s, t, None)]
+            elif p in "NK":
+                for df, dr in (KN if p == "N" else KG):
+                    x, y = f + df, r + dr
+                    if 0 <= x < 8 and 0 <= y < 8 and not self.own(self.b[y * 8 + x], w):
+                        out.append((s, y * 8 + x, None))
+            else:
+                for df, dr in SL[p]:
+                    x, y = f + df, r + dr
+                    while 0 <= x < 8 and 0 <= y < 8:
+                        t = y * 8 + x
+                        if self.own(self.b[t], w):
+                            break
+                        out.append((s, t, None))
+                        if self.b[t] is not None:
+                            break
+                        x, y = x + df, y + dr
+        # castling
+        k = 4 if w else 60
+        if self.b[k] == ("K" if w else "k") and not self.attacked(k, not w):
+            for flag, rk, path, safe in (("K", k + 3, (k + 1, k + 2), (k + 1, k + 2)),
+                                         ("Q", k - 4, (k - 1, k - 2, k - 3), (k - 1, k - 2))):
+                fl = flag if w else flag.lower()
+                if fl in self.cr and self.b[rk] == ("R" if w else "r") and all(self.b[q] is None for q in path) \
+                        and not any(self.attacked(q, not w) for q in safe):
+                    out.append((k, safe[1], None))
+        return out
+
+    def make(self, m):
+        s, t, promo = m
+        b, pc, w = self.b, self.b[m[0]], self.w
+        undo = (list(b), self.w, self.cr, self.ep)
+        if pc.upper() == "P" and t == self.ep:
+            b[t - 8 if w else t + 8] = None
+        b[t], b[s] = (promo if w else promo.lower()) if promo else pc, None
+        if pc.upper() == "K" and abs(t - s) == 2:
+            rf, rt = (s + 3, s + 1) if t > s else (s - 4, s - 1)
+            b[rt], b[rf] = b[rf], None
+        self.ep = (s + t) // 2 if pc.upper() == "P" and abs(t - s) == 16 else None
+        for sq, fl in ((0, "Q"), (7, "K"), (56, "q"), (63, "k"), (4, "KQ"), (60, "kq")):
+            if s == sq or t == sq:
+                self.cr = "".join(c for c in self.cr if c not in fl)
+        self.w = not w
+        return undo
+
+    def unmake(self, u):
+        self.b, self.w, self.cr, self.ep = u
+
+    def legal(self):
+        out = []
+        for m in self.pseudo():
+            u = self.make(m)
+            k = self.b.index("K" if not self.w else "k")
+            if not self.attacked(k, self.w):
+                out.append(m)
+            self.unmake(u)
+        return out
+
+    def fen(self):
+        rows = []
+        for r in range(7, -1, -1):
+            s, e = "", 0
+            for f in range(8):
+                pc = self.b[r * 8 + f]
+                if pc is None:
+                    e += 1
+                else:
+                    s += (str(e) if e else "") + pc
+                    e = 0
+            rows.append(s + (str(e) if e else ""))
+        ep = "-"
+        if self.ep is not None:  # only when an en-passant capture is pseudo-possible
+            f, r = self.ep % 8, (4 if self.w else 3)
+            if any(0 <= f + d < 8 and self.b[r * 8 + f + d] == ("P" if self.w else "p") for d in (-1, 1)):
+                ep = "abcdefgh"[f] + str(self.ep // 8 + 1)
+        return f"{'/'.join(rows)} {'w' if self.w else 'b'} {self.cr or '-'} {ep} 0 1"
+
+    def san(self, tok):
+        tok = tok.rstrip("+#!?")
+        legal = self.legal()
+        if tok in ("O-O", "O-O-O", "0-0", "0-0-0"):
+            k = 4 if self.w else 60
+            t = k + 2 if tok in ("O-O", "0-0") else k - 2
+            c = [m for m in legal if m[0] == k and m[1] == t and self.b[k].upper() == "K"]
+        else:
+            promo = None
+            if "=" in tok:
+                tok, promo = tok.split("=")
+            p = tok[0] if tok[0] in "NBRQK" else "P"
+            body = tok[1:] if p != "P" else tok
+            body = body.replace("x", "")
+            dst = (int(body[-1]) - 1) * 8 + "abcdefgh".index(body[-2])
+            dis = body[:-2]
+            c = []
+            for m in legal:
+                pc = self.b[m[0]].upper()
+                if pc != p or m[1] != dst or (m[2] or None) != (promo or None):
+                    continue
+                if any((ch in "abcdefgh" and m[0] % 8 != "abcdefgh".index(ch)) or
+                       (ch in "12345678" and m[0] // 8 != int(ch) - 1) for ch in dis):
+                    continue
+                c.append(m)
+        if len(c) != 1:
+            raise ValueError(f"SAN {tok}: {len(c)} matches in {self.fen()}")
+        return c[0]
+
+
+EXCLUDE = ("stockfish", "clover", "rustfish", "rustduck")
+
+
+def pgn_games(paths):
+    import re
+    seen = set()
+    for path in paths:
+        txt = open(path, encoding="latin-1").read().replace("\r", "")
+        for g in re.split(r"\n\n(?=\[Event)", txt):
+            tags = dict(re.findall(r'\[(\w+) "([^"]*)"\]', g))
+            key = tuple(tags.get(k) for k in ("White", "Black", "Date", "Round"))
+            if key in seen or "FEN" in tags:
+                continue
+            seen.add(key)
+            body = re.sub(r"\{[^}]*\}|\([^)]*\)|\$\d+", " ", g.split("\n\n", 1)[1] if "\n\n" in g else "")
+            toks = [t for t in body.split() if not re.match(r"^\d+\.+$|^(1-0|0-1|1/2-1/2|\*)$", t)]
+            toks = [re.sub(r"^\d+\.+", "", t) for t in toks]
+            yield tags, [t for t in toks if t]
+
+
+def cmd_pgn(a):
+    """Engine-game PGNs -> positions TSV (gid, fen, stm result, 0, phase).
+    Skips games with an excluded engine or a non-decisive-tag result, the
+    first --skip-plies plies (opening book), and samples up to --per-game
+    positions evenly over the rest of the game."""
+    rng = random.Random(a.seed)
+    rows, gid, bad, excl = [], 0, 0, 0
+    for tags, toks in pgn_games(a.pgn):
+        names = (tags.get("White", "") + " " + tags.get("Black", "")).lower()
+        if any(e in names for e in EXCLUDE):
+            excl += 1
+            continue
+        if tags.get("Date", "")[:4] < a.min_year:
+            continue
+        res = {"1-0": 1.0, "0-1": 0.0, "1/2-1/2": 0.5}.get(tags.get("Result"))
+        if res is None:
+            continue
+        b, fens = Board(), []
+        try:
+            for t in toks:
+                fens.append((b.fen(), b.w))
+                b.make(b.san(t))
+        except (ValueError, IndexError) as e:
+            bad += 1
+            print("skip game:", e, file=sys.stderr)
+            continue
+        cand = fens[a.skip_plies:]
+        if not cand:
+            continue
+        if len(cand) > a.per_game:
+            off = rng.random()
+            cand = [cand[int((i + off) * len(cand) / a.per_game)] for i in range(a.per_game)]
+        gid += 1
+        for fen, white in cand:
+            rows.append(f"{gid}\t{fen}\t{res if white else 1.0 - res}\t0\t{phase_of(fen)}")
+        if a.max_games and gid >= a.max_games:
+            break
+    with open(a.out, "w") as o:
+        o.write("\n".join(rows) + "\n")
+    print(f"{len(rows)} positions, {gid} games ({excl} excluded by engine, {bad} unparsable)")
+
+
 def read_pos(path):
     out = []
     for line in open(path):
@@ -104,6 +339,23 @@ def cmd_peer(a):
     vals = [l.strip() for l in out.splitlines() if l.strip().lstrip("-").isdigit()]
     assert len(vals) == len(pos), (len(vals), len(pos))
     open(a.out, "w").write("\n".join(vals) + "\n")
+
+
+def cmd_sfeval(a):
+    """Stockfish's own static eval (`eval`): the raw NNUE line, side to move,
+    internal units. Result-based metrics only (SF can't be judged vs itself)."""
+    pos = read_pos(a.pos)
+    cmds = "".join(f"position fen {p[1]}\neval\n" for p in pos) + "quit\n"
+    out = subprocess.run([a.engine], input=cmds, capture_output=True, text=True).stdout
+    vals, cur = [], "0"  # in-check positions print no NNUE line ("none (in check)"): 0, not quiet anyway
+    for l in out.splitlines():
+        if l.startswith("NNUE evaluation") and "internal units" in l:
+            cur = l.split()[2]
+        elif l.startswith("Final evaluation"):
+            vals.append(cur)
+            cur = "0"
+    assert len(vals) == len(pos), (len(vals), len(pos))
+    open(a.out, "w").write("\n".join(str(int(v)) for v in vals) + "\n")
 
 
 def cmd_sf(a):
@@ -264,6 +516,14 @@ def cmd_analyze(a):
               ("endgame (<8)", lambda r: r[4] < 8)]
     bands = [("|T80 cp|<150", lambda r: abs(r[3]) < 150), ("|T80 cp| 150-400", lambda r: 150 <= abs(r[3]) < 400),
              ("|T80 cp|>=400", lambda r: abs(r[3]) >= 400)]
+    if a.sf and not any(r[3] for r in rows):
+        # No stored score (PGN source): band by the Stockfish label, labelled rows only.
+        sfc = {(p[0], p[1]): int(v.split()[0]) for p, v in zip(read_pos(a.sf_pos), open(a.sf))}
+        bc = lambda r: abs(sfc.get((r[0], r[1]), 10 ** 6))
+        bands = [("|SF cp|<150", lambda r: bc(r) < 150), ("|SF cp| 150-400", lambda r: 150 <= bc(r) < 400),
+                 ("|SF cp|>=400", lambda r: 400 <= bc(r) < 10 ** 6)]
+    elif not any(r[3] for r in rows):
+        bands = []
     for mname, st in (("log-loss", stat_ll), ("Brier", stat_br)):
         for sname, flt in [("all", lambda r: True)] + phases + bands:
             sub = [r for r in test if flt(r)]
@@ -271,7 +531,7 @@ def cmd_analyze(a):
                 continue
             print(f"{mname + ' ' + sname:28s} | " + fmt(boot(by_game(sub), st, a.reps)))
 
-    if not a.sf:
+    if not a.sf or a.result_only:
         return
     # Reference subset: (gid, fen) -> (cp, E) from Stockfish.
     sfpos = read_pos(a.sf_pos)
@@ -335,7 +595,7 @@ def main():
     sp = ap.add_subparsers(dest="cmd", required=True)
     s = sp.add_parser("sample"); s.add_argument("--records", required=True); s.add_argument("--out", required=True)
     s.add_argument("--blocks", type=int, default=6); s.add_argument("--per-block", type=int, default=20000)
-    for n in ("rustfish", "peer"):
+    for n in ("rustfish", "peer", "sfeval"):
         s = sp.add_parser(n)
         s.add_argument("--engine", required=True); s.add_argument("--pos", required=True); s.add_argument("--out", required=True)
     s = sp.add_parser("sf")
@@ -347,8 +607,13 @@ def main():
     s.add_argument("--name-a", default="rustfish"); s.add_argument("--name-b", default="clover")
     s.add_argument("--reps", type=int, default=200); s.add_argument("--min-gap", type=int, default=25)
     s.add_argument("--max-test", type=int, default=0)
+    s.add_argument("--result-only", action="store_true", help="only (a); use when B is Stockfish's own static eval")
+    s = sp.add_parser("pgn"); s.add_argument("--pgn", nargs="+", required=True); s.add_argument("--out", required=True)
+    s.add_argument("--per-game", type=int, default=8); s.add_argument("--skip-plies", type=int, default=16)
+    s.add_argument("--min-year", default="2025"); s.add_argument("--max-games", type=int, default=0)
+    s.add_argument("--seed", type=int, default=1)
     a = ap.parse_args()
-    {"sample": cmd_sample, "rustfish": cmd_rustfish, "peer": cmd_peer, "sf": cmd_sf, "analyze": cmd_analyze}[a.cmd](a)
+    {"sfeval": cmd_sfeval, "pgn": cmd_pgn, "sample": cmd_sample, "rustfish": cmd_rustfish, "peer": cmd_peer, "sf": cmd_sf, "analyze": cmd_analyze}[a.cmd](a)
 
 
 if __name__ == "__main__":
