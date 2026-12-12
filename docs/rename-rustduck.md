@@ -47,8 +47,8 @@ record of how it was done.
   `bin/rustfish-<sha>-native` and to engine trees built before the rename (binary `rustfish`)
   were kept, because those are the real file names. The syzygy test default in `src/syzygy.rs`
   now points at `~/rustduck-data/syzygy` too (release-docs branch, test-only).
-- Dokku app `rustfish-bot` and the Lichess account `RustfishBot` still use the old name (owner
-  decision pending). The dashboard app is now `rustduck-dash` (renamed 12 Dec, served at
+- The Lichess account is already `rustduck`. Only the Dokku app `rustfish-bot` (server-side, not
+  public) keeps the old name (owner decision pending). The dashboard app is now `rustduck-dash` (renamed 12 Dec, served at
   `rustduck-dash.dev.duk.im`; the old `rustfish-dash.dev.duk.im` address still reaches it).
 - The queue's git identity `rustfish-queue` (commits on `queue-state`).
 - Internal JSON keys: `rustfish_sha` (peer-match results), `rustfish_nps_*` and
@@ -119,7 +119,6 @@ takes the old name):
 
 ## Owner decisions still open
 
-- Rename the Lichess account `RustfishBot` (Lichess allows only case changes, so this
-  means a new bot account) and the Dokku app `rustfish-bot`? (The dashboard app and URL are
+- Rename the Dokku app `rustfish-bot` (server-side only; the Lichess account is already `rustduck`)? (The dashboard app and URL are
   already `rustduck-dash`.)
 - Remove the `RUSTFISH_*` env var aliases and the `--rustfish` gauntlet flags after 1.0?
