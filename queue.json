@@ -1,11 +1,6 @@
 {
   "pending": [
     {
-      "branch": "nnue-h1536-g18recipe",
-      "mode": "stcm",
-      "front": true
-    },
-    {
       "branch": "tm-first-search-bonus",
       "mode": "ltc",
       "passed_over": 3
@@ -24,7 +19,17 @@
       "mode": "stcm"
     }
   ],
-  "current": null,
+  "current": {
+    "branch": "nnue-h1536-g18recipe",
+    "mode": "stcm",
+    "front": true,
+    "test_id": "q-nnue-h1536-g18recipe-1212-0144",
+    "sha": "ecd68ce737d2d7b3cfb1c64a6e6b24bea08b343b",
+    "base_sha": "06b2e6f5009b3009305584e646514e271f70f250",
+    "started": "2026-12-12T01:44:41Z",
+    "bench": 153537,
+    "evalhash": "248c85c4a1cc6558"
+  },
   "check_base": "81d45b8f674d77e1e50d3f8d29d8462f25043ab8",
   "merges_since_check": 4,
   "merges_since_ladder": 4,
