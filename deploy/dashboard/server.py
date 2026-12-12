@@ -246,7 +246,7 @@ class Cache:
             ent = self.entries.get(url)
         if ent and now - ent["at"] < ttl:
             return ent["data"], ent["at"] if ent["data"] is not None else None, ent.get("error")
-        headers = dict(headers or {"User-Agent": "rustfish-dashboard",
+        headers = dict(headers or {"User-Agent": "rustduck-dashboard",
                                    "Accept": "application/vnd.github+json"})
         if ent and ent.get("etag"):
             headers["If-None-Match"] = ent["etag"]
@@ -335,6 +335,9 @@ def is_net_row(branch, mode):
                                   and not branch.startswith("nnue-scale"))  # eval-scale tests, not nets
 
 
+POST_MERGE_FAIL = {"rejected", "H0", "regression-alert", "check-failed", "reverted"}
+
+
 def build_net_gates(qlog, queue, experiments, v1_branches):
     """Every net branch's latest queue status joined with its training record.
 
@@ -356,6 +359,10 @@ def build_net_gates(qlog, queue, experiments, v1_branches):
             continue
         when = parse_when(r.get("logged_at"))
         g = gates.setdefault(b, {"branch": b, "first_at": when})
+        # A merged net stays "merged" through its post-merge check (queued,
+        # removed, inconclusive); only a failed check changes what is shown.
+        if g.get("outcome") == "merged" and r.get("outcome") not in POST_MERGE_FAIL:
+            continue
         g.update(mode=r.get("mode"), outcome=r.get("outcome"), when=when,
                  sha=(r.get("sha") or "")[:7] or g.get("sha"), test_id=r.get("test_id") or g.get("test_id"))
         if r.get("outcome") != "dispatched":
@@ -578,7 +585,8 @@ def build_status():
                 "name": e["branch"], "elo": e["elo"], "ci": e["ci"], "when": e["when"],
                 "games": e["games"], "mode": e["mode"], "tc": e["tc"],
                 "how": "speedup, bench identical (no Elo)" if e["mode"] == "speedup"
-                       else {"net-gate": "net gate"}.get(e["mode"], f"{e['mode']} gate")
+                       else {"net-gate": "net test", "stc": "gain test", "stcm": "gain test", "nonreg": "no-regression test",
+                             "ltc": "gain test", "ltc-gainer": "gain test"}.get(e["mode"], f"{e['mode']} test")
                        + (f" at {e['tc']}" if e["tc"] else ""), "certain": True}
     merged = sorted(merged.values(), key=lambda m: m["when"] or "")
 
@@ -792,7 +800,7 @@ TTL_LICHESS = 300
 LICHESS_SPEEDS = ("bullet", "blitz", "rapid", "classical")
 LICHESS_GAMES = 10
 LICHESS_HISTORY_POINTS = 60  # last N rating-history points per speed, for the sparklines
-LICHESS_UA = "rustfish-dashboard/1.0 (+https://github.com/dukky/rustduck; status page for the rustduck bot)"
+LICHESS_UA = "rustduck-dashboard/1.0 (+https://github.com/dukky/rustduck; status page for the rustduck bot)"
 LICHESS_LOCK = threading.Lock()  # one refresh at a time, so requests share fetches
 
 
@@ -908,7 +916,7 @@ def build_lichess(user=None, cache=None):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "rustfish-dash"
+    server_version = "rustduck-dash"
 
     def do_GET(self):
         path = self.path.split("?", 1)[0]

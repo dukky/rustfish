@@ -120,7 +120,7 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(len(r["games"]), 3)
         self.assertEqual(len(calls), 4)
         hdr = {k.lower(): v for k, v in calls[0][1].items()}
-        self.assertIn("rustfish-dashboard", hdr["user-agent"])
+        self.assertIn("rustduck-dashboard", hdr["user-agent"])
         games_hdr = {k.lower(): v for u, h in calls if "/api/games/user/" in u for k, v in h.items()}
         self.assertEqual(games_hdr["accept"], "application/x-ndjson")
         self.assertIn("max=10", next(u for u, _ in calls if "/api/games/user/" in u))

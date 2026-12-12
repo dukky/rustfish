@@ -54,6 +54,12 @@ class NetRecordsTest(unittest.TestCase):
         ng = server.build_net_gates(qlog, {}, [{"id": "x", "branch": "nnue-x", "gate_status": "rejected"}], set())
         self.assertEqual(ng["v2"][0]["status"], "rejected")
 
+    def test_merged_net_survives_post_merge_check_rows(self):
+        qlog = [{"branch": "nnue-y", "mode": "stcm", "outcome": "merged", "elo": 11.9, "logged_at": "2026-12-12T02:00:00Z"},
+                {"branch": "nnue-y", "mode": "verify", "outcome": "removed", "logged_at": "2026-12-12T10:30:00Z"}]
+        r = server.build_net_gates(qlog, {}, [{"id": "y", "branch": "nnue-y"}], set())["v2"][0]
+        self.assertEqual((r["status"], r["elo"]), ("merged", 11.9))
+
 
 class RunnerUsageTest(unittest.TestCase):
     def test_grouping(self):

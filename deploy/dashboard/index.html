@@ -46,7 +46,12 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: v
 .grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
 .grid > .card { margin-top: 0; }
 .row2 { margin-top: 16px; }
-.tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-top: 16px; }
+.tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 16px; }
+.intro { color: var(--text-2); font-size: 14.5px; margin: 6px 0 0; max-width: 760px; }
+.method { color: var(--text-2); font-size: 13px; margin: 0 0 10px; }
+.range-btns { display: inline-flex; gap: 6px; margin-left: auto; }
+.range-btns button { font: inherit; font-size: 12.5px; color: var(--text-2); background: none; border: 1px solid var(--border); border-radius: 6px; padding: 2px 9px; cursor: pointer; }
+.range-btns button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
 .tile { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
 .tile .label { font-size: 13px; color: var(--text-2); }
 .tile .big { font-size: 34px; font-weight: 650; letter-spacing: -.02em; font-variant-numeric: tabular-nums; line-height: 1.15; margin: 4px 0 2px; }
@@ -57,8 +62,7 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: v
 .targets .t { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .targets .t b { font-weight: 650; }
 .targets .src { flex-basis: 100%; color: var(--muted); font-size: 12.5px; }
-@media (max-width: 900px) { .tiles { grid-template-columns: 1fr 1fr; } }
-@media (max-width: 520px) { .tiles { grid-template-columns: 1fr; } .tile .big { font-size: 28px; } }
+@media (max-width: 760px) { .tiles { grid-template-columns: 1fr; gap: 10px; } .tile .big { font-size: 28px; } }
 .banner { margin-top: 16px; padding: 10px 14px; border-radius: 8px; background: var(--warn-bg); color: var(--warn); font-size: 14px; display: none; }
 .banner.on { display: block; }
 .mono { font-family: var(--mono); font-size: 13px; }
@@ -152,49 +156,44 @@ details summary { cursor: pointer; color: var(--text-2); font-size: 13px; }
     <h1>Rustduck progress</h1>
     <div class="meta" id="updated">loading...</div>
   </header>
+  <p class="intro">Rustduck is a UCI chess engine written in Rust with no dependencies, using an NNUE evaluation.
+    This page follows its development live: measured strength, the change being tested now, and recent results.
+    Source, downloads and documentation: <a href="https://github.com/dukky/rustduck">github.com/dukky/rustduck</a>.</p>
   <div class="banner" id="banner"></div>
 
   <section class="tiles" id="tiles"></section>
-  <section class="targets" id="targets"></section>
 
   <section class="card">
-    <h2>Strength over time (CCRL Blitz, 120+1)</h2>
-    <div id="estimate"></div>
-    <div class="legend"><span>rating</span><span class="l-ci">95% CI</span><span class="l-partial">partial run (hollow, CI bar)</span><span class="l-target">CCRL goals</span><span class="l-change">change merged</span></div>
+    <div style="display:flex;align-items:baseline;flex-wrap:wrap;gap:8px"><h2>Strength over time</h2>
+      <span class="range-btns" role="group" aria-label="Time range"><button type="button" data-range="all" aria-pressed="true">All</button><button type="button" data-range="28">Last 4 weeks</button></span></div>
+    <p class="method" id="method"></p>
+    <div class="legend"><span>ladder rating</span><span class="l-ci">95% interval</span><span class="l-partial">partial run</span><span class="l-target">CCRL list goals</span><span class="l-change">change merged</span></div>
     <div class="chart-wrap" id="chart"></div>
+    <div id="estimate"></div>
     <details style="margin-top:10px"><summary>Ladder runs as a table</summary><div class="scroll" id="ladder-table"></div></details>
   </section>
 
-  <h3 class="section-title">In flight</h3>
+  <h3 class="section-title">Being tested now</h3>
   <div class="grid row2">
     <section class="card" id="inflight"><h2>Now testing</h2><div class="empty">loading...</div></section>
     <section class="card"><h2>Up next (merge queue)</h2><div id="pending" class="empty">loading...</div></section>
   </div>
-  <section class="card" id="runners-card">
-    <h2>CI runners</h2>
-    <div id="runners" class="empty">loading...</div>
-  </section>
-  <section class="card" id="machines-card" style="display:none">
-    <h2>Training machines</h2>
-    <div id="machines"></div>
-  </section>
 
-  <h3 class="section-title">Nets</h3>
+  <h3 class="section-title">Results</h3>
+  <section class="card"><h2>Recent test results</h2><div class="scroll" id="outcomes"></div></section>
+  <section class="card"><h2>Accepted changes (all time)</h2><div id="gains"></div></section>
+
+  <h3 class="section-title">Neural networks</h3>
   <section class="card">
-    <h2>NNUE generations</h2>
+    <h2>NNUE nets</h2>
     <div class="scroll" id="generations"></div>
     <div class="note" id="generations-note"></div>
-    <details style="margin-top:12px"><summary>v1 history (superseded, see <a id="v1-audit" href="https://github.com/dukky/rustduck/blob/main/docs/nnue-experiments.md#audit-of-the-v1-chain-2026-11-06">audit</a>)</summary>
+    <details style="margin-top:12px"><summary>Older nets from the first training pipeline (Oct-Nov 2026; see the <a id="v1-audit" href="https://github.com/dukky/rustduck/blob/main/docs/nnue-experiments.md#audit-of-the-v1-chain-2026-11-06">audit</a>)</summary>
       <div class="scroll" id="nets" style="margin-top:8px"></div>
       <div class="note" id="nets-note"></div>
       <div class="scroll" id="net-gates-v1" style="margin-top:12px"></div>
     </details>
   </section>
-
-  <h3 class="section-title">Results</h3>
-  <section class="card"><h2>Recent outcomes</h2><div class="scroll" id="outcomes"></div></section>
-  <section class="card"><h2>Gate Elo from accepted changes</h2><div id="gains"></div></section>
-  <section class="card"><h2>Recent commits on main</h2><div class="scroll" id="commits"></div></section>
 
   <h3 class="section-title">Elsewhere</h3>
   <section class="card">
@@ -206,6 +205,17 @@ details summary { cursor: pointer; color: var(--text-2); font-size: 13px; }
     <div class="meta" id="plan-meta" style="margin-bottom:8px"></div>
     <div id="plan-wrap" class="clamp"><div class="md" id="plan"><span class="empty">loading plan.md...</span></div></div>
     <button class="more-btn" id="plan-more" type="button">Show the full plan</button>
+  </section>
+
+  <h3 class="section-title">Infrastructure</h3>
+  <section class="card"><h2>Recent commits on main</h2><div class="scroll" id="commits"></div></section>
+  <section class="card" id="runners-card">
+    <h2>GitHub Actions runners</h2>
+    <div id="runners" class="empty">loading...</div>
+  </section>
+  <section class="card" id="machines-card" style="display:none">
+    <h2>Training machines</h2>
+    <div id="machines"></div>
   </section>
   <p class="note" id="footer"></p>
 </main>
@@ -239,9 +249,10 @@ const OUTCOME = {
   ladder: ["ladder", "b-accent"], invalid: ["invalid", "b-neutral"], "burst-done": ["burst done", "b-accent"],
 };
 const badge = (k) => { const [t, c] = OUTCOME[k] || [k || "unknown", "b-neutral"]; return `<span class="badge ${c}">${esc(t)}</span>`; };
-const MODE = {stc: "STC gainer (10+0.1)", nonreg: "non-regression (10+0.1)", "ltc-gainer": "LTC gainer (60+0.6)",
-  "ltc-check": "LTC check (60+0.6)", speedup: "speedup (bench identical)", "net-gate": "net gate (5+0.05)",
-  ladder: "CCRL ladder (120+1)", datagen: "datagen (background lane)", "datagen-burst": "datagen burst (foreground)"};
+const MODE = {stc: "gain test, 10+0.1", stcm: "gain test, 10+0.1", nonreg: "no-regression test, 10+0.1",
+  ltc: "gain test, 60+0.6", "ltc-gainer": "gain test, 60+0.6", "ltc-check": "check, 60+0.6", verify: "check after merge, 60+0.6",
+  speedup: "speed only (same search)", "net-gate": "net test, 5+0.05",
+  ladder: "strength ladder, 120+1", datagen: "training-data generation", "datagen-burst": "training-data generation"};
 const modeName = (m) => MODE[m] || m || "–";
 
 // Long lists show their first rows; the rest carry class "extra" and stay
@@ -261,29 +272,29 @@ document.addEventListener("click", (e) => {
   if (window.STATUS) renderLists(window.STATUS);
 });
 
+// Headline tiles: measured strength, where that number would sit on the CCRL
+// list, and the next goal. Each figure appears once on the page.
+const SELF_TESTED = "self-tested, CCRL Blitz scale; not an official CCRL rating";
 function renderTiles(s) {
   const st = s.strength;
   const c = (st && st.measured) || s.current;
-  const target = s.target;
+  const target = s.target, ct = s.ccrl_targets;
   if (!c) {
-    $("tiles").innerHTML = `<div class="tile"><div class="label">Measured strength</div><div class="big">–</div><div class="sub">no ladder data</div></div>`;
+    $("tiles").innerHTML = `<div class="tile"><div class="label">Strength</div><div class="big">–</div><div class="sub">no ladder data</div></div>`;
     return;
   }
-  const est = st && st.estimated;
-  const fromFirst = s.ladder && s.ladder.length
-    ? 100 * (c.rating - s.ladder[0].rating) / (target.rating - s.ladder[0].rating) : null;
+  const rank = ct ? approxRank(ct, c.rating) : null;
+  const gap = target.rating - c.rating;
   $("tiles").innerHTML = `
-    <div class="tile"><div class="label">Measured strength</div>
+    <div class="tile"><div class="label">Strength (${esc(SELF_TESTED)})</div>
       <div class="big">${fmt(c.rating)}</div>
-      <div class="sub">official ladder · 95% CI ${fmt(c.ci?.[0])}–${fmt(c.ci?.[1])}${c.ci_method && c.ci_method !== "binomial" ? ` <span title="pentanomial game noise plus the anchors' own CCRL errors; earlier ladders show the wider binomial CI">(pairs + anchor ±)</span>` : ""} · main <a class="mono" href="${ghRepo()}/commit/${esc(c.sha)}">${esc(c.sha)}</a> · <a href="${esc(c.url)}">${ago(c.when)}</a></div></div>
-    <div class="tile est"><div class="label">Estimated strength</div>
-      <div class="big">${est ? fmt(est.rating) : "–"}</div>
-      <div class="sub">unofficial · ${est ? (est.components.length
-        ? `${signed(est.delta)} Elo from ${est.components.length} queue merge${est.components.length === 1 ? "" : "s"} since the ladder`
-        : "no queue merges since the ladder") : "no measured baseline"}</div></div>
-    <div class="tile"><div class="label">Next goal${target.name ? ": " + esc(target.name) : ""}</div><div class="big">${fmt(target.rating)}</div><div class="sub">${esc(target.label)}${target.reached && target.reached.length ? " · reached: " + target.reached.map(esc).join(", ") : ""}</div></div>
-    <div class="tile"><div class="label">Gap to next goal</div><div class="big">${fmt(target.rating - c.rating)}</div>
-      <div class="sub">from measured${est && est.rating !== c.rating ? ` · ${fmt(target.rating - est.rating)} from estimated` : ""}${fromFirst != null ? ` · ${fmt(fromFirst)}% of the way from the first ladder (${fmt(s.ladder[0].rating)})` : ""}</div></div>`;
+      <div class="sub">95% interval ${fmt(c.ci?.[0])}–${fmt(c.ci?.[1])} · last ladder <a href="${esc(c.url)}">${ago(c.when)}</a> on <a class="mono" href="${ghRepo()}/commit/${esc(c.sha)}">${esc(c.sha)}</a></div></div>
+    <div class="tile"><div class="label">Comparable place on the CCRL Blitz list</div>
+      <div class="big">${rank ? esc(rank.text) : "–"}</div>
+      <div class="sub">where ${fmt(c.rating)} would fall among single-CPU engines (best versions), interpolated from a few list points; Rustduck is not listed</div></div>
+    <div class="tile"><div class="label">Next goal${target.name ? ": " + esc(target.name) : ""}</div>
+      <div class="big">${fmt(target.rating)}</div>
+      <div class="sub">${gap > 0 ? `${fmt(gap)} to go` : "reached"}${target.reached && target.reached.length ? ` · reached: ${target.reached.map(esc).join(", ")}` : ""}</div></div>`;
 }
 
 // Coarse rank on the CCRL list: interpolate between the (rating, rank) pairs
@@ -300,30 +311,25 @@ function approxRank(ct, rating) {
   }
   return null;
 }
-function renderTargets(s) {
-  const ct = s.ccrl_targets, st = s.strength, c = (st && st.measured) || s.current;
-  if (!ct || !c) { $("targets").style.display = "none"; return; }
-  $("targets").style.display = "";
-  const rank = approxRank(ct, c.rating);
-  const sf = (ct.reference || []).find((r) => r.rank === 1);
-  $("targets").innerHTML = `<span class="t">Now <b>${fmt(c.rating)}</b>${rank ? ` · rank ${esc(rank.text)}` : ""}</span>` +
-    ct.targets.map((t) => { const gap = t.rating - c.rating;
-      return `<span class="t" title="${esc(t.note || "")}">${esc(t.name)}: <b>${fmt(t.rating)}</b>${t.rank ? ` (#${t.rank})` : ""} · <span style="color:${gap > 0 ? "var(--text-2)" : "var(--good)"}">${gap > 0 ? `${fmt(gap)} to go` : "reached"}</span></span>`; }).join("") +
-    (sf ? `<span class="t meta">${esc(sf.name)} ${fmt(sf.rating)} (#1, out of scope)</span>` : "") +
-    `<span class="src">Thresholds from the <a href="${esc(ct.url)}">CCRL Blitz list</a> (single-CPU, best versions, computed ${esc(ct.computed || "?")}${ct.fetched ? `, fetched ${esc(ct.fetched)}` : ""}) via <a class="mono" href="${ghRepo()}/blob/main/scripts/ccrl-targets.json">scripts/ccrl-targets.json</a>${ct.fallback ? " (file unavailable, built-in copy)" : ""}. Rank is interpolated between those points.</span>`;
+// One-line method note under the chart heading, plus the source of the goals.
+function renderMethod(s) {
+  const pts = s.ladder || [], last = pts[pts.length - 1], ct = s.ccrl_targets;
+  const n = last && last.anchors ? last.anchors.length : 11;
+  $("method").innerHTML = `Our own measurement, not an official CCRL rating (Rustduck has not been tested or listed by CCRL): ` +
+    `each ladder plays ~${fmt(last && last.games || 440)} games at 120+1 against ${fmt(n)} engines with published ` +
+    `<a href="${esc(ct && ct.url || "https://computerchess.org.uk/ccrl/404/")}">CCRL Blitz</a> ratings and fits one rating on that scale. ` +
+    `Goals are places on the CCRL Blitz single-CPU list (<a class="mono" href="${ghRepo()}/blob/main/scripts/ccrl-targets.json">ccrl-targets.json</a>). ` +
+    `Hover or tap a point for details.`;
 }
 
 function renderEstimate(s) {
   const st = s.strength, est = st && st.estimated, m = st && st.measured;
-  if (!est || !m) { $("estimate").innerHTML = ""; return; }
+  if (!est || !m || !est.components.length) { $("estimate").innerHTML = ""; return; }
   const rows = est.components.slice().reverse().map((c) =>
     `<tr><td class="mono">${esc(c.branch)}</td><td class="num">${signed(c.elo)}</td><td class="num">${fmt(c.games)}</td><td class="meta">${shortDate(c.when)}</td></tr>`).join("");
-  const pts = s.ladder || [], prev = pts.length > 1 ? pts[pts.length - 2] : null;
-  $("estimate").innerHTML = `<div style="margin-bottom:10px">Last ladder <b>${fmt(m.rating)}</b> <span class="meta">[${fmt(m.ci?.[0])}, ${fmt(m.ci?.[1])}] on <span class="mono">${esc(m.sha)}</span>, ${ago(m.when)}${prev ? `; ${signed(m.rating - prev.rating, 0)} vs the run before` : ""}</span>. ` +
-    (est.components.length
-      ? `Estimated <b>${fmt(est.rating)}</b> <span class="meta">(${signed(est.delta)} gate Elo from ${est.components.length} queue merge${est.components.length === 1 ? "" : "s"} since; not an official rating)</span>.`
-      : `<span class="meta">No Elo-gated merges since, so the estimate equals the measured rating.</span>`) + `</div>` +
-    (rows ? `<details style="margin-bottom:10px"><summary>Merged since the last ladder (${est.components.length})</summary><div class="scroll"><table><thead><tr><th>Branch</th><th class="num">Gate Elo</th><th class="num">Games</th><th>When</th></tr></thead><tbody>${rows}</tbody></table></div></details>` : "");
+  $("estimate").innerHTML = `<details style="margin-top:10px"><summary>${est.components.length} change${est.components.length === 1 ? "" : "s"} merged since the last ladder (${signed(est.delta)} Elo in self-play tests)</summary>` +
+    `<div class="note">Self-play gains usually show on the ladder at a fraction of their test Elo; the next ladder measures them.</div>` +
+    `<div class="scroll"><table><thead><tr><th>Change</th><th class="num">Test Elo</th><th class="num">Games</th><th>When</th></tr></thead><tbody>${rows}</tbody></table></div></details>`;
 }
 
 const NET_BADGE = {merged: "b-good", "in queue": "b-accent", datagen: "b-warn", rejected: "b-bad", "check-failed": "b-bad"};
@@ -350,7 +356,7 @@ function renderNets(s) {
         <td>${gate}</td>
         <td><span class="badge ${NET_BADGE[v] || "b-neutral"}">${esc(v)}</span></td></tr>`;
     }).join("") + `</tbody></table>`;
-  $("nets-note").innerHTML = `From <span class="mono">net/chain.json</span> on <span class="mono">${esc(s.net_chain.ref || "?")}</span>. Gate Elo is the merge-queue SPRT against the previous net, not a CCRL rating.`;
+  $("nets-note").innerHTML = `From <span class="mono">net/chain.json</span>. Gate Elo is a game test against the previous net, not a rating.`;
 }
 
 const GATE_STATUS = {
@@ -421,7 +427,7 @@ function renderGenerations(s) {
       (r.when && now - Date.parse(r.when) < GEN_SHOWN) || (firstOfGen && !mergedGens.has(k) && k !== "other");
   });
   // Shown rows first (in table order), then the rest; the rest is the "extra".
-  const order = rows.map((r, i) => i).sort((a, b) => (keyRow[b] - keyRow[a]) || (a - b));
+  const order = rows.map((r, i) => i).sort((a, b) => (!!rows[b].current - !!rows[a].current) || (keyRow[b] - keyRow[a]) || (a - b));
   const nShown = keyRow.filter(Boolean).length;
   const shown = EXPANDED.gens ? rows.map((r, i) => i) : order;
   let lastGen = null;
@@ -432,37 +438,28 @@ function renderGenerations(s) {
     lastGen = k;
     const name = `<b class="mono">${esc(r.name)}</b>${r.current ? ` <span class="badge b-good">on main</span>` : ""}` +
       `<div class="meta hide-sm">${r.branch && !r.local ? netBranchLink(r.branch) : r.local ? "local only" : ""}</div>` +
-      (r.training_record ? "" : `<span class="badge b-warn" title="No row for this branch in net/experiments.jsonl">no training record</span>`) +
-      `<div class="meta show-sm">${k !== "other" ? esc(k) + " · " : ""}${shapeText(r)}</div>` +
-      (recipeText(r) ? `<div class="meta mono recipe">${recipeText(r)}</div>` : "");
-    const pool = r.pool != null ? `${shortNum(r.pool)}${r.train_data ? `<div class="meta">${esc(r.train_data.replace(/\.bin$/, ""))}</div>` : ""}` : "–";
-    // Every number names its set: record best_scale (all sets), else legacy val.bin / val17x2.
-    const sets = r.best_scale ? Object.entries(r.best_scale) : [["val.bin", r.best_scale_val], ["val17x2", r.best_scale_val17x2]].filter(([, v]) => v != null);
-    if (r.best_scale && r.best_scale_set) sets.sort(([a], [b]) => (b === r.best_scale_set) - (a === r.best_scale_set));
-    const bs = sets.length
-      ? sets.slice(0, 2).map(([k, v], i) => `<div${i ? ' class="meta"' : ""} title="${esc(sets.map(([a, b]) => `${a} ${Number(b).toFixed(6)}`).join(", "))}">${Number(v).toFixed(6)} <span class="meta">${esc(k)}</span></div>`).join("")
-      : r.val_loss != null ? `<span class="meta" title="Raw val loss (no best-scale figure recorded)">raw ${Number(r.val_loss).toFixed(6)}</span>` : "–";
+      `<div class="meta show-sm">${k !== "other" ? esc(k) + " · " : ""}${shapeText(r)}</div>`;
+    // Training details (data, recipe, validation loss) go in the row's hover text.
+    const tipText = [r.train_data ? `Data: ${r.train_data}` : "", r.pool != null ? `${shortNum(r.pool)} positions per epoch` : "",
+      recipeText(r) ? `Recipe: ${recipeText(r).replace(/<[^>]+>/g, "")}` : "", r.notes || ""].filter(Boolean).join("\n");
     const elo = r.elo != null ? `${signed(r.elo)}${r.ci ? `<div class="meta">±${fmt((r.ci[1] - r.ci[0]) / 2, 1)}</div>` : ""}`
       : r.status === "testing" ? `<span class="meta">${r.run_url ? `<a href="${esc(r.run_url)}">running</a>` : "running"}</span>` : "–";
     const games = r.games != null ? fmt(r.games) : r.games_est != null ? `≈ ${fmt(r.games_est)}` : "";
     const diag = r.diag && r.diag.elo != null ? `<div class="meta" title="Diagnostic, not a gate">${esc(r.diag.mode || "diag")} ${signed(r.diag.elo)}</div>` : "";
-    const gate = `${elo}<div class="meta">${r.mode ? esc(r.mode) : ""}${games ? ` · ${games} g` : ""}</div>${diag}`;
-    const gateSm = `<div class="show-sm gate-sm">${gateBadge(r.status)} ${elo.replace(/<div.*$/, "")}${r.mode ? ` <span class="meta">${esc(r.mode)}</span>` : ""}${diag}</div>`;
+    const gate = `${elo}<div class="meta">${r.mode ? esc(modeName(r.mode)) : ""}${games ? ` · ${games} g` : ""}</div>${diag}`;
+    const gateSm = `<div class="show-sm gate-sm">${gateBadge(r.status)} ${elo.replace(/<div.*$/, "")}${r.mode ? ` <span class="meta">${esc(modeName(r.mode))}</span>` : ""}${diag}</div>`;
     const status = gateBadge(r.status) + (r.when ? `<div class="meta">${shortDate(r.when)}</div>` : "");
-    return `<tr${cls ? ` class="${cls}"` : ""} title="${esc(r.notes || "")}"><td class="hide-sm">${genCell}</td><td>${name}</td>
-      <td class="hide-sm mono" style="font-size:12.5px">${shapeText(r)}</td><td class="num hide-sm">${pool}</td>
-      <td class="num">${bs}${gateSm}</td><td class="num hide-sm">${gate}</td><td class="hide-sm">${status}</td></tr>`;
+    return `<tr${cls ? ` class="${cls}"` : ""} title="${esc(tipText)}"><td class="hide-sm">${genCell}</td><td>${name}${gateSm}</td>
+      <td class="hide-sm mono" style="font-size:12.5px;white-space:nowrap">${shapeText(r)}</td>
+      <td class="num hide-sm">${gate}</td><td class="hide-sm">${status}</td></tr>`;
   }).join("");
-  el.innerHTML = `<div class="${wrapClass("gens")}"><table><thead><tr><th class="hide-sm">Gen</th><th>Net</th><th class="hide-sm">Shape</th><th class="num hide-sm">Pool</th>
-    <th class="num" title="Loss at the loss-optimal output scale; each number names its validation set (hover for all sets)">Best-scale val<div class="meta hide-sm">set named per value</div><div class="meta show-sm">+ gate</div></th>
-    <th class="num hide-sm">Gate Elo</th><th class="hide-sm">Status</th></tr></thead><tbody>${body}</tbody></table></div>` +
+  el.innerHTML = `<div class="${wrapClass("gens")}"><table><thead><tr><th class="hide-sm">Gen</th><th>Net</th><th class="hide-sm">Shape</th>
+    <th class="num hide-sm">Test Elo vs main</th><th class="hide-sm">Status</th></tr></thead><tbody>${body}</tbody></table></div>` +
     moreButton("gens", rows.length, nShown, "nets");
-  const ng = s.net_gates || {};
-  const missing = rows.filter((r) => !r.training_record && !r.local).map((r) => r.name);
-  $("generations-note").innerHTML = `Shape: H = hidden width, out = output buckets, kb = king-bucket layout, threats = threat inputs. Pool = positions per epoch. ` +
-    `Gate status from the queue log (<span class="mono">log.jsonl</span> on <span class="mono">queue-state</span>), training data from <span class="mono">net/experiments.jsonl</span> on <span class="mono">${esc(ng.experiments_ref || "?")}</span>; hover a row for its notes.` +
-    (missing.length ? ` <b>No training record for ${missing.map(esc).join(", ")}</b> (add with <span class="mono">scripts/netloop.py record</span>); <span class="mono">*</span> marks shape read from the branch name.` : "") +
-    ` Gate Elo is the queue SPRT against the main of its day, not a CCRL rating.`;
+  $("generations-note").innerHTML = `Each row is a trained evaluation network, newest first; the highlighted row is the one in the engine now. ` +
+    `Shape: H = width of the first hidden layer, out = number of output buckets, kb = king-bucket layout. ` +
+    `Test Elo is a game test (SPRT) of the engine with this net against the engine on main at the time, not a rating. ` +
+    `Hover a row for its training data and recipe; full records in <a class="mono" href="${ghRepo()}/blob/main/net/experiments.jsonl">net/experiments.jsonl</a>.`;
 }
 
 const dur = (sec) => sec == null ? "–" : sec < 90 ? Math.round(sec) + " s" : sec < 5400 ? Math.round(sec / 60) + " min" : (sec / 3600).toFixed(1) + " h";
@@ -507,7 +504,7 @@ function renderRunners(s) {
   $("runners").className = "";
   $("runners").innerHTML = `
     <div style="display:flex;align-items:baseline;gap:12px;flex-wrap:wrap"><span style="font-size:24px;font-weight:650;font-variant-numeric:tabular-nums">${u.unknown_runs ? "≥ " : ""}${fmt(u.in_use)} / ${fmt(u.cap)}</span>
-      <span class="meta">jobs running${u.idle > 0 ? ` · <b style="color:var(--warn)">${fmt(u.idle)} idle</b>` : " · all busy"}${u.queued ? ` · ${fmt(u.queued)} waiting for a runner` : ""}</span></div>
+      <span class="meta">test jobs running${u.idle > 0 ? ` · <b style="color:var(--warn)">${fmt(u.idle)} idle</b>` : " · all busy"}${u.queued ? ` · ${fmt(u.queued)} waiting for a runner` : ""}</span></div>
     <div class="runbar" role="img" aria-label="${gs.map((g) => `${g.running} ${g.label}`).join(", ")} of ${u.cap} runners">${gs.map((g) => g.running ? `<div class="g-${esc(g.key)}" style="width:${100 * Math.min(g.running, u.cap) / u.cap}%"></div>` : "").join("")}</div>
     <div class="rgroups">${gs.map((g) => `<div class="rg"><span class="legend" style="display:inline;margin:0"><span class="l-${esc(g.key)}">${esc(g.label)}</span></span> <b>${fmt(g.running)}</b>${g.queued ? ` <span class="meta">+${fmt(g.queued)} waiting</span>` : ""}
       ${g.runs.map((r) => `<div class="meta"><a href="${esc(r.url)}">${esc(r.title)}</a>: ${r.running == null ? "jobs unknown" : `${fmt(r.running)} running${r.queued ? `, ${fmt(r.queued)} waiting` : ""}`}</div>`).join("")}</div>`).join("")}</div>
@@ -559,7 +556,7 @@ function renderLichess(L) {
         <td class="meta hide-sm" style="white-space:nowrap">${ago(x.when)}</td></tr>`; }).join("") + `</tbody></table></div>`
     : L.games == null ? `<div class="empty">Recent games unavailable.</div>` : `<div class="empty">No games yet.</div>`;
   const errs = Object.entries(L.sources || {}).filter(([, v]) => v.error).map(([k]) => k);
-  h += `<div class="note">Public <a href="https://lichess.org/api">Lichess API</a>, cached on the server for ~5 minutes${errs.length ? `; <span style="color:var(--warn)">${esc(errs.join(", "))} unavailable</span>` : ""}. Lichess bot-pool ratings do not convert to CCRL; the CCRL ladder is the real strength number.</div>`;
+  h += `<div class="note">Public <a href="https://lichess.org/api">Lichess API</a>, cached on the server for ~5 minutes${errs.length ? `; <span style="color:var(--warn)">${esc(errs.join(", "))} unavailable</span>` : ""}. Lichess ratings come from a different player pool and do not convert to the CCRL scale; the ladder above is the strength measure.</div>`;
   el.className = ""; el.innerHTML = h;
 }
 async function refreshLichess() {
@@ -581,7 +578,7 @@ function renderInflight(s) {
     const isQueue = (cur.test_id || "").startsWith("q-");
     const pct = cur.shards_total ? Math.round(100 * cur.shards_done / cur.shards_total) : 0;
     const ladder = cur.mode === "ladder";
-    h += `<div class="inflight-name">${esc(ladder ? "CCRL ladder on main" : cur.branch)}</div>
+    h += `<div class="inflight-name">${esc(ladder ? "Strength ladder on main" : cur.branch)}</div>
       <div style="margin-bottom:10px"><span class="badge b-accent">${esc(modeName(cur.mode))}</span>
       ${cur.wave ? `<span class="badge b-neutral">wave ${cur.wave}</span>` : ""}
       ${cur.run_status ? `<span class="badge b-neutral">${esc(cur.run_status.replace("_", " "))}</span>` : ""}</div>`;
@@ -605,8 +602,8 @@ function renderPending(s) {
   const shards = s.runner_usage && s.runner_usage.test_shards;
   $("pending").className = p.length ? "" : "empty";
   $("pending").innerHTML = p.length
-    ? `<div class="meta" style="margin-bottom:8px">${p.length} waiting. The queue runs one item at a time${shards ? ` (SPRT waves of ${fmt(shards)} shards)` : ""}: SPRTs against the latest main, CCRL ladders on main; speedups merge on bench identity without games.</div><ol class="queue">` +
-      p.map((i) => `<li><span class="mono">${esc(i.mode === "ladder" ? "CCRL ladder on main" : i.branch)}</span> <span class="badge b-neutral">${esc(modeName(i.mode))}</span>${i.retried ? ' <span class="badge b-warn">retry</span>' : ""}</li>`).join("") + "</ol>"
+    ? `<div class="meta" style="margin-bottom:8px">${p.length} waiting. Tests run one at a time, each against the latest main; a change merges only if it passes. Speed-only changes that leave the search identical merge after a correctness check, without games.</div><ol class="queue">` +
+      p.map((i) => `<li><span class="mono">${esc(i.mode === "ladder" ? "Strength ladder on main" : i.branch)}</span> <span class="badge b-neutral">${esc(modeName(i.mode))}</span>${i.retried ? ' <span class="badge b-warn">retry</span>' : ""}</li>`).join("") + "</ol>"
     : "Nothing queued.";
 }
 
@@ -635,8 +632,8 @@ function renderOutcomes(s) {
   const all = rows.slice(0, 40), N = 8;
   $("outcomes").innerHTML = rows.length ? `<div class="${wrapClass("outcomes")}"><table><thead><tr><th>Change</th><th>Result</th><th class="num">Elo ± CI</th><th class="num hide-sm">Games</th><th class="hide-sm">When</th></tr></thead><tbody>` +
     all.map((r, i) => `<tr${extra(i, N)}><td><span class="mono">${r.url ? `<a href="${esc(r.url)}">${esc(r.name)}</a>` : esc(r.name)}</span><div class="meta">${esc(r.detail).slice(0, 140)}<span class="show-sm"> · ${shortDate(r.when)}</span></div></td>
-      <td>${badge(r.kind)}</td><td class="num">${r.rating != null ? `<b>${fmt(r.rating)}</b> CCRL${r.rating_ci ? `<div class="meta">${fmt(r.rating_ci[0])}–${fmt(r.rating_ci[1])}</div>` : ""}` : eloCi(r.elo, r.ci)}</td><td class="num hide-sm">${fmt(r.games)}</td><td class="meta hide-sm" style="white-space:nowrap">${shortDate(r.when)}</td></tr>`).join("") +
-    `</tbody></table></div>${moreButton("outcomes", all.length, N, "results")}<div class="note">Merge-queue log (<span class="mono">log.jsonl</span> on <span class="mono">queue-state</span>) plus manual SPRTs from <span class="mono">tests/sprt-log.jsonl</span> (tests later marked invalid are hidden). Elo is gate Elo at the gate's own time control; only ladder rows are CCRL ratings.</div>`
+      <td>${badge(r.kind)}</td><td class="num">${r.rating != null ? `<b>${fmt(r.rating)}</b> <span class="meta">CCRL scale</span>${r.rating_ci ? `<div class="meta">${fmt(r.rating_ci[0])}–${fmt(r.rating_ci[1])}</div>` : ""}` : eloCi(r.elo, r.ci)}</td><td class="num hide-sm">${fmt(r.games)}</td><td class="meta hide-sm" style="white-space:nowrap">${shortDate(r.when)}</td></tr>`).join("") +
+    `</tbody></table></div>${moreButton("outcomes", all.length, N, "results")}<div class="note">Merge-queue log (<span class="mono">log.jsonl</span> on <span class="mono">queue-state</span>) plus manual SPRTs from <span class="mono">tests/sprt-log.jsonl</span> (tests later marked invalid are hidden). Elo is the result of a game test (SPRT) against the engine on main, at that test's time control; ladder rows are self-tested CCRL-scale ratings (not official CCRL ratings).</div>`
     : `<div class="empty">No results yet.</div>`;
 }
 
@@ -655,17 +652,29 @@ function renderGains(s) {
       <span class="track"><span class="fill${x.certain ? "" : " uncertain"}" style="width:${w}%"></span><span class="whisk" style="left:${wl}%;width:${Math.max(0, wr - wl)}%"></span></span>
       <span style="text-align:right;font-variant-numeric:tabular-nums">${signed(x.elo)}</span></div>`;
   }).join("") + `</div>${moreButton("gains", m.length, N, "accepted changes")}
-  <div class="note">Newest first. Each bar is <b>gate Elo</b>, not CCRL: the SPRT against the main of its day at the gate's time control (<span class="mono">stc</span> 10+0.1, <span class="mono">net-gate</span> 5+0.05, <span class="mono">ltc-gainer</span> 60+0.6), with a 95% CI whisker. Gate Elo is inflated relative to CCRL and not additive. Solid bars were merged by the queue${sure ? ` (sum ${signed(sure)})` : ""}; faded bars passed before the queue existed and were merged by hand.${exact ? ` ${exact} speedup${exact === 1 ? "" : "s"} merged on bench identity (no Elo) are not shown.` : ""} The ladder chart is the real cumulative number.</div>`;
+  <div class="note">Newest first. Each bar is <b>test Elo</b>, not a rating: the SPRT against the main of its day at the gate's time control (<span class="mono">stc</span> 10+0.1, <span class="mono">net-gate</span> 5+0.05, <span class="mono">ltc-gainer</span> 60+0.6), with a 95% CI whisker. Test Elo is usually larger than the change it makes on the CCRL-scale ladder, and does not add up. Solid bars were merged by the queue; faded bars passed before the queue existed and were merged by hand.${exact ? ` ${exact} speedup${exact === 1 ? "" : "s"} merged on bench identity (no Elo) are not shown.` : ""} The strength chart shows the measured total.</div>`;
 }
 
+// Narrow screens start on the last four weeks: the full history squeezes recent points together.
+let CHART_RANGE = window.innerWidth < 560 ? "28" : "all";
+document.querySelectorAll("[data-range]").forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.range === CHART_RANGE)));
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-range]");
+  if (!b) return;
+  CHART_RANGE = b.dataset.range;
+  document.querySelectorAll("[data-range]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+  if (window.STATUS) renderChart(window.STATUS);
+});
 function renderChart(s) {
-  const pts = s.ladder.filter((p) => p.when);
+  const since = CHART_RANGE === "all" ? 0 : Date.now() - (+CHART_RANGE) * 86400e3;
+  const allPts = s.ladder.filter((p) => p.when);
+  const pts = allPts.filter((p) => Date.parse(p.when) >= since);
   const el = $("chart");
   if (!pts.length) { el.innerHTML = `<div class="empty">No ladder runs yet.</div>`; return; }
   const W = Math.max(320, el.clientWidth), H = W < 560 ? 260 : 320;
-  const m = {l: 46, r: 16, t: 14, b: 34};
+  const m = {l: 56, r: 16, t: 14, b: 34};
   const tgt = s.target.rating;
-  const goals = ((s.ccrl_targets && s.ccrl_targets.targets) || [{name: "short term", rating: tgt}]);
+  const goals = ((s.ccrl_targets && s.ccrl_targets.targets) || [{name: "short term", rating: tgt}]).filter((t) => !since || t.rating >= Math.min(...pts.map((p) => p.ci ? p.ci[0] : p.rating)) - 50);
   const t0 = Date.parse(pts[0].when) - 6 * 3600e3;
   const t1 = Math.max(Date.now(), Date.parse(pts[pts.length - 1].when)) + 3 * 3600e3;
   let lo = Math.min(...pts.map((p) => p.ci ? p.ci[0] : p.rating)), hi = Math.max(tgt, ...goals.map((t) => t.rating), ...pts.map((p) => p.ci ? p.ci[1] : p.rating));
@@ -674,9 +683,10 @@ function renderChart(s) {
   const y = (v) => m.t + (hi - v) / (hi - lo) * (H - m.t - m.b);
   let g = "";
   for (let v = lo; v <= hi; v += 100) {
-    if (hi - lo > 800 && v % 200) continue;
+    if ((hi - lo > 800 && v % 200) || (H < 300 && hi - lo > 1200 && v % 400)) continue;
     g += `<line x1="${m.l}" x2="${W - m.r}" y1="${y(v)}" y2="${y(v)}" stroke="var(--grid)"/><text x="${m.l - 6}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="var(--muted)">${v}</text>`;
   }
+  g += `<text transform="translate(13 ${(m.t + H - m.b) / 2}) rotate(-90)" text-anchor="middle" font-size="11" fill="var(--text-2)">Elo (CCRL Blitz scale)</text>`;
   const day = 86400e3;
   const steps = Math.ceil((t1 - t0) / day / Math.max(1, Math.floor((W - 80) / 70)));
   for (let t = Math.ceil(t0 / day) * day; t <= t1; t += day * steps) {
@@ -686,8 +696,7 @@ function renderChart(s) {
   // CCRL list thresholds (scripts/ccrl-targets.json) as labelled reference lines.
   goals.slice().sort((a, b) => a.rating - b.rating).forEach((t, i) => {
     const short = t.rating === tgt;
-    const label = short ? `${fmt(t.rating)} short term${t.rank ? ` (#${t.rank})` : ""}`
-      : `${/top\s*(\d+)/i.test(t.name) ? `Top ${t.name.match(/top\s*(\d+)/i)[1]}` : esc(t.name)}: ${fmt(t.rating)}`;
+    const label = `${/top\s*(\d+)/i.test(t.name) ? `CCRL top ${t.name.match(/top\s*(\d+)/i)[1]}` : esc(t.name.replace(/\s*\(.*\)$/, ""))}: ${fmt(t.rating)}`;
     g += `<line x1="${m.l}" x2="${W - m.r}" y1="${y(t.rating)}" y2="${y(t.rating)}" stroke="var(--muted)" stroke-width="${short ? 1.5 : 1}" stroke-dasharray="${short ? "5 4" : "2 4"}"/>
         <text x="${m.l + 6}" y="${y(t.rating) - 5}" font-size="11.5" fill="var(--text-2)">${label}</text>`;
   });
@@ -714,18 +723,18 @@ function renderChart(s) {
       ? `<circle cx="${px}" cy="${py}" r="5" fill="var(--surface)" stroke="var(--accent)" stroke-width="2"/>`
       : `<circle cx="${px}" cy="${py}" r="5" fill="var(--accent)" stroke="var(--surface)" stroke-width="2"/>`;
     const right = px < W - 80;
-    if (i === pts.length - 1 || W >= 560)
+    if (i === pts.length - 1 || p.partial && W >= 560)
       g += `<text x="${px + (right ? 8 : -8)}" y="${p.partial && p.ci ? Math.min(H - m.b - 18, y(p.ci[0]) + 16) : py - 8}" text-anchor="${right ? "start" : "end"}" font-size="12" font-weight="600" fill="var(--text)">${fmt(p.rating)}${p.partial ? `<tspan font-weight="400" fill="var(--text-2)"> partial, CI ${fmt(p.ci?.[0])}–${fmt(p.ci?.[1])}</tspan>` : ""}</text>`;
     g += `<circle cx="${px}" cy="${py}" r="16" fill="transparent" data-tip="ladder" data-i="${i}" style="cursor:pointer"/>`;
   });
   // Accepted changes as diamonds on the time axis.
   s.merged.forEach((c, i) => {
-    if (!c.when) return;
+    if (!c.when || Date.parse(c.when) < t0) return;
     const cx = x(Date.parse(c.when)), cy = H - m.b - 7;
     g += `<rect x="${cx - 4}" y="${cy - 4}" width="8" height="8" transform="rotate(45 ${cx} ${cy})" fill="var(--good)" stroke="var(--surface)" stroke-width="1.5" opacity="${c.certain ? 1 : .7}"/>
           <rect x="${cx - 9}" y="${cy - 12}" width="18" height="22" fill="transparent" data-tip="change" data-i="${i}" style="cursor:pointer"/>`;
   });
-  el.innerHTML = `<svg width="${W}" height="${H}" role="img" aria-label="CCRL rating over time">${g}</svg>`;
+  el.innerHTML = `<svg width="${W}" height="${H}" role="img" aria-label="Self-tested CCRL-scale rating over time">${g}</svg>`;
   const tip = $("tip");
   el.querySelectorAll("[data-tip]").forEach((n) => {
     const show = (ev) => {
@@ -734,12 +743,12 @@ function renderChart(s) {
         const p = pts[i];
         const prev = pts[i - 1];
         const between = s.merged.filter((c) => c.when && (!prev || c.when > prev.when) && c.when <= p.when).map((c) => c.name);
-        tip.innerHTML = `<b>${fmt(p.rating)}</b>${p.partial ? ' <span class="badge b-warn">partial run</span>' : ""} (95% CI ${fmt(p.ci?.[0])}–${fmt(p.ci?.[1])})${prev ? ` · ${signed(p.rating - prev.rating, 0)} vs previous` : ""}<br>
+        tip.innerHTML = `<b>${fmt(p.rating)}</b> <span class="meta">self-tested CCRL scale</span>${p.partial ? ' <span class="badge b-warn">partial run</span>' : ""} (95% CI ${fmt(p.ci?.[0])}–${fmt(p.ci?.[1])})${prev ? ` · ${signed(p.rating - prev.rating, 0)} vs previous` : ""}<br>
           <span class="mono">${esc(p.sha)}</span> · ${shortDate(p.when)} · ${fmt(p.games)} games<br>
           <span class="meta">${esc(p.note || "")}</span>${p.rating_with_black_marlin != null ? `<br><span class="meta">refit without black-marlin; raw ${fmt(p.rating_with_black_marlin, 1)}</span>` : ""}${between.length ? `<br><span class="meta">Changes since previous: ${esc(between.join(", "))}</span>` : ""}`;
       } else {
         const c = s.merged[i];
-        tip.innerHTML = `<b class="mono">${esc(c.name)}</b><br>${c.elo != null ? `${signed(c.elo)} gate Elo` : ""} ${c.ci ? `[${fmt(c.ci[0], 1)}, ${fmt(c.ci[1], 1)}]` : ""}<br><span class="meta">${esc(c.how)}, ${fmt(c.games)} games, ${shortDate(c.when)}</span>`;
+        tip.innerHTML = `<b class="mono">${esc(c.name)}</b><br>${c.elo != null ? `${signed(c.elo)} test Elo` : ""} ${c.ci ? `[${fmt(c.ci[0], 1)}, ${fmt(c.ci[1], 1)}]` : ""}<br><span class="meta">${esc(c.how)}, ${fmt(c.games)} games, ${shortDate(c.when)}</span>`;
       }
       const r = el.getBoundingClientRect(), nr = n.getBoundingClientRect();
       tip.style.display = "block";
@@ -753,7 +762,7 @@ function renderChart(s) {
     n.addEventListener("mouseleave", () => tip.style.display = "none");
   });
   $("ladder-table").innerHTML = `<table><thead><tr><th>When</th><th>Main</th><th class="num">Rating</th><th class="num">95% CI</th><th class="num">Games</th><th>Anchors / note</th></tr></thead><tbody>` +
-    pts.slice().reverse().map((p) => `<tr><td style="white-space:nowrap">${p.url ? `<a href="${esc(p.url)}">${shortDate(p.when)}</a>` : shortDate(p.when)}</td><td class="mono">${esc(p.sha)}</td><td class="num">${fmt(p.rating, 1)}${p.partial ? '<div><span class="badge b-warn">partial</span></div>' : ""}</td><td class="num">${fmt(p.ci?.[0])}–${fmt(p.ci?.[1])}${p.ci_width ? `<div class="meta">width ${fmt(p.ci_width)}</div>` : ""}</td><td class="num">${fmt(p.games)}</td>
+    allPts.slice().reverse().map((p) => `<tr><td style="white-space:nowrap">${p.url ? `<a href="${esc(p.url)}">${shortDate(p.when)}</a>` : shortDate(p.when)}</td><td class="mono">${esc(p.sha)}</td><td class="num">${fmt(p.rating, 1)}${p.partial ? '<div><span class="badge b-warn">partial</span></div>' : ""}</td><td class="num">${fmt(p.ci?.[0])}–${fmt(p.ci?.[1])}${p.ci_width ? `<div class="meta">width ${fmt(p.ci_width)}</div>` : ""}</td><td class="num">${fmt(p.games)}</td>
       <td><span class="mono">${esc(p.anchors_file)}</span> (${p.anchors.length}: ${fmt(Math.min(...p.anchors.map((a) => a.ccrl)))}–${fmt(Math.max(...p.anchors.map((a) => a.ccrl)))})<div class="meta">${esc(p.note || "")}${p.rating_with_black_marlin != null ? ` · refit without black-marlin; raw ${fmt(p.rating_with_black_marlin, 1)}` : ""}</div></td></tr>`).join("") + "</tbody></table>";
 }
 document.addEventListener("click", (e) => { if (!e.target.closest("[data-tip]")) $("tip").style.display = "none"; });
@@ -841,7 +850,7 @@ async function refresh() {
     const s = await r.json();
     window.STATUS = s;
     // In page order: headline, strength, in flight, nets, results (Lichess and the plan follow).
-    renderBanner(s); renderTiles(s); renderTargets(s); renderEstimate(s); renderChart(s);
+    renderBanner(s); renderTiles(s); renderMethod(s); renderEstimate(s); renderChart(s);
     renderInflight(s); renderPending(s); renderRunners(s); renderMachines(s);
     renderNetGates(s); renderNets(s); renderLists(s);
     if (s.plan) $("plan").innerHTML = markdown(s.plan);
@@ -849,7 +858,7 @@ async function refresh() {
     $("plan-meta").innerHTML = `<a class="mono" href="${ghRepo()}/blob/main/plan.md">plan.md</a> on main, the maintained roadmap${rm.last_updated ? ` · last updated <b>${esc(rm.last_updated)}</b>` : ""}${s.sources.plan && s.sources.plan.fetched_at ? ` · fetched ${ago(s.sources.plan.fetched_at)}` : ""}`;
     const oldest = Object.values(s.sources).map((v) => v.fetched_at).filter(Boolean).sort()[0];
     $("updated").textContent = `updated ${new Date(s.generated_at).toLocaleTimeString()} · GitHub data from ${ago(oldest) || "never"}`;
-    $("footer").innerHTML = `Data: <a href="${ghRepo()}">${esc(s.repo)}</a> (main, queue-state branch, Actions API), cached on the server for 2–20 minutes. Page refreshes every minute.${s.api_rate?.remaining != null ? ` Unauthenticated GitHub API quota left this hour: ${s.api_rate.remaining}/60.` : ""}`;
+    $("footer").innerHTML = `Data: <a href="${ghRepo()}">${esc(s.repo)}</a> (main, queue-state branch, GitHub Actions), cached on the server for 2–20 minutes. Page refreshes every minute. Licences and credits: <a href="${ghRepo()}/blob/main/CREDITS.md">CREDITS.md</a>.${s.api_rate?.remaining != null ? ` Unauthenticated GitHub API quota left this hour: ${s.api_rate.remaining}/60.` : ""}`;
   } catch (e) {
     $("banner").className = "banner on";
     $("banner").textContent = `Dashboard server unreachable (${e.message}); showing the last data loaded.`;

@@ -1,18 +1,22 @@
 # Rustduck progress dashboard (Dokku)
 
-A live status page at https://rustfish-dash.dev.duk.im. Top to bottom:
+A live status page at https://rustduck-dash.dev.duk.im (Dokku app `rustduck-dash`, renamed from
+`rustfish-dash` on 12 Dec 2026; the old https://rustfish-dash.dev.duk.im address still serves the same
+app). Written for visitors first: each figure appears once, strength comes first, internals last.
+Top to bottom:
 
-1. Headline: measured CCRL strength, the estimate, the next CCRL Blitz goal
-   and the gap, the goal strip (3400, top 100, top 10).
-2. Strength: a one-line summary (last ladder, change vs the run before,
-   estimate) and the ladder rating chart, with the ladder runs as a table.
-3. In flight: the item the merge queue is testing (SPRT wave or CCRL ladder),
-   the pending queue, CI runners (what is running on Actions right now) and,
-   once a training box pushes its status, the training machines.
-4. Nets: the NNUE generation table (every trainer-v2 net, grouped by
-   generation) and the superseded v1 history.
-5. Results: recent outcomes, gate Elo of accepted changes, recent commits.
+1. Intro line, then three tiles: strength (labelled self-tested, CCRL Blitz scale, not an official
+   CCRL rating), the comparable place on the CCRL Blitz list, and the next goal.
+2. Strength over time: a one-line method note, the ladder chart (95% interval band, goal lines,
+   merged changes as diamonds; "All" or "Last 4 weeks", which phones start on), the changes merged
+   since the last ladder (collapsed), and the ladder runs as a table.
+3. Being tested now: the item the merge queue is testing and the pending queue.
+4. Results: recent test results and all accepted changes (test Elo bars).
+5. Neural networks: one row per net (shape, test Elo, status; training data and recipe in the
+   row's hover text) and the older v1 nets.
 6. Elsewhere: the Lichess bot card, then `plan.md` (the roadmap) rendered.
+7. Infrastructure: recent commits, GitHub Actions runners and, once a training box pushes its
+   status, the training machines.
 
 Long lists show their newest rows with a "Show all" button (the choice
 survives the minute refresh); the plan is clamped behind "Show the full plan".
@@ -43,7 +47,7 @@ The layout is checked at 390 px wide (phone) as well as desktop.
   fetches it on its own, so if Lichess is down only that card says
   "unavailable". The account is bound to the bot's token, not named in
   `deploy/lichess-bot/config.yml`, so set it once:
-  `ssh dokku@dev.duk.im config:set rustfish-dash LICHESS_USER=<bot account>`
+  `ssh dokku@dev.duk.im config:set rustduck-dash LICHESS_USER=<bot account>`
   (unset: the card says "not configured" and makes no requests).
   Tests: `python3 deploy/dashboard/test_lichess.py` (no network).
 
@@ -93,21 +97,21 @@ PORT=8765 python3 deploy/dashboard/server.py   # http://localhost:8765
 
 ## One-time setup (done)
 ```bash
-ssh dokku@dev.duk.im apps:create rustfish-dash
-ssh dokku@dev.duk.im builder-dockerfile:set rustfish-dash dockerfile-path deploy/dashboard/Dockerfile
-ssh dokku@dev.duk.im ps:set rustfish-dash procfile-path deploy/dashboard/Procfile
-ssh dokku@dev.duk.im resource:limit rustfish-dash --memory 128m
-ssh dokku@dev.duk.im ports:set rustfish-dash http:80:5000
-git remote add dokku-dash dokku@dev.duk.im:rustfish-dash
+ssh dokku@dev.duk.im apps:create rustduck-dash
+ssh dokku@dev.duk.im builder-dockerfile:set rustduck-dash dockerfile-path deploy/dashboard/Dockerfile
+ssh dokku@dev.duk.im ps:set rustduck-dash procfile-path deploy/dashboard/Procfile
+ssh dokku@dev.duk.im resource:limit rustduck-dash --memory 128m
+ssh dokku@dev.duk.im ports:set rustduck-dash http:80:5000
+git remote add dokku-dash dokku@dev.duk.im:rustduck-dash
 git push dokku-dash main
-ssh dokku@dev.duk.im ps:scale rustfish-dash web=1
-ssh dokku@dev.duk.im letsencrypt:enable rustfish-dash
+ssh dokku@dev.duk.im ps:scale rustduck-dash web=1
+ssh dokku@dev.duk.im letsencrypt:enable rustduck-dash
 ```
 
 ## Redeploy
 ```bash
 git push dokku-dash main            # or <branch>:main
-ssh dokku@dev.duk.im logs rustfish-dash -t
+ssh dokku@dev.duk.im logs rustduck-dash -t
 ```
 
 ## Machine status push
@@ -158,7 +162,7 @@ most recently modified matching log. A log untouched for `--gpu-idle`
 desktop every 5 minutes:
 ```bash
 TOKEN=$(openssl rand -hex 24)
-ssh dokku@dev.duk.im config:set rustfish-dash MACHINE_TOKEN=$TOKEN   # restarts the app
+ssh dokku@dev.duk.im config:set rustduck-dash MACHINE_TOKEN=$TOKEN   # restarts the app
 mkdir -p ~/.config/rustduck && (umask 077; printf '%s\n' "$TOKEN" > ~/.config/rustduck/machine-token)
 crontab -e   # */5 * * * * python3 ~/dev/rustduck/scripts/machine_status.py --machine desktop --gpu-log '...' --datagen-log '...' --disk ~/rustduck-data
 ```
