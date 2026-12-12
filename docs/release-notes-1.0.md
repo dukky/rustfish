@@ -1,13 +1,23 @@
 # Rustduck 1.0 (draft release notes)
 
-> Draft for the release planned for Sunday 13 December 2026. Fill in the marked
-> placeholders from the release-candidate ladder and the release workflow before
-> publishing. Until the rename lands, the crate, binary and repository are still
-> called `rustfish` (see `docs/rename-rustduck.md` on branch `release-rename-rustduck`).
+> Draft for the release planned for Sunday 13 December 2026. Before publishing, replace
+> the four placeholders in the "Release candidate" table below (and nowhere else) with
+> the release-candidate ladder and the release workflow's bench.
+
+**Rustduck 1.0** (UCI `id name Rustduck 1.0`, `id author dukky`), from
+https://github.com/dukky/rustduck.
 
 Rustduck is a UCI chess engine written in Rust, with no dependencies beyond the Rust
 standard library. 1.0 is its first public release. It was called rustfish during
 development; it was renamed because another engine already uses that name.
+
+## Release candidate
+
+| | |
+|---|---|
+| Commit | `{{RC_SHA}}` |
+| Strength | **{{LADDER}}** (self-tested, CCRL Blitz scale; not an official CCRL rating), 95% interval {{LADDER_CI}} |
+| Bench | `{{BENCH}}` nodes (every binary must print this for `bench`) |
 
 ## Downloads
 
@@ -24,15 +34,13 @@ Pick the binary for your machine from the release page. Files are named
 
 The `v3` binaries detect AVX-512 and VNNI at startup and use them when present; there
 is no separate AVX-512 build. To check a download, type `bench` in a console: every
-binary must print the same node count.
-
-- Bench signature: **TODO (from the release workflow; equals the newest `Bench:` trailer)**
+binary must print the bench count in the table above.
 
 ## Strength
 
-**TODO: release-candidate ladder of Sun 13 Dec.** The latest ladder before the
-code freeze (11 December 2026, main `11c9869`) measured **3663 on the CCRL Blitz
-scale, 95% interval 3648-3678**.
+Rustduck 1.0 measured the strength in the table above on our own ladder. Rustduck has
+not been tested or listed by CCRL. The latest ladder before the code freeze (12 December
+2026) measured 3677, 95% interval 3662-3692.
 
 How that number is measured:
 
@@ -40,8 +48,8 @@ How that number is measured:
   to 3773, one CPU each, 64 MB hash, 3-4-5-piece Syzygy tablebases for every engine that
   supports them, openings from a standard public book, on GitHub Actions runners.
 - The time control is scaled by each runner's measured speed relative to CCRL's
-  reference machine (Stockfish 10 speed, measured under full load; mean factor 1.21,
-  so games ran about 21% longer than the nominal 120+1).
+  reference machine (Stockfish 10 speed, measured under full load), so games get roughly
+  the thinking time CCRL games would.
 - One rating is fitted against the anchors' CCRL ratings; the interval combines the
   game statistics with the anchors' own rating uncertainty.
 
@@ -53,7 +61,7 @@ possibly downward. The method and its history are in `README.md` and
 ## What is in it
 
 **Evaluation**
-- NNUE: (768 inputs x 16 mirrored king buckets -> 1024) x 2 -> pairwise head -> 8 output
+- NNUE: (768 inputs x 16 mirrored king buckets -> 1536) x 2 -> pairwise head -> 8 output
   buckets, embedded in the binary. AVX2, AVX-512, VNNI and NEON kernels chosen at
   startup.
 - Training data: Rustduck's own self-play plus Leela Chess Zero test80 data (see
@@ -107,13 +115,30 @@ printf 'bench\nquit\n' | ./target/release/rustduck       # node count must match
 On x86-64, `target-cpu=native` (or at least `x86-64-v3`) matters: the default target
 lacks POPCNT and AVX2. On Apple Silicon a plain `cargo build --release` is as fast.
 
+## For testers
+
+- **Rated configuration:** every strength figure we publish was measured with `Threads=1`.
+- **Threads:** Lazy SMP, up to 32 threads. In our self-play tests 4 threads measured about +80 Elo over 1
+  thread (short time control); 8 or more threads work but have not been measured yet.
+- **Hash:** 1-2048 MB (default 64); 256 MB or more is recommended for longer time controls. Each search
+  thread also uses a 32 MB evaluation cache, and the embedded net takes about 40 MB.
+- **Which binary:** `x86-64-v3` for x86-64 CPUs from 2013 on (Intel Haswell and later, every AMD Ryzen),
+  `x86-64-v2` for older ones. SIMD kernels (AVX2, AVX-512, VNNI) are chosen at run time in every build, so
+  there is no separate AVX-512 binary; `bench` prints the one in use (`NNUE SIMD`).
+- **Large pages:** not used on Windows yet. On Linux the engine asks for transparent huge pages.
+- **Tablebases:** Syzygy probing up to 5 pieces by default (`SyzygyProbeLimit` 5) once `SyzygyPath` is set;
+  raise the limit for 6- and 7-piece tables (the prober was validated on 3-5-piece tables only).
+- **Check a download:** type `bench` in a console; the node count must match the release notes.
+
 ## Known limitations
 
+- Syzygy tablebases: 3-4-5 pieces by default (`SyzygyProbeLimit` 5, `SyzygyPath` empty
+  until set). The prober was validated against 3-5-piece tables; 6- and 7-piece tables
+  follow the same format but were not validated.
 - No pondering, no MultiPV, no Chess960, no `go mate` or `searchmoves`.
 - Multi-threaded play was measured at 4 threads (STC); more threads work but are
   untested for strength.
-- The Syzygy prober was validated against 3-5-piece tables; larger tables follow the
-  same format but were not validated.
+- No Windows large pages yet.
 - The binaries are not code-signed: macOS may need `xattr -d com.apple.quarantine
   <file>`, and Windows SmartScreen may ask for confirmation.
 - The search tuning constants are compiled in; they are UCI options only in a
@@ -122,9 +147,11 @@ lacks POPCNT and AVX2. On Apple Silicon a plain `cargo build --release` is as fa
 ## Credits and licences
 
 - Rustduck is licensed under the Apache License 2.0 (`LICENSE`).
-- No code was copied from other engines. Techniques and constants from published work
-  are credited in `CREDITS.md`; `docs/provenance-review.md` records how the search's
-  values were reached and what was checked.
+- No code was copied from other engines: every file was written for this project. We
+  also checked the search's numeric values against published work and public engines;
+  the few that matched another engine's are credited in `CREDITS.md`, and
+  `docs/provenance-review.md` records how each value was reached, what was checked and
+  what is still open.
 - **Training data notice:** the embedded network is a Produced Work, trained in part on
   the Leela Chess Zero training data (test80 run, 2024), which is (c) its contributors
   and made available under the Open Database License 1.0; rights in its individual

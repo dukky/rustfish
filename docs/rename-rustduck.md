@@ -7,7 +7,11 @@ keeps every machine path and running job working.
 
 Rule: **product names change, machine paths do not.**
 
-## What changed (branch `release-rename-rustduck`)
+Status (12 Dec 2026): done. The rename merged on 11 Dec (`d747648`), the GitHub repository is
+`dukky/rustduck` and machine paths moved on 12 Dec. The checklists below are kept as the historical
+record of how it was done.
+
+## What changed (merged 11 Dec from branch `release-rename-rustduck`)
 
 | Area | Change | Compatibility |
 |---|---|---|
@@ -41,18 +45,17 @@ Rule: **product names change, machine paths do not.**
   `~/rustduck-data` and `~/agent-runs` were rewritten to the new paths (originals in
   `~/rustduck-data/pre-rename-scripts-20261212.tar.gz`); references to frozen binaries
   `bin/rustfish-<sha>-native` and to engine trees built before the rename (binary `rustfish`)
-  were kept, because those are the real file names. Still on the old path: the syzygy test
-  default in `src/syzygy.rs` (`~/rustfish-data/syzygy`, resolved by the symlink; change it in the
-  next engine commit).
-- Dokku app `rustfish-bot` and the Lichess account `RustfishBot`. (The dashboard app was renamed
-  `rustduck-dash` on 12 Dec, served at `rustduck-dash.dev.duk.im`; the old `rustfish-dash.dev.duk.im`
-  address still reaches it.)
+  were kept, because those are the real file names. The syzygy test default in `src/syzygy.rs`
+  now points at `~/rustduck-data/syzygy` too (release-docs branch, test-only).
+- Dokku app `rustfish-bot` and the Lichess account `RustfishBot` still use the old name (owner
+  decision pending). The dashboard app is now `rustduck-dash` (renamed 12 Dec, served at
+  `rustduck-dash.dev.duk.im`; the old `rustfish-dash.dev.duk.im` address still reaches it).
 - The queue's git identity `rustfish-queue` (commits on `queue-state`).
 - Internal JSON keys: `rustfish_sha` (peer-match results), `rustfish_nps_*` and
   `rustfish_bench_nodes` (runner profiles), and the `peer-match.yml` input
   `rustfish_ref`, so existing logs, readers and dispatch commands keep working.
 
-## Before merging
+## Before merging (historical: done, merged 11 Dec)
 
 - [ ] No CI run live and the merge queue empty (the rename lands between queue items).
 - [ ] Branch CI green (build, unit tests, perft, selftest, bench signature).
@@ -62,7 +65,7 @@ Rule: **product names change, machine paths do not.**
       `git grep -n 'release/rustfish\|engines/rustfish\|name=rustfish' -- .github scripts deploy`
       should print nothing.
 
-## After merging (on each machine; nothing here is done by the branch)
+## After merging (historical: done 11-12 Dec, kept for reference)
 
 `cargo build` does **not** delete the old `target/release/rustfish`. A machine
 that pulls the rename and rebuilds keeps a stale `rustfish` binary next to the
@@ -98,7 +101,7 @@ new `rustduck`, and anything still calling `rustfish` silently runs old code.
 - [ ] Release: set `version = "1.0.0"` in `Cargo.toml`, tag `v1.0`; `release.yml`
       names files `rustduck-1.0-<os>-<tier>`.
 
-## After the GitHub repository rename (`dukky/rustfish` -> `dukky/rustduck`)
+## After the GitHub repository rename (`dukky/rustfish` -> `dukky/rustduck`; done)
 
 GitHub redirects web links, API calls, `gh -R` and git fetch/push from the old name, so nothing
 breaks at once; update these so nothing depends on the redirect (it ends if a new repository ever
@@ -116,8 +119,7 @@ takes the old name):
 
 ## Owner decisions still open
 
-- ~~Rename the GitHub repository to `rustduck`?~~ Done (owner). (Redirects keep old links working;
-  update `dukky/rustfish` in scripts, README and dashboard at the same time.)
 - Rename the Lichess account `RustfishBot` (Lichess allows only case changes, so this
-  means a new bot account), the Dokku apps and the dashboard URL?
+  means a new bot account) and the Dokku app `rustfish-bot`? (The dashboard app and URL are
+  already `rustduck-dash`.)
 - Remove the `RUSTFISH_*` env var aliases and the `--rustfish` gauntlet flags after 1.0?

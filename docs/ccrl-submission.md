@@ -2,11 +2,14 @@
 
 What CCRL testers need from the engine (Rustduck; crate and binary
 `rustduck`, repository `dukky/rustduck`, formerly `dukky/rustfish`), how to cut a release that gives it to
-them, and what is left before submitting. Updated 3 Dec 2026.
+them, and what is left before submitting. Updated 12 Dec 2026.
 
-**Release plan (owner, 3 Dec):** the first public release is **Rustduck 1.0**,
-cut once the engine reaches **~3700 CCRL Blitz** on our ladder (days to a few
-weeks; earlier only if progress stalls). It will not be the 3 Dec main.
+**Release plan (owner, 11 Dec):** the first public release is **Rustduck 1.0**,
+released at its current strength on Sunday 13 Dec 2026 (the earlier ~3700 gate
+is dropped). Release candidate (fill in at the freeze; the only placeholders in
+this file): commit `{{RC_SHA}}`, ladder **{{LADDER}}** (95% interval
+{{LADDER_CI}}; self-tested, CCRL Blitz scale, not an official CCRL rating),
+bench `{{BENCH}}`.
 
 ## What testers need
 CCRL testers mostly run Windows GUIs (Cute Chess, Arena, Banksia) and download
@@ -131,7 +134,7 @@ file names, `-f measure_tiers=true` also times an x86-64-v4 build against v3
 on AVX-512 runners). In that mode it uploads the binaries as workflow
 artifacts only. It creates no release and no tag.
 
-## Status of the release checklist (3 Dec)
+## Status of the release checklist (12 Dec)
 
 Done:
 - **Licence:** Apache-2.0 (`LICENSE`, Cargo `license`), `CREDITS.md`, README
@@ -141,38 +144,42 @@ Done:
   unsigned (owner), README covers SmartScreen/Gatekeeper.
 - **OwnBook** off by default; `stop` / `go infinite` implemented.
 - **Tuning options hidden** from GUIs (3 Dec).
+- **Rename** `rustfish` -> `rustduck`: crate, binary, scripts, CI and docs
+  merged 11 Dec; GitHub repository renamed to `dukky/rustduck`; machine paths
+  moved 12 Dec (`docs/rename-rustduck.md`). Still named rustfish: the Lichess
+  bot's Dokku app and account (owner decision).
+- **Provenance:** the TT and singular-extension values that matched a public
+  engine were replaced or re-measured in our own grids and SPSA; everything
+  merged up to 12 Dec is recorded in `docs/provenance-review.md`, which keeps
+  its open items (one value kept after measurement that still matches
+  Stockfish's, untuned literals, LTC checks pending) listed as open.
+- **Data notice:** the released net uses Lc0 T80 data; the ODbL Produced Work
+  notice is in `CREDITS.md`, the README and the release notes, which do not
+  say "from scratch".
 
 Before tagging 1.0:
-1. **Strength:** ~3700 on the CCRL ladder (owner's bar).
-2. **Provenance items 2-3** (TT replacement; quiet-history layout / SE
-   shape): clean-room replacements must pass LTC non-regression and merge.
-   SE redesign in progress 3 Dec (`se-cheap-*`); TT and history need new
-   designs (their first clean-room versions lost at LTC).
-3. **Rename** `rustfish` -> `rustduck` (crate/binary, scripts, CI, docs):
-   done on branch `release-rename-rustduck`; checklist and post-merge machine
-   steps in `docs/rename-rustduck.md`. Repo, Dokku app and dashboard renames are the
-   owner's call (GitHub redirects the old repo URL).
-4. **Version:** Cargo.toml `version = "1.0.0"` in the release commit (prints
+1. **Freeze** at the release candidate and run the release-candidate ladder on
+   that exact commit; fill in the placeholders above, in the README and in
+   `docs/release-notes-1.0.md`.
+2. **Version:** Cargo.toml `version = "1.0.0"` in the release commit (prints
    `Rustduck 1.0`); tag `v1.0`.
-5. **Data notice:** if the released net uses Lc0 T80 data (experiment 3 Dec),
-   add the ODbL Produced Work notice (README, release notes, CREDITS) and
-   adjust the "from scratch" wording.
-6. **Checks:** a `release.yml` dry run (`gh workflow run release.yml --ref
-   main -f version=1.0-rc`); a Windows GUI check with the downloaded `.exe`
-   (Cute Chess analysis = `go infinite` + `stop`; owner, on the desktop);
-   CCRL-style time controls (40/15 repeating with `movestogo`) and a 4-thread
-   game run (CCRL also has 4CPU lists).
-7. **Submit:** a post to the CCRL testers with the release link and bench
+3. **Checks:** `cargo test` and the script tests; a `release.yml` dry run
+   (`gh workflow run release.yml --ref main -f version=1.0-rc`); a Windows GUI
+   check with the downloaded `.exe` (Cute Chess analysis = `go infinite` +
+   `stop`; owner, on the desktop); CCRL-style time controls (40/15 repeating
+   with `movestogo`) and a 4-thread game run (CCRL also has 4CPU lists).
+   One thread is the rated configuration.
+4. **Submit:** a post to the CCRL testers with the release link and bench
    signature (owner).
 
-## Open items for the owner (historical, 10 Nov; see the status above)
+## Open items for the owner (historical, 10 Nov; all settled, see the status above)
 1. **Licence.** The repo has no `LICENSE` file. CCRL and most testers expect
    an open-source licence before they distribute or list an engine (MIT or
    GPL-3.0 are the usual choices). Add one before the first release.
 2. **Engine identity.** `id name Rustfish ZeroDep` / `id author pi+chatgpt`
    (`src/main.rs`, the `uci` handler) is what appears on the rating list. Pick
    the final name, author string and a version number (for example
-   `id name Rustfish 1.0`). CCRL lists engines by name plus version, and the
+   `id name <name> 1.0`). CCRL lists engines by name plus version, and the
    current string has no version. `Cargo.toml` is still `0.1.0`.
 3. ~~**OwnBook default.**~~ Done: off by default and advertised as
    `default false` (`1b3d81d`).

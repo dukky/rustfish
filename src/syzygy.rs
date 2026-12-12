@@ -1235,7 +1235,7 @@ pub(crate) fn handle_tbprobe(board: &mut Board, engine: &crate::EngineState) {
 
 #[cfg(test)]
 pub(crate) fn test_tb_path() -> Option<String> {
-    let p = crate::env_var("SYZYGY_TEST_PATH").ok().or_else(|| std::env::var("HOME").ok().map(|h| format!("{}/rustfish-data/syzygy", h)))?;
+    let p = crate::env_var("SYZYGY_TEST_PATH").ok().or_else(|| std::env::var("HOME").ok().map(|h| format!("{}/rustduck-data/syzygy", h)))?;
     if std::path::Path::new(&p).join("KQvK.rtbw").exists() {
         Some(p)
     } else {
