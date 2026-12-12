@@ -52,7 +52,7 @@ queued branch onto `main`, runs build / tests / perft / selftest / bench, runs
 an SPRT against `main`, and fast-forwards `main` only if it passes. Every 5
 merges it checks `main` against `main` from 5 merges back at a longer time
 control and pauses itself on a regression. **You never merge anything
-yourself.** Live state is on the dashboard: https://rustfish-dash.dev.duk.im.
+yourself.** Live state is on the dashboard: https://rustduck-dash.dev.duk.im.
 
 ## Your loop
 

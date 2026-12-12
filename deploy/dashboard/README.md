@@ -30,8 +30,8 @@ The layout is checked at 390 px wide (phone) as well as desktop.
   and `log.jsonl` on `queue-state`; `net/experiments.jsonl` (main, else the
   `netloop` branch) and the v1 `net/chain.json`. The NNUE panel lists every net
   branch's latest gate status straight from the queue log joined by branch
-  name to its `netloop record` row; a gated net with no row is flagged
-  "no training record", and rows with branch `local-<id>` (laptop-only
+  name to its `netloop record` row; a gated net with no row is still listed
+  (`scripts/check_net_records.py` finds them), and rows with branch `local-<id>` (laptop-only
   experiments, `netloop record-local`) show as "local only".
 - `api.github.com` (unauthenticated, 60 req/h): every in-progress Actions run
   (`actions/runs?status=in_progress`, so a long SPSA round is never missed),
@@ -74,14 +74,13 @@ Logic: `build_runner_usage` in `server.py`.
 ### NNUE generations
 One row per trainer-v2 net (`net/experiments.jsonl` joined by branch to the
 queue log), grouped by generation (the `gN` in the id or branch; E1-E3 as
-"E"), newest first: shape (hidden width H, output buckets, king-bucket layout,
-threat inputs), pool (`positions_per_epoch`, plus `train_data` if recorded),
-best-scale val loss on val.bin / val17x2 (record fields `best_scale_val` /
-`best_scale_val17x2`, else parsed from the `notes` text; else the raw val
-loss), and the gate (mode, Elo +- CI, games, status). The net merged last is
-highlighted "on main". A gated net with no experiments row is still listed,
-flagged "no training record", with its shape read from the branch name
-(`nnue-g8h1024kb8m-ep`: gen 8, H1024, kb8m, threats ep; marked `*`).
+"E"), newest first, the net on main at the top: shape (hidden width H, output buckets,
+king-bucket layout, threat inputs) and the gate (mode, Elo +- CI, games, status). Training data,
+pool size (`positions_per_epoch`), recipe and notes are in each row's hover text; the API still
+carries the best-scale val losses (`best_scale_val` / `best_scale_val17x2`) for tools. A net that
+passed its gate stays "merged" through its post-merge check. A gated net with no experiments row is
+still listed, with its shape read from the branch name (`nnue-g8h1024kb8m-ep`: gen 8, H1024, kb8m,
+threats ep; marked `*`).
 Collapsed view: merged nets, anything testing or queued, the last 2 days, and
 the newest net of a generation that never merged. Optional record fields the
 table understands: `threats` (or `inputs`), `train_data`, `best_scale_val`,

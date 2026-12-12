@@ -2,7 +2,7 @@
 """Report what is in flight on the laptop to the rustduck dashboard.
 
 Read-only: inspects processes and the logs in ~/rustduck-data, then POSTs a
-small JSON payload to https://rustfish-dash.dev.duk.im/api/laptop with
+small JSON payload to https://rustduck-dash.dev.duk.im/api/laptop with
 `Authorization: Bearer <token>` (env LAPTOP_TOKEN, else
 ~/.config/rustduck/laptop-token). `--print` prints the payload instead.
 Stdlib only; meant to run from launchd every 2 minutes.
@@ -18,7 +18,7 @@ import time
 import urllib.request
 
 DATA = os.path.expanduser("~/rustduck-data")
-URL = "https://rustfish-dash.dev.duk.im/api/laptop"
+URL = "https://rustduck-dash.dev.duk.im/api/laptop"
 TOKEN_FILE = os.path.expanduser("~/.config/rustduck/laptop-token")
 MAX_LINE = 200
 

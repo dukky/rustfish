@@ -44,8 +44,9 @@ Rule: **product names change, machine paths do not.**
   were kept, because those are the real file names. Still on the old path: the syzygy test
   default in `src/syzygy.rs` (`~/rustfish-data/syzygy`, resolved by the symlink; change it in the
   next engine commit).
-- Dokku apps `rustfish-bot` and `rustfish-dash`, the dashboard URL
-  `rustfish-dash.dev.duk.im`, the Lichess account `RustfishBot`.
+- Dokku app `rustfish-bot` and the Lichess account `RustfishBot`. (The dashboard app was renamed
+  `rustduck-dash` on 12 Dec, served at `rustduck-dash.dev.duk.im`; the old `rustfish-dash.dev.duk.im`
+  address still reaches it.)
 - The queue's git identity `rustfish-queue` (commits on `queue-state`).
 - Internal JSON keys: `rustfish_sha` (peer-match results), `rustfish_nps_*` and
   `rustfish_bench_nodes` (runner profiles), and the `peer-match.yml` input
@@ -110,7 +111,7 @@ takes the old name):
       same `set-url`, or leave them on the redirect.
 - [ ] Dokku: no change; apps build from what is pushed to them (`dokku`/`dokku-dash` remotes point
       at `dev.duk.im`, not GitHub). The dashboard reads `REPO` (default now `dukky/rustduck`); if the
-      app sets `REPO` in its config, update it (`ssh dokku@dev.duk.im config:get rustfish-dash REPO`).
+      app sets `REPO` in its config, update it (`ssh dokku@dev.duk.im config:get rustduck-dash REPO`).
 - [ ] Old run URLs in `tests/*.jsonl` keep the old name and resolve through the redirect.
 
 ## Owner decisions still open

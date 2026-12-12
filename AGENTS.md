@@ -56,7 +56,7 @@ local gauntlet commands below are for quick sanity checks only, not acceptance.
 - `tools/nnue-trainer` (CPU, Rust), `tools/nnue-trainer-cuda` (NVIDIA GPU: the CPU trainer's CLI with a CUDA backend; needs nvcc, see its README) and `tools/nnue-trainer-metal` (M3 GPU) — NNUE trainers
 - Net screening uses the current validation set (`val-current.bin` in the data dir; rule and provenance in `docs/nnue-experiments.md`, "Validation sets"): never train on it, never screen on the old `val.bin` alone.
 - `plan.md` — the roadmap: current status, what is running, short/medium/long-term plans, known problems and the process audit; read this before picking new work and update it when work starts, lands or dies
-- `docs/archive/` — superseded planning/review notes kept for history (including the July 2026 plan and `post-2100-revised.md`); do **not** treat their recommendations as current
+- `docs/archive/` — superseded planning/review notes kept for history (including the July 2026 plan, `post-2100-revised.md` and the plan log to 12 Dec 2026); do **not** treat their recommendations as current
 
 ---
 
@@ -425,11 +425,12 @@ For refactors:
 ---
 
 ## Current strategic priorities
-See `plan.md` for the live, ranked version (its top table is the source of truth). In short (2026-12-04, ~3640 CCRL Blitz):
-1. Target ~3700 (release Rustduck 1.0), then CCRL Blitz top 10 (3751).
-2. **Search per node is still the biggest gap:** -115 vs Clover 9.1 at 200k nodes (was -136 on 27 Nov). Fix via the
-   LTC merge queue and SPSA v2 stages at fixed nodes. Other engines are benchmarks only: never port their code, formulas or constants.
-3. **Nets:** a mix of our self-play data and Lc0 test80 data (T80, provisional until the owner decides: ODbL, "from scratch"
-   wording) beats own-data nets; one epoch (1.4 GPU hours) already beat gen 13. Find the shortest training that matches
-   longer runs (samples frontier), then scale T80 data. GitHub Actions is for testing only (no bulk datagen or training).
+See `plan.md` for the live version (its Status table is the source of truth; the dated log up to 12 Dec 2026 is
+`docs/archive/plan-log-2026-12-12.md`). In short (2026-12-12, 3677 self-tested CCRL-scale, not an official CCRL rating):
+1. Release Rustduck 1.0 (13 Dec), then 3700 and CCRL Blitz top 10 (3751).
+2. **Search is the gap:** vs Clover 9.1, -46 at 200k nodes and -93 at 10+0.1 (12 Dec); the per-node cost is a fixed ~2x
+   in the shallow tree. Post-release search order is in `plan.md`. Other engines are benchmarks only: never port their
+   code, formulas or constants.
+3. **Nets:** our self-play plus Lc0 test80 data (ODbL, accepted 5 Dec; notice in CREDITS.md). Recipe science before
+   bigger nets; GPU jobs only with a stated expected gain. GitHub Actions is for testing only (no bulk datagen or training).
 4. Preserve no-dependency constraint.
