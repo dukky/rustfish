@@ -353,7 +353,7 @@ python3 scripts/gauntlet.py \
 ---
 
 ## Important UCI options supported by rustduck
-- `Hash` — TT size in MB (default 64)
+- `Hash` — TT size in MB (default 256, as CCRL asks)
 - `Threads` — Lazy SMP threads (default 1; merged 27 Nov 7353aee: 4 threads +57 vs the old SMP, +80 vs 1 thread, STC)
 - `Clear Hash`
 - `Move Overhead` — ms reserved per move (default 10)

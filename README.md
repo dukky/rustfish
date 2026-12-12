@@ -69,7 +69,7 @@ may ask you to confirm ("More info", "Run anyway").
 
 | Option | Default | Notes |
 |---|---|---|
-| `Hash` | 64 | transposition table in MB (1-2048); 256 or more for long games |
+| `Hash` | 256 | transposition table in MB (1-2048) |
 | `Threads` | 1 | search threads (Lazy SMP); rating lists usually test with 1 |
 | `Clear Hash` | | empties the transposition table |
 | `SyzygyPath` | empty | Syzygy tablebase folder(s), separated by `;` on Windows and `:` elsewhere |

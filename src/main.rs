@@ -1073,7 +1073,7 @@ pub(crate) const EMBEDDED_NET: &[u8] = include_bytes!("../net/nnue.bin");
 
 impl EngineState {
     fn new() -> Self {
-        let hash_mb = 64;
+        let hash_mb = 256; // CCRL's requested default (256 MB hash, 1 thread)
         let zobrist = Zobrist::new();
         let book_style = BookStyle::Normal;
         let opening_book = build_opening_book(&zobrist, book_style, None);
@@ -1296,7 +1296,7 @@ fn uci_main() {
             };
             println!("id name Rustduck {version}");
             println!("id author dukky");
-            println!("option name Hash type spin default 64 min 1 max 2048");
+            println!("option name Hash type spin default 256 min 1 max 2048");
             println!("option name Threads type spin default 1 min 1 max 32");
             println!("option name Clear Hash type button");
             println!("option name Move Overhead type spin default 10 min 0 max 5000");
