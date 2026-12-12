@@ -897,3 +897,4 @@
 {"branch": "hash-default-256", "logged_at": "2026-12-12T18:33:57Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "7fffbf827ccfdd1528fd1b5866836f828203e8b5"}
 {"branch": "tm-base-alloc", "elo": 5.45, "elo_ci95": [1.36, 9.54], "games": 6120, "llr": 3.388, "logged_at": "2026-12-12T20:17:58Z", "mode": "ltc", "outcome": "merged", "sha": "f363e678cc89be35a34f4157bad7b0b42cf596bc", "test_id": "q-tm-base-alloc-1212-1505", "verdict": "H1"}
 {"base_sha": "edecf7088a3d9c5997934d1859320146a7310234", "branch": "nnue-h1536-i8x4", "logged_at": "2026-12-12T20:18:51Z", "mode": "stc", "outcome": "dispatched", "priority": {"rule": "front"}, "sha": "9679895176b5503465d7b294eb2c8898d60044da", "test_id": "q-nnue-h1536-i8x4-1212-2018"}
+{"branch": "tuned-stack-3c", "logged_at": "2026-12-12T20:55:44Z", "mode": "stcm", "outcome": "removed", "reason": "queue.py remove"}
