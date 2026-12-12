@@ -39,7 +39,7 @@ Owner decision 11 Dec: first public release this weekend, at whatever strength m
 - [ ] Testers section in README + release notes: ratings measured single-threaded (Threads=1); Lazy SMP up to 32 threads (4T +80 vs 1T, self-play STC; 8T unmeasured); Hash up to 2048 MB (checked 12 Dec: 2048 MB allocates in 0.1-0.5 s, clears in ~0.1 s; Hash 256 vs 64 match on the desktop); x86-64-v3 for CPUs since 2013, v2 fallback (SIMD is picked at run time either way); Windows large pages not used yet.
 - [x] Lichess bot redeployed 12 Dec 17:12: main ec6f51d + the Black book fix (bot-only branch `bot-deploy-1212`, never on main). Redeploy again on the 1.0 tag.
 - 1.0.1 candidates: Windows large pages (try VirtualAlloc MEM_LARGE_PAGES, fall back silently; Linux huge pages measured +4-6% NPS), i8x4 net if it misses the freeze.
-- Open owner decisions: Lichess bot account name (still RustfishBot) and its Dokku app name; when to drop the old dashboard URL alias.
+- Open owner decisions: the Lichess bot's Dokku app name (`rustfish-bot`, server-side only; the Lichess account is already `rustduck`); when to drop the old dashboard URL alias.
 
 ## Running now (12 Dec evening)
 
