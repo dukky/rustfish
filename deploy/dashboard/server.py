@@ -189,7 +189,7 @@ def build_generations(nets):
         bs_val, bs_17 = g.get("best_scale_val"), g.get("best_scale_val17x2")
         if bs_val is None and bs_17 is None:
             bs_val, bs_17 = parse_best_scale(g.get("notes"))
-        gen = hint["gen"]
+        gen = g.get("gen") if isinstance(g.get("gen"), int) else hint["gen"]  # explicit record field wins
         label = f"g{gen}" if gen is not None else ("E" if re.match(r"^E\d", name or "") else None)
         rows.append({
             "gen": gen, "gen_label": label, "name": name, "branch": g.get("branch"),
@@ -229,7 +229,7 @@ EXPERIMENT_REFS = ("main", "netloop")
 NET_EXTRA_FIELDS = ("king_buckets", "mean_abs_eval", "best_scale_val", "best_scale_val17x2",
                     "best_scale_factor", "output_scale", "init", "train_data", "threats", "inputs",
                     "recipe", "trainer", "trained", "best_scale", "best_scale_set", "pool_desc",
-                    "merged_commit", "ladder", "diag")
+                    "merged_commit", "ladder", "diag", "gen")
 
 
 class Cache:
