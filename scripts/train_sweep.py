@@ -38,7 +38,7 @@ VAL_SHA = {
     "val17x2.bin": "abe51b808e34a42c8eb65d02a1041be0c4da7b7c4b2632393d1a298e7cc404b1",
 }
 BLOCK = 65536  # records per contiguous block when subsampling a seed
-REPO = os.environ.get("GITHUB_REPOSITORY", "dukky/rustfish")
+REPO = os.environ.get("GITHUB_REPOSITORY", "dukky/rustduck")
 
 
 def sh(cmd, **kw):

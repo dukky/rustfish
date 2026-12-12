@@ -27,7 +27,9 @@ Rule: **product names change, machine paths do not.**
 
 ### Deliberately unchanged
 
-- GitHub repository `dukky/rustfish` (README links, `netloop.py`, `train_sweep.py`,
+- ~~GitHub repository `dukky/rustfish`~~: renamed to `dukky/rustduck` by the owner; the
+  hard-coded references were switched in the same change (`rename-fixups`). Before that:
+  GitHub repository `dukky/rustfish` (README links, `netloop.py`, `train_sweep.py`,
   `ladder_recompute.py`, dashboard `REPO`). GitHub redirects after a repo rename,
   but scripts with the name hard-coded should be updated in the same change if
   the owner renames it.
@@ -87,9 +89,25 @@ new `rustduck`, and anything still calling `rustfish` silently runs old code.
 - [ ] Release: set `version = "1.0.0"` in `Cargo.toml`, tag `v1.0`; `release.yml`
       names files `rustduck-1.0-<os>-<tier>`.
 
+## After the GitHub repository rename (`dukky/rustfish` -> `dukky/rustduck`)
+
+GitHub redirects web links, API calls, `gh -R` and git fetch/push from the old name, so nothing
+breaks at once; update these so nothing depends on the redirect (it ends if a new repository ever
+takes the old name):
+- [ ] Laptop and desktop checkouts (and their worktrees, which share the remote):
+      `git remote set-url origin https://github.com/dukky/rustduck.git`.
+- [ ] `CLAUDE.local.md` on each machine: the SSH push URL for workflow changes becomes
+      `git@github.com:dukky/rustduck.git`.
+- [ ] Desktop clones outside `~/dev/rustfish` (for example `/tmp/xb-*`, `~/agent-runs/*/repo`):
+      same `set-url`, or leave them on the redirect.
+- [ ] Dokku: no change; apps build from what is pushed to them (`dokku`/`dokku-dash` remotes point
+      at `dev.duk.im`, not GitHub). The dashboard reads `REPO` (default now `dukky/rustduck`); if the
+      app sets `REPO` in its config, update it (`ssh dokku@dev.duk.im config:get rustfish-dash REPO`).
+- [ ] Old run URLs in `tests/*.jsonl` keep the old name and resolve through the redirect.
+
 ## Owner decisions still open
 
-- Rename the GitHub repository to `rustduck`? (Redirects keep old links working;
+- ~~Rename the GitHub repository to `rustduck`?~~ Done (owner). (Redirects keep old links working;
   update `dukky/rustfish` in scripts, README and dashboard at the same time.)
 - Rename the Lichess account `RustfishBot` (Lichess allows only case changes, so this
   means a new bot account), the Dokku apps and the dashboard URL?

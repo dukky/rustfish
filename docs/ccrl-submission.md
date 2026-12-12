@@ -1,7 +1,7 @@
 # CCRL submission
 
 What CCRL testers need from the engine (Rustduck; crate and binary
-`rustduck`, the repository is still `dukky/rustfish`), how to cut a release that gives it to
+`rustduck`, repository `dukky/rustduck`, formerly `dukky/rustfish`), how to cut a release that gives it to
 them, and what is left before submitting. Updated 3 Dec 2026.
 
 **Release plan (owner, 3 Dec):** the first public release is **Rustduck 1.0**,
@@ -12,7 +12,7 @@ weeks; earlier only if progress stalls). It will not be the 3 Dec main.
 CCRL testers mostly run Windows GUIs (Cute Chess, Arena, Banksia) and download
 binaries; few build from source. A submission should point them at one page:
 
-- **Release page:** `https://github.com/dukky/rustfish/releases/latest` (each
+- **Release page:** `https://github.com/dukky/rustduck/releases/latest` (each
   tag `v*` produces one; see below).
 - **Binaries** attached to every release (built by
   `.github/workflows/release.yml`):

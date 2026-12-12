@@ -2,7 +2,7 @@
 """rustduck progress dashboard: a stdlib-only HTTP server.
 
 Serves index.html and /api/status, a JSON digest of the public repo
-dukky/rustfish built from raw.githubusercontent.com files and the
+dukky/rustduck built from raw.githubusercontent.com files and the
 unauthenticated GitHub REST API, plus /api/lichess for the Lichess bot card.
 Every upstream fetch is cached in memory and only refreshed when a page asks
 for data, so an idle dashboard makes no requests and a busy one stays well
@@ -21,7 +21,7 @@ import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-REPO = os.environ.get("REPO", "dukky/rustfish")
+REPO = os.environ.get("REPO", "dukky/rustduck")
 RAW = f"https://raw.githubusercontent.com/{REPO}"
 API = f"https://api.github.com/repos/{REPO}"
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -792,7 +792,7 @@ TTL_LICHESS = 300
 LICHESS_SPEEDS = ("bullet", "blitz", "rapid", "classical")
 LICHESS_GAMES = 10
 LICHESS_HISTORY_POINTS = 60  # last N rating-history points per speed, for the sparklines
-LICHESS_UA = "rustfish-dashboard/1.0 (+https://github.com/dukky/rustfish; status page for the rustduck bot)"
+LICHESS_UA = "rustfish-dashboard/1.0 (+https://github.com/dukky/rustduck; status page for the rustduck bot)"
 LICHESS_LOCK = threading.Lock()  # one refresh at a time, so requests share fetches
 
 

@@ -1,6 +1,6 @@
 # Rustduck
 
-Rustduck (called rustfish until December 2026; the repository keeps that name) is a
+Rustduck (called rustfish until December 2026) is a
 chess engine in Rust with no dependencies beyond the standard library.
 Stockfish 17 at skill level 17 (the original goal) is passed; the targets are
 now places on the CCRL Blitz list (single-CPU engines, best versions; numbers in
@@ -53,7 +53,7 @@ and the engine's strength numbers come from games against independently rated en
 
 ## Download and run
 
-Binaries are on the [releases page](https://github.com/dukky/rustfish/releases), named
+Binaries are on the [releases page](https://github.com/dukky/rustduck/releases), named
 `<name>-<version>-<os>-<tier>`. The engine speaks UCI: add it to a GUI (Cute Chess, Arena, Banksia,
 En Croissant, ...) as a UCI engine. It has no window of its own.
 

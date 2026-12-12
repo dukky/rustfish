@@ -14,11 +14,11 @@ sudo apt update && sudo apt install -y build-essential git curl python3 pkg-conf
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y && . ~/.cargo/env
 # GitHub CLI (for CI artifacts and the merge queue)
 sudo apt install -y gh && gh auth login            # HTTPS; scope: repo, workflow
-git clone https://github.com/dukky/rustfish.git ~/dev/rustfish && cd ~/dev/rustfish
+git clone https://github.com/dukky/rustduck.git ~/dev/rustfish && cd ~/dev/rustfish
 git config user.name "Andreas Holley"; git config user.email "<your email>"
 ```
 
-Pushing changes under `.github/workflows` needs SSH (`git@github.com:dukky/rustfish.git`);
+Pushing changes under `.github/workflows` needs SSH (`git@github.com:dukky/rustduck.git`);
 everything else works over HTTPS.
 
 ## 2. Build and check (x86 must use target-cpu=native)
@@ -77,9 +77,9 @@ Validation sets (must match the laptop's byte for byte; train_sweep builds them)
 Manual alternative for one seed:
 
 ```bash
-id=$(gh run list -R dukky/rustfish -w datagen.yml -L 100 --json databaseId,displayTitle \
+id=$(gh run list -R dukky/rustduck -w datagen.yml -L 100 --json databaseId,displayTitle \
      -q '.[] | select(.displayTitle|test("seed 45 ")) | .databaseId' | head -1)
-gh run download $id -R dukky/rustfish -D dl45
+gh run download $id -R dukky/rustduck -D dl45
 gunzip -c dl45/*/*.gz | $T convert - s45.bin   # NOTE: doubles the data (shard + merged artifacts); fine for the speed test only, use dl() in the long test
 $T scalecheck --net ~/dev/rustfish/net/nnue.bin --buckets 8 --king-buckets kb8m --data s45.bin --n 200000
 # slope ~1.13 = net scale (fine); ~0.57 = half scale (needs x2, see scripts/netloop.py x2_copy)
@@ -181,12 +181,12 @@ It also exercises the whole pipeline on the desktop. ~1B positions, ~3-4 h, ~60 
 ```bash
 cd ~/rustfish-data; T=~/dev/rustfish/tools/nnue-trainer/target/release/nnue-trainer
 dl() {  # dl <seed> <out.bin>: the merged artifact only (runs also upload per-shard artifacts)
-  id=$(gh run list -R dukky/rustfish -w datagen.yml -L 300 --json databaseId,displayTitle,conclusion \
+  id=$(gh run list -R dukky/rustduck -w datagen.yml -L 300 --json databaseId,displayTitle,conclusion \
        -q ".[] | select(.conclusion==\"success\" and (.displayTitle|test(\"seed $1 \"))) | .databaseId" | head -1)
   [ -z "$id" ] && return 1
-  name=$(gh api repos/dukky/rustfish/actions/runs/$id/artifacts --jq '.artifacts[].name' | grep -E "^datagen-s$1-n[0-9]+$" | head -1)
+  name=$(gh api repos/dukky/rustduck/actions/runs/$id/artifacts --jq '.artifacts[].name' | grep -E "^datagen-s$1-n[0-9]+$" | head -1)
   [ -z "$name" ] && return 1
-  gh run download $id -R dukky/rustfish -n $name -D dl$1 && gunzip -c dl$1/*.gz | $T convert - $2; rm -rf dl$1
+  gh run download $id -R dukky/rustduck -n $name -D dl$1 && gunzip -c dl$1/*.gz | $T convert - $2; rm -rf dl$1
 }
 # 1. seeds 19-60 (net scale, no x2); ~1.15B positions, ~37 GB. Fewer seeds if disk is short.
 for s in $(seq 19 60); do [ -f s$s.bin ] || dl $s s$s.bin; done

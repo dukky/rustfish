@@ -33,7 +33,7 @@ from array import array
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-GH_REPO = "dukky/rustfish"
+GH_REPO = "dukky/rustduck"
 DEFAULT_DATA = Path("~/rustfish-data").expanduser()
 DEFAULT_TRAINER = REPO / "tools/nnue-trainer/target/release/nnue-trainer"
 # The CUDA trainer (tools/nnue-trainer-cuda: the CPU trainer's command line

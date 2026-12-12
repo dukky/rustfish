@@ -184,7 +184,7 @@ details summary { cursor: pointer; color: var(--text-2); font-size: 13px; }
     <h2>NNUE generations</h2>
     <div class="scroll" id="generations"></div>
     <div class="note" id="generations-note"></div>
-    <details style="margin-top:12px"><summary>v1 history (superseded, see <a id="v1-audit" href="https://github.com/dukky/rustfish/blob/main/docs/nnue-experiments.md#audit-of-the-v1-chain-2026-11-06">audit</a>)</summary>
+    <details style="margin-top:12px"><summary>v1 history (superseded, see <a id="v1-audit" href="https://github.com/dukky/rustduck/blob/main/docs/nnue-experiments.md#audit-of-the-v1-chain-2026-11-06">audit</a>)</summary>
       <div class="scroll" id="nets" style="margin-top:8px"></div>
       <div class="note" id="nets-note"></div>
       <div class="scroll" id="net-gates-v1" style="margin-top:12px"></div>
@@ -226,7 +226,7 @@ function ago(iso) {
 }
 const shortDate = (iso) => iso ? new Date(iso).toLocaleString(undefined, {month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"}) : "";
 const eloCi = (elo, ci) => elo == null ? "–" : signed(elo) + (ci ? ` <span style="color:var(--muted)">±${fmt((ci[1] - ci[0]) / 2, 1)}</span>` : "");
-const ghRepo = () => "https://github.com/" + (window.STATUS?.repo || "dukky/rustfish");
+const ghRepo = () => "https://github.com/" + (window.STATUS?.repo || "dukky/rustduck");
 
 const OUTCOME = {
   merged: ["merged", "b-good"], H1: ["passed", "b-good"], "check-passed": ["check passed", "b-good"],

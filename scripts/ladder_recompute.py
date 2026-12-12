@@ -45,7 +45,7 @@ def fetch_pgn(row, out_dir):
     pgn = os.path.join(dest, "all-games.pgn")
     if not os.path.exists(pgn):
         os.makedirs(dest, exist_ok=True)
-        r = subprocess.run(["gh", "run", "download", run_id, "-R", "dukky/rustfish",
+        r = subprocess.run(["gh", "run", "download", run_id, "-R", "dukky/rustduck",
                             "-n", "ccrl-ladder-results", "-D", dest], capture_output=True, text=True)
         if r.returncode != 0 or not os.path.exists(pgn):
             return None
