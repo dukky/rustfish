@@ -1,11 +1,6 @@
 {
   "pending": [
     {
-      "branch": "tm-base-alloc",
-      "mode": "ltc",
-      "passed_over": 5
-    },
-    {
       "branch": "tuned-stack-3a",
       "mode": "verify",
       "sha": "0f3d6cdd4021ff99ea8109f2d98f2c265c3444fd",
@@ -23,7 +18,17 @@
       "base": "0f785549d1e510544270cbccb4b7ff15b3272a42"
     }
   ],
-  "current": null,
+  "current": {
+    "branch": "tm-base-alloc",
+    "mode": "ltc",
+    "passed_over": 5,
+    "test_id": "q-tm-base-alloc-1212-1505",
+    "sha": "f363e678cc89be35a34f4157bad7b0b42cf596bc",
+    "base_sha": "03bf4236f908b66ecf6b0d1e724d1b2adadb547b",
+    "started": "2026-12-12T15:05:18Z",
+    "bench": 177031,
+    "evalhash": "248c85c4a1cc6558"
+  },
   "check_base": "ecd68ce737d2d7b3cfb1c64a6e6b24bea08b343b",
   "merges_since_check": 2,
   "merges_since_ladder": 2,
