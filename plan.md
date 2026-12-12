@@ -11,7 +11,7 @@ How changes are tested and merged: [`docs/development.md`](docs/development.md).
 **https://rustduck-dash.dev.duk.im**. Update this file whenever work starts, lands or is closed; add dated
 detail to a new log file under `docs/archive/` rather than growing this one.
 
-_Last updated: 2026-12-12 19:00 (UK)._
+_Last updated: 2026-12-12 21:00 (UK)._
 
 ## Status
 
@@ -33,7 +33,7 @@ Owner decision 11 Dec: first public release this weekend, at whatever strength m
 - [x] Public-facing cleanup: README, this roadmap, dashboard (new URL https://rustduck-dash.dev.duk.im).
 - [ ] Last release-candidate tests decided (H1536 i8x4 net STC at the front of the queue; CI reserved for release candidates).
 - [ ] Code freeze Sun ~12:00 (queue paused after the last decided test).
-- [ ] Release-candidate ladder on CI (~1 h 15 min); its self-tested CCRL-scale number is the published one.
+- [ ] Release-candidate ladder on CI (~1 h 05 min): queued at the front for tonight, right after the i8x4 STC, on main as it then stands (time management `TmBasePct` 107, Hash 256 default, i8x4 if it merges); its self-tested CCRL-scale number is the published one. Tuned stack 3c held until after the release, so nothing else changes main before the freeze.
 - [ ] Merge `release-docs` (provenance review refresh, `docs/release-notes-1.0.md`): add everything merged since 11 Dec to the provenance review (H1536, stacks 3a/3b, FtStore i10, 512-bit head L1, 32 MB eval cache, plus i8x4 if it merges), fill in the ladder number and the bench signature, label strength as self-tested CCRL-scale (not an official CCRL rating), `Cargo.toml` version 1.0.0.
 - [ ] Tag; `release.yml` builds the binaries (dry run 12 Dec 17:00, run 49001334013: all 7 builds pass UCI/perft/bench; a v4 build is only +0.5 to +2.5% over v3 on 6 AVX-512 runners (median ~+0.7%), so no v4 download).
 - [ ] Testers section in README + release notes: ratings measured single-threaded (Threads=1); Lazy SMP up to 32 threads (4T +80 vs 1T, self-play STC; 8T unmeasured); Hash up to 2048 MB (checked 12 Dec: 2048 MB allocates in 0.1-0.5 s, clears in ~0.1 s; Hash 256 vs 64 match on the desktop); x86-64-v3 for CPUs since 2013, v2 fallback (SIMD is picked at run time either way); Windows large pages not used yet.
@@ -46,14 +46,14 @@ Owner decision 11 Dec: first public release this weekend, at whatever strength m
 
 | Resource | Doing | Next |
 |---|---|---|
-| CI | `nnue-h1536-i8x4` STC (QAT net on the i8x4 grid, +9.6% NPS on Zen 5, val +0.03%); LTC verifies of tuned stacks 3a and 3b | release-candidate ladder after the freeze |
+| CI | `nnue-h1536-i8x4` STC (QAT net on the i8x4 grid, +9.6% NPS on Zen 5, val +0.03%) | release-candidate ladder on main (front), then LTC verifies of tuned stacks 3a and 3b; stack 3c after the release |
 | Desktop GPU | idle by policy | post-release only with a stated expected gain |
 | Desktop CPU | Clover loss pipeline and local screens as needed | post-release search screens (200k nodes, 2000 games, pass >= +8, then STC) |
 | Laptop | owner's machine; used only when the owner says so | - |
 
 ## Results of 11-12 December (compact; details in the archive log)
 
-- **Merged:** g18 net (STC +6.0), search coupling history (+2.6 STC, LTC +1.2 inconclusive, kept), tuned stack 1 (+5.2), H1536 net (STC +11.9, LTC +33.3), tuned stack 3a (+4.8), tuned stack 3b (+2.6), i8 FT storage path (non-regression), FtStore i10 (exact, Zen 5), 512-bit VNNI head L1 (exact, +3.9% Zen 5), eval cache 8 -> 32 MB (exact).
+- **Merged:** time management base allocation x1.07 (`TmBasePct`, LTC +5.5 [1.4, 9.5], 6120 games), Hash default 64 -> 256 MB (CCRL's default; bench identical), g18 net (STC +6.0), search coupling history (+2.6 STC, LTC +1.2 inconclusive, kept), tuned stack 1 (+5.2), H1536 net (STC +11.9, LTC +33.3), tuned stack 3a (+4.8), tuned stack 3b (+2.6), i8 FT storage path (non-regression), FtStore i10 (exact, Zen 5), 512-bit VNNI head L1 (exact, +3.9% Zen 5), eval cache 8 -> 32 MB (exact).
 - **Ladders (self-tested CCRL-scale):** 11 Dec 3663 [3648, 3678] (first ladder with the time control scaled to CCRL's reference machine; new baseline); 12 Dec 3677 [3662, 3692] with H1536.
 - **Rejected or closed:** tuned stack 2 (STC -3.7); g21 net (12 epochs; +2.6, not passed); g17 net (+0.5); i8x4-rounded g18 (-6.4: rounding costs at H1024); FT clip for i8 (costs ~1% val); `bot-time-fix` (low-clock caps cost strength; redesign later).
 - **Research closed under pre-set kill criteria:** H512 distillation (no faster than H1024 in the engine); learned LMR safety rule (1.7% precision); learned time management (+2.8% vs a 10% bar); eval-uncertainty-scaled margins (error only weakly predictable, Spearman ~0.3); drift-position suite as a screen (does not predict SPRT results; kept as a diagnostic). Lesson repeated: fixed-node move-choice screens cannot resolve small search changes; games are the screen.
