@@ -111,13 +111,13 @@ tunables! {
     // Pruning depth limits and offsets.
     // Move futility: value = static eval + FutilityBase + FutilityMarginD1 * depth / 2, up to this depth.
     futility_base, "FutilityBase", 0, -100, 200;
-    futility_max_depth, "FutilityMaxDepth", 8, 3, 12;
+    futility_max_depth, "FutilityMaxDepth", 9, 3, 12;
     // Quiet / capture SEE prunes apply up to these depths.
     see_quiet_max_depth, "SeeQuietMaxDepth", 8, 3, 12;
     see_capture_max_depth, "SeeCaptureMaxDepth", 6, 2, 10;
     probcut_min_depth, "ProbcutMinDepth", 5, 3, 9;
     // IIR from this depth (>= 4: futility/RFP/razoring decide on the true depth).
-    iir_min_depth, "IirMinDepth", 4, 4, 10;
+    iir_min_depth, "IirMinDepth", 5, 4, 10;
     // Aspiration: each fail widens the failing side by AspirationWindow * AspirationWidenMul,
     // and that step grows by AspirationWidenGrowthPct % per fail (0 = linear, the old rule).
     aspiration_widen_mul, "AspirationWidenMul", 2, 1, 8;
@@ -135,7 +135,7 @@ tunables! {
     corr_weight_minor, "CorrWeightMinor", 47, 0, 256;
     corr_weight_cont, "CorrWeightCont", 39, 0, 256;
     // Capture history: ordering divisor (vs 16 * SEE) and the capture SEE prune's shift divisor.
-    capture_history_div, "CaptureHistoryDiv", 8, 2, 32;
+    capture_history_div, "CaptureHistoryDiv", 10, 2, 32;
     capture_history_see_div, "CaptureHistorySeeDiv", 64, 16, 256;
     // History updates, in % of history_bonus(depth): malus on the other tried quiets
     // (main + continuation), the continuation-history share of both, and capture bonus/malus.
