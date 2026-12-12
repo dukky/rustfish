@@ -9,10 +9,10 @@ now places on the CCRL Blitz list (single-CPU engines, best versions; numbers in
 |---|---|---|
 | Short term | 3400 | reached 2026-11-06 |
 | Mid term: top 100 | 3506 | reached 2026-11-13 (3562), now ~100 Elo clear |
-| Next | 3700 | ~33-37 Elo to go |
+| Next | 3700 | ~23 Elo to go |
 | Long term: top 10 | 3751 | #10 |
 
-rustfish measures **3663** (CCRL ladder 2026-12-11, CI 3648–3678, 440 games at 120+1 against 11 CCRL-rated anchors from 3487 to 3773, main `11c9869`: gen 18 net, trained partly on Leela Chess Zero test80 data, plus a tuned search stack). This is the first ladder with the time control scaled to CCRL's reference machine (runner speed measured under load; mean factor 1.21, so games were ~21% longer than before). The three unscaled ladders of 5-7 Dec read 3671, 3666 and 3669; all four agree within the error. Ladders before 2026-11-21 19:00 used an anchor set mostly below rustfish
+rustfish measures **3677** (CCRL ladder 2026-12-12, CI 3662–3692, 440 games at 120+1 against 11 CCRL-rated anchors from 3487 to 3773, main `ecd68ce`: H1536 net on the gen 18 recipe, trained partly on Leela Chess Zero test80 data, plus a tuned search stack). Ladders since 2026-12-11 scale the time control to CCRL's reference machine (runner speed measured under load; factor 1.15 this run). The previous ladder (2026-12-11, g18 net) read 3663. Ladders before 2026-11-21 19:00 used an anchor set mostly below rustfish
 and read high; compare only ladders on the current set. History in `tests/ladder-log.jsonl`. In the first run of the
 2026-11-28 ladder the three Koivisto anchors stopped responding with tablebases
 set and forfeited every game (it read 3720); they were replayed without
