@@ -1,3 +1,5 @@
+#[macro_use]
+mod stats;
 mod bitboard;
 mod book;
 mod cycle;
@@ -1394,6 +1396,16 @@ fn uci_main() {
         }
         if cmd.starts_with("tune ") {
             tune::handle_tune(cmd);
+            continue;
+        }
+        #[cfg(feature = "evalstats")]
+        if cmd == "statsreset" {
+            crate::stats::imp::reset();
+            continue;
+        }
+        #[cfg(feature = "evalstats")]
+        if cmd == "statsdump" {
+            crate::stats::imp::dump();
             continue;
         }
         if cmd.starts_with("evalhash") {

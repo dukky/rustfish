@@ -979,6 +979,7 @@ impl<L: Layout> NnueState<L> {
     /// Called by `make_move` before the board changes.
     #[inline]
     pub(crate) fn push_move(&mut self, board: &Board, mv: Move) {
+        stat!("nn_push");
         let delta = move_delta(board, mv);
         let stack = self.stack.get_mut();
         self.top += 1;
@@ -1069,6 +1070,14 @@ impl<L: Layout> NnueState<L> {
     #[inline]
     pub(crate) fn evaluate(&self, stm: Color, pieces: u32) -> i32 {
         let net = &*self.net;
+        stat!("nn_eval");
+        #[cfg(feature = "evalstats")]
+        match self.top - self.computed.get() {
+            0 => stat!("nn_eval_chain0"),
+            1 => stat!("nn_eval_chain1"),
+            2 => stat!("nn_eval_chain2"),
+            _ => stat!("nn_eval_chain3p"),
+        }
         if self.computed.get() < self.top && net.small_out {
             // Bring all but the last pending ply up to date, then update
             // both perspectives for that ply and take their output sums in
@@ -1125,6 +1134,10 @@ fn apply_delta_with<L: Layout, const EVAL: bool>(
     b: usize,
     act: Option<&mut head::Scratch>,
 ) -> i64 {
+    stat!("nn_apply");
+    if L::REFRESH {
+        stat!("nn_refresh_persp", dst.refresh[0] as u64 + dst.refresh[1] as u64);
+    }
     match net.ft_kind() {
         ROW_I16 => apply_delta_t::<L, EVAL, [i16; H]>(net, src, dst, cache, stm, b, act),
         ROW_I8 => apply_delta_i8::<L, EVAL>(net, src, dst, cache, stm, b, act),

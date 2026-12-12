@@ -76,6 +76,12 @@ impl EvalCache {
         let _ = ptr;
     }
 
+    /// Whether `key` is cached (counter builds only).
+    #[cfg(feature = "evalstats")]
+    pub(crate) fn peek(&self, key: u64) -> bool {
+        self.entries[key as usize & EVAL_CACHE_MASK].get(key).is_some()
+    }
+
     /// `key` must be the zobrist key of `board` (as maintained by search).
     #[inline]
     pub(crate) fn eval(&mut self, board: &Board, key: u64) -> i32 {
@@ -84,8 +90,34 @@ impl EvalCache {
         // whenever the evaluator changes). The search consumes side-to-move
         // evals: `eval_for_side` is that wrapper for both evaluators.
         let slot = &mut self.entries[key as usize & EVAL_CACHE_MASK];
+        stat!("ec_calls");
+        #[cfg(feature = "evalstats")]
+        crate::stats::imp::LMR_KEY.with(|k| {
+            if k.get() == key {
+                stat!("lmr_reused");
+                k.set(0);
+            }
+        });
         if let Some(eval) = slot.get(key) {
+            stat!("ec_hit");
             return eval;
+        }
+        #[cfg(feature = "evalstats")]
+        {
+            if slot.0 == 0 { stat!("ec_miss_empty"); } else { stat!("ec_miss_evict"); }
+            if !crate::stats::imp::seen_insert(key) {
+                stat!("ec_reeval");
+            }
+            let mut h = 0xcbf29ce484222325u64 ^ board.side_to_move as u64;
+            for c in board.bb.pieces.iter() {
+                for b in c.iter() {
+                    h = (h ^ *b).wrapping_mul(0x100000001b3);
+                    h ^= h >> 29;
+                }
+            }
+            if !crate::stats::imp::seenp_insert(h) {
+                stat!("ec_reeval_piece");
+            }
         }
         let eval = if board.nnue.is_some() {
             eval_for_side(board)
@@ -94,6 +126,8 @@ impl EvalCache {
         };
         if let Ok(e) = i16::try_from(eval) {
             *slot = Entry(Entry::tag(key) | e as u16 as u64);
+        } else {
+            stat!("ec_store_fail");
         }
         eval
     }

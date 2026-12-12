@@ -630,6 +630,8 @@ pub(crate) fn handle_bench(cmd: &str, board: &mut Board, engine: &mut EngineStat
     engine.threads = 1;
     engine.set_hash(BENCH_HASH_MB);
 
+    #[cfg(feature = "evalstats")]
+    crate::stats::imp::reset();
     let start = Instant::now();
     let mut total_nodes = 0u64;
     for fen in BENCH_FENS {
@@ -650,6 +652,8 @@ pub(crate) fn handle_bench(cmd: &str, board: &mut Board, engine: &mut EngineStat
     println!("Nodes searched  : {}", total_nodes);
     println!("Nodes/second    : {}", total_nodes * 1000 / ms);
     println!("NNUE SIMD       : {}", crate::nnue::simd_name());
+    #[cfg(feature = "evalstats")]
+    crate::stats::imp::dump();
     flush_stdout();
 }
 

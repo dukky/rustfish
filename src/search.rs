@@ -1680,6 +1680,9 @@ fn negamax_body(
 
     let alpha_orig = alpha;
     let pv_node = beta - alpha > 1;
+    #[cfg(feature = "evalstats")]
+    let nt = if pv_node { 0 } else if cut_node { 1 } else { 2 };
+    stat3!("ms_enter", nt);
     // Singular verification search: same node, minus this move. The TT entry
     // describes the full node, so it must not cut off or be overwritten here.
     let excluded = search.excluded[ply];
@@ -1694,11 +1697,14 @@ fn negamax_body(
         let needed = if iir { depth - 1 } else { depth };
         if excluded.is_none() && !pv_node && entry.depth as i32 >= needed {
             let tt_score = score_from_tt(entry.score, ply);
-            match entry.bound {
-                Bound::Exact => return tt_score,
-                Bound::Lower if tt_score >= beta => return tt_score,
-                Bound::Upper if tt_score <= alpha => return tt_score,
-                _ => {}
+            let cut = match entry.bound {
+                Bound::Exact => true,
+                Bound::Lower => tt_score >= beta,
+                Bound::Upper => tt_score <= alpha,
+            };
+            if cut {
+                stat3!("ms_ttcut", nt);
+                return tt_score;
             }
         }
     }
@@ -1715,6 +1721,23 @@ fn negamax_body(
     // raw_static_eval: the net's eval (TT field or eval cache); the TT stores this.
     // corr_eval: raw + correction history. static_eval: corr_eval tightened by
     // the TT bound; drives every pruning decision below.
+    #[cfg(feature = "evalstats")]
+    {
+        if in_check {
+            stat3!("ms_check", nt);
+        } else if tt_entry.and_then(|e| e.static_eval()).is_some() {
+            stat3!("ms_evtt", nt);
+        } else {
+            if tt_entry.is_some() {
+                stat!("tt_entry_noeval");
+            }
+            if engine.eval_cache.peek(key) {
+                stat3!("ms_evcache", nt);
+            } else {
+                stat3!("ms_evnnue", nt);
+            }
+        }
+    }
     let raw_static_eval = if in_check {
         None
     } else {
@@ -1748,6 +1771,7 @@ fn negamax_body(
                 crate::tunables::razor_margin_d2()
             };
             if se + margin <= alpha {
+                stat3!("ms_razor", nt);
                 return quiescence(board, alpha, beta, search, engine, rep_stack, key, ply, Some(in_check), prev_move);
             }
         }
@@ -1766,6 +1790,7 @@ fn negamax_body(
                 margin -= margin / 4;
             }
             if se - margin >= beta {
+                stat3!("ms_rfp", nt);
                 return se;
             }
         }
@@ -1927,6 +1952,7 @@ fn negamax_body(
         }
     }
 
+    stat3!("ms_loop", nt);
     let counter_move = counter_move_for(engine, board.side_to_move, prev_move);
     let killers = search.killers[ply];
     let mut picker = MovePicker::new(
@@ -2230,10 +2256,26 @@ fn negamax_body(
                 // A move whose static result already reaches (nearly) alpha is
                 // where a reduction hides a fail high: reduce it one ply less.
                 // The child evaluates itself from the same cache entry anyway.
+                #[cfg(feature = "evalstats")]
+                let lmr_miss = !gives_check && {
+                    stat!("lmr_calls");
+                    let hit = engine.eval_cache.peek(child_key);
+                    if hit { stat!("lmr_hit"); } else { stat!("lmr_nnue"); }
+                    !hit
+                };
                 if !gives_check
                     && -engine.eval_cache.eval(board, child_key) > alpha - crate::tunables::lmr_child_eval_margin()
                 {
                     r -= crate::tunables::lmr_child_eval_1024();
+                }
+                #[cfg(feature = "evalstats")]
+                if lmr_miss {
+                    crate::stats::imp::LMR_KEY.with(|k| {
+                        if k.get() != 0 {
+                            stat!("lmr_wasted");
+                        }
+                        k.set(child_key);
+                    });
                 }
                 // Round once; with whole-ply terms any offset in 0..1024 is exact.
                 let r = (r + crate::tunables::lmr_round_1024()).div_euclid(crate::tunables::LMR_ONE);
@@ -2418,12 +2460,15 @@ fn quiescence(
     if search.should_stop() {
         return 0;
     }
+    stat!("qs_nodes");
 
     if board.halfmove_clock >= 100 {
+        stat!("qs_early");
         return fifty_move_score(board, ply);
     }
 
     if is_repetition(rep_stack, key, board.halfmove_clock) {
+        stat!("qs_early");
         return 0;
     }
     // ply > 0 keeps qsearch_gap (tuner, called at ply 0) unaffected.
@@ -2450,17 +2495,32 @@ fn quiescence(
             // `.max(floor)`: an available repetition draw bounds the node
             // from below whatever the TT says (as the fall-through does).
             let tt_score = score_from_tt(entry.score, ply);
-            match entry.bound {
-                Bound::Exact => return tt_score.max(floor),
-                Bound::Lower if tt_score >= beta => return tt_score.max(floor),
-                Bound::Upper if tt_score <= alpha => return tt_score.max(floor),
-                _ => {}
+            let cut = match entry.bound {
+                Bound::Exact => true,
+                Bound::Lower => tt_score >= beta,
+                Bound::Upper => tt_score <= alpha,
+            };
+            if cut {
+                stat!("qs_ttcut");
+                return tt_score.max(floor);
             }
         }
     }
 
     let in_check = known_in_check.unwrap_or_else(|| board.is_in_check(board.side_to_move));
     let mut best_move = None;
+    #[cfg(feature = "evalstats")]
+    {
+        if in_check {
+            stat!("qs_check");
+        } else if tt_entry.and_then(|e| e.static_eval()).is_some() {
+            stat!("qs_evtt");
+        } else if engine.eval_cache.peek(key) {
+            stat!("qs_evcache");
+        } else {
+            stat!("qs_evnnue");
+        }
+    }
     let raw_static_eval = if in_check {
         None
     } else {
@@ -2480,6 +2540,7 @@ fn quiescence(
     let mut best = floor;
     if let Some(stand_pat) = static_eval {
         if stand_pat >= beta {
+            stat!("qs_standpat_cut");
             return stand_pat;
         }
         best = best.max(stand_pat);
@@ -2503,8 +2564,11 @@ fn quiescence(
         if in_check {
             return -MATE_SCORE + ply as i32;
         }
+        stat!("qs_nomoves_searched");
         return best;
     }
+    #[cfg(feature = "evalstats")]
+    let mut searched = 0u32;
 
     while let Some((mv, stage)) = picker.next() {
         let early = approx_child_hash(key, board, mv, &engine.zobrist);
@@ -2529,6 +2593,10 @@ fn quiescence(
             st.prefetch_pending();
         }
         rep_stack.push(child_key);
+        #[cfg(feature = "evalstats")]
+        {
+            searched += 1;
+        }
         let score = -quiescence(board, -beta, -alpha, search, engine, rep_stack, child_key, ply + 1, None, Some(mv));
         rep_stack.pop();
         board.undo_move(mv, undo);
@@ -2559,6 +2627,10 @@ fn quiescence(
 
     // In check with every evasion pruned cannot happen (evasions are not
     // pruned), so best > -INF here unless the position had no moves.
+    #[cfg(feature = "evalstats")]
+    if searched == 0 && !in_check {
+        stat!("qs_nomoves_searched");
+    }
     let best = if best == -INF { alpha } else { best };
     let bound = if best <= alpha_orig { Bound::Upper } else { Bound::Exact };
     engine
