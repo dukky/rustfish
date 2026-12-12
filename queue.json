@@ -16,6 +16,10 @@
       "mode": "verify",
       "sha": "ec16500c995b25a001560cd15abcf009ad3f996c",
       "base": "0f785549d1e510544270cbccb4b7ff15b3272a42"
+    },
+    {
+      "branch": "nnue-h1536-i8x4",
+      "mode": "stc"
     }
   ],
   "current": {
@@ -32,7 +36,7 @@
   "check_base": "ecd68ce737d2d7b3cfb1c64a6e6b24bea08b343b",
   "merges_since_check": 2,
   "merges_since_ladder": 2,
-  "next_seed": 475,
+  "next_seed": 476,
   "consecutive_bursts": 0,
   "identical_merges": [
     "b7828e730c21cacd8e24c767b6598c1a3e0bfed3",
